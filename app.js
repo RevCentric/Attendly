@@ -720,6 +720,9 @@ window.attendanceApp = () => {
         filterDept: '',
         initialToday: initialToday,
         currentDate: initialToday,
+	logStartDate: initialToday,
+        logEndDate: initialToday,
+        liveMinuteTick: Math.floor(Date.now() / 60000),
 
         currentISTTimeWidget: '',
         currentESTTimeWidget: '',
@@ -811,6 +814,8 @@ window.attendanceApp = () => {
         logoutTimePreview: '',
         logoutPenaltyWarning: null,
         editingLogId: null,
+	editingLogDate: null,
+        editingLogKey: null,
         tempPunches: { in: '', out: '', breaks: [] },
         notification: null,
 
@@ -966,6 +971,10 @@ window.attendanceApp = () => {
                 const todayIST = getISTString(now);
                 if (this.initialToday !== todayIST) {
                     this.initialToday = todayIST;
+                }
+		const curMinTick = Math.floor(now.getTime() / 60000);
+                if (this.liveMinuteTick !== curMinTick) {
+                    this.liveMinuteTick = curMinTick;
                 }
 
                 const istDate = getISTDate(now);
@@ -1292,12 +1301,14 @@ async clearBroadcast() {
 
             if (table === 'attendance') {
                 const record = payload.new || payload.old;
-                if (record && record.date === this.currentDate) {
+                const inLogRange = record && (record.date === this.currentDate || (record.date >= this.logStartDate && record.date <= this.logEndDate));
+                if (inLogRange) {
+                    const dk = record.date;
                     if (eventType === 'DELETE') {
-                        delete this.attendanceData[this.currentDate]?.[record.member_id];
+                        delete this.attendanceData[dk]?.[record.member_id];
                     } else {
-                        if (!this.attendanceData[this.currentDate]) this.attendanceData[this.currentDate] = {};
-                        this.attendanceData[this.currentDate][record.member_id] = record.status;
+                        if (!this.attendanceData[dk]) this.attendanceData[dk] = {};
+                        this.attendanceData[dk][record.member_id] = record.status;
                     }
                     this.attendanceData = { ...this.attendanceData };
                     invalidateMemo();
@@ -1358,13 +1369,15 @@ async clearBroadcast() {
                     this.triggerCaptcha(record.check_time);
                 }
 
-                if (record && record.log_date === this.currentDate) {
-                    if (!this.punchLogs[this.currentDate]) this.punchLogs[this.currentDate] = {};
-                    if (!this.punchLogs[this.currentDate][record.member_id]) {
-                        this.punchLogs[this.currentDate][record.member_id] = { in: '', out: '', in_ip: '', out_ip: '', breaks: [], captchas: [] };
+                const capInRange = record && (record.log_date === this.currentDate || (record.log_date >= this.logStartDate && record.log_date <= this.logEndDate));
+                if (capInRange) {
+                    const dk = record.log_date;
+                    if (!this.punchLogs[dk]) this.punchLogs[dk] = {};
+                    if (!this.punchLogs[dk][record.member_id]) {
+                        this.punchLogs[dk][record.member_id] = { in: '', out: '', in_ip: '', out_ip: '', breaks: [], captchas: [] };
                     }
 
-                    const captchas = this.punchLogs[this.currentDate][record.member_id].captchas || [];
+                    const captchas = this.punchLogs[dk][record.member_id].captchas || [];
                     const idx = captchas.findIndex(c => c.time === record.check_time);
                     if (eventType === 'DELETE') {
                         if (idx > -1) captchas.splice(idx, 1);
@@ -1373,7 +1386,7 @@ async clearBroadcast() {
                         if (idx > -1) captchas[idx] = cObj;
                         else captchas.push(cObj);
                     }
-                    this.punchLogs[this.currentDate][record.member_id].captchas = captchas;
+                    this.punchLogs[dk][record.member_id].captchas = captchas;
                     this.punchLogs = { ...this.punchLogs };
                     invalidateMemo();
                 }
@@ -3323,19 +3336,365 @@ async clearBroadcast() {
             });
         },
 
-        getVisibleRecordMembers(logSearch = '', quickFilter = 'all') {
-            const q = (logSearch || '').trim().toLowerCase();
-            return this.filteredMembers.filter(m => {
-                const matchesSearch = !q ||
-                    m.name.toLowerCase().includes(q) ||
-                    m.empId.toLowerCase().includes(q) ||
-                    (m.dept && m.dept.toLowerCase().includes(q));
-                if (!matchesSearch) return false;
-                if (quickFilter === 'active') return !!this.punchLogs[this.currentDate]?.[m.id]?.in && !this.punchLogs[this.currentDate]?.[m.id]?.out;
-                if (quickFilter === 'punchedout') return !!this.punchLogs[this.currentDate]?.[m.id]?.out;
-                if (quickFilter === 'break') return this.isMemberOnBreak(m.id, this.currentDate);
+        isLiveLogForMember(m, log, dateKey) {
+            if (!log || !log.in || log.out) return false;
+            if (dateKey === this.initialToday) return true;
+            const y = getISTDateObject();
+            y.setUTCDate(y.getUTCDate() - 1);
+            if (dateKey !== getISTString(y)) return false;
+            const shiftObj = this.shifts.find(s => s.name === m?.shift);
+            const isNight = shiftObj?.inTime && shiftObj?.outTime
+                ? (shiftObj.inTime > shiftObj.outTime)
+                : (m?.shift || '').toLowerCase().includes('night');
+            const curHr = parseInt(getISTTime24().split(':')[0], 10);
+            return isNight ? curHr < 14 : curHr < 5;
+        },
+
+        isMemberActiveDuty(mId, dateKey = this.currentDate) {
+            const m = this.members.find(x => x.id === mId);
+            return this.isLiveLogForMember(m, this.punchLogs[dateKey]?.[mId], dateKey);
+        },
+
+        getRequiredActiveMinsForStatus(statusId) {
+            if (statusId === '1p' || statusId === 'lop1') return 420;
+            if (statusId === '2p' || statusId === 'lop2') return 360;
+            if (statusId === 'h' || statusId === 'loph') return 240;
+            if (['a', 'fh', 'w', 'lop'].includes(statusId)) return 0;
+            return 480;
+        },
+
+        getLogDatesInRange() {
+            const start = this.logStartDate || this.currentDate;
+            const end = this.logEndDate || start;
+            const fromStr = start <= end ? start : end;
+            const toStr = start <= end ? end : start;
+            const dates = [];
+            const cur = new Date(toStr + 'T00:00:00Z');
+            const min = new Date(fromStr + 'T00:00:00Z');
+            let guard = 0;
+            while (cur >= min && guard < 31) {
+                dates.push(cur.toISOString().slice(0, 10));
+                cur.setUTCDate(cur.getUTCDate() - 1);
+                guard++;
+            }
+            return dates;
+        },
+
+        getBaseRecordRows(logSearch = '') {
+            return memoizeFrame(`logBaseRows_${logSearch}`, [
+                this.logStartDate, this.logEndDate, this.filteredMembers,
+                this.punchLogs, this.attendanceData, this.liveMinuteTick,
+                this.shifts, this.initialToday, logSearch
+            ], () => {
+                const q = (logSearch || '').trim().toLowerCase();
+                const dates = this.getLogDatesInRange();
+                const nowStr = this.getCurrentTimeIST();
+                const rows = [];
+
+                for (let di = 0; di < dates.length; di++) {
+                    const dStr = dates[di];
+                    const dayPunches = this.punchLogs[dStr] || {};
+                    const dayAtt = this.attendanceData[dStr] || {};
+
+                    for (let mi = 0; mi < this.filteredMembers.length; mi++) {
+                        const m = this.filteredMembers[mi];
+                        if (m.doe && m.doe < dStr) continue;
+
+                        if (q) {
+                            const hit = m.name.toLowerCase().includes(q) ||
+                                m.empId.toLowerCase().includes(q) ||
+                                (m.dept && m.dept.toLowerCase().includes(q)) ||
+                                dStr.includes(q);
+                            if (!hit) continue;
+                        }
+
+                        const log = dayPunches[m.id] || null;
+                        const statusId = dayAtt[m.id] || '';
+                        const isLive = this.isLiveLogForMember(m, log, dStr);
+                        const onBreak = !!(log?.breaks?.length && !log.breaks[log.breaks.length - 1].end);
+
+                        let elapsedMins = 0;
+                        let activeMins = 0;
+                        let breakMins = 0;
+
+                        if (log && log.breaks && log.breaks.length) {
+                            for (let bi = 0; bi < log.breaks.length; bi++) {
+                                const b = log.breaks[bi];
+                                if (b.type !== 'Split Shift') {
+                                    const bEnd = b.end || (log.out || (isLive ? nowStr : b.start));
+                                    breakMins += this.diffInMins(b.start, bEnd);
+                                }
+                            }
+                        }
+
+                        if (log && log.in && (log.out || isLive)) {
+                            const effOut = log.out || nowStr;
+                            const gross = this.diffInMins(log.in, effOut);
+                            let splitMins = 0;
+                            let allBreakMins = 0;
+                            if (log.breaks && log.breaks.length) {
+                                for (let bi = 0; bi < log.breaks.length; bi++) {
+                                    const b = log.breaks[bi];
+                                    const dur = this.diffInMins(b.start, b.end || effOut);
+                                    allBreakMins += dur;
+                                    if (b.type === 'Split Shift') splitMins += dur;
+                                }
+                            }
+                            elapsedMins = Math.max(0, gross - splitMins);
+                            activeMins = Math.max(0, gross - allBreakMins);
+                        }
+
+                        const requiredMins = this.getRequiredActiveMinsForStatus(statusId);
+                        const isShortShift = !!(log?.in && log?.out && activeMins > 0 && requiredMins > 0 && activeMins < requiredMins);
+                        const isBreakViolation = breakMins > 60;
+                        const hasBreaks = !!(log?.breaks?.length);
+                        const hasCaptchas = !!(log?.captchas?.length);
+
+                        rows.push({
+                            key: `${dStr}|${m.id}`,
+                            date: dStr,
+                            member: m,
+                            log,
+                            statusId,
+                            isActiveDuty: isLive,
+                            onBreak: onBreak && isLive,
+                            elapsedMins,
+                            activeMins,
+                            breakMins,
+                            requiredMins,
+                            isShortShift,
+                            isBreakViolation,
+                            hasBreaks,
+                            hasCaptchas
+                        });
+                    }
+                }
+                return rows;
+            });
+        },
+
+        getLogQuickCounts(logSearch = '') {
+            const rows = this.getBaseRecordRows(logSearch);
+            let active = 0, punchedout = 0, onBreak = 0;
+            for (let i = 0; i < rows.length; i++) {
+                if (rows[i].isActiveDuty) active++;
+                if (rows[i].log?.out) punchedout++;
+                if (rows[i].onBreak) onBreak++;
+            }
+            return { all: rows.length, active, punchedout, break: onBreak };
+        },
+
+        getVisibleRecordRows(logSearch = '', quickFilter = 'all', sortField = 'name', sortAsc = true) {
+            const base = this.getBaseRecordRows(logSearch);
+            const list = quickFilter === 'all' ? base : base.filter(r => {
+                if (quickFilter === 'active') return r.isActiveDuty;
+                if (quickFilter === 'punchedout') return !!r.log?.out;
+                if (quickFilter === 'break') return r.onBreak;
                 return true;
             });
+
+            if (!sortField) return list;
+
+            const statusLabelMap = new Map(this.statusOptions.map(s => [s.id, s.label]));
+
+            return list.slice().sort((a, b) => {
+                if (sortField === 'date') {
+                    return (sortAsc ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date)) || a.member.name.localeCompare(b.member.name);
+                }
+                if (sortField === 'name') {
+                    return (sortAsc ? a.member.name.localeCompare(b.member.name) : b.member.name.localeCompare(a.member.name)) || b.date.localeCompare(a.date);
+                }
+                if (sortField === 'in' || sortField === 'out') {
+                    const ta = parseTimeToMins(a.log?.[sortField]);
+                    const tb = parseTimeToMins(b.log?.[sortField]);
+                    if (ta < 0 && tb < 0) return a.member.name.localeCompare(b.member.name);
+                    if (ta < 0) return 1;
+                    if (tb < 0) return -1;
+                    return (sortAsc ? (ta - tb) : (tb - ta)) || a.member.name.localeCompare(b.member.name);
+                }
+                if (sortField === 'elapsed' || sortField === 'active') {
+                    const hasA = !!(a.log?.in && (a.log?.out || a.isActiveDuty));
+                    const hasB = !!(b.log?.in && (b.log?.out || b.isActiveDuty));
+                    if (!hasA && !hasB) return a.member.name.localeCompare(b.member.name);
+                    if (!hasA) return 1;
+                    if (!hasB) return -1;
+                    const va = sortField === 'elapsed' ? a.elapsedMins : a.activeMins;
+                    const vb = sortField === 'elapsed' ? b.elapsedMins : b.activeMins;
+                    return (sortAsc ? (va - vb) : (vb - va)) || a.member.name.localeCompare(b.member.name);
+                }
+                if (sortField === 'break') {
+                    return (sortAsc ? (a.breakMins - b.breakMins) : (b.breakMins - a.breakMins)) || a.member.name.localeCompare(b.member.name);
+                }
+                if (sortField === 'status') {
+                    if (!a.statusId && !b.statusId) return a.member.name.localeCompare(b.member.name);
+                    if (!a.statusId) return 1;
+                    if (!b.statusId) return -1;
+                    const la = statusLabelMap.get(a.statusId) || a.statusId;
+                    const lb = statusLabelMap.get(b.statusId) || b.statusId;
+                    return (sortAsc ? la.localeCompare(lb) : lb.localeCompare(la)) || a.member.name.localeCompare(b.member.name);
+                }
+                return 0;
+            });
+        },
+
+        async loadLogDateRange() {
+            if (!this.logStartDate) this.logStartDate = this.initialToday;
+            if (!this.logEndDate) this.logEndDate = this.logStartDate;
+
+            if (this.logStartDate > this.logEndDate) {
+                this.logEndDate = this.logStartDate;
+            }
+
+            const startMs = new Date(this.logStartDate + 'T00:00:00Z').getTime();
+            const endMs = new Date(this.logEndDate + 'T00:00:00Z').getTime();
+            const spanDays = Math.floor((endMs - startMs) / 86400000) + 1;
+
+            if (spanDays > 31) {
+                const clamped = new Date(endMs - 30 * 86400000);
+                this.logStartDate = clamped.toISOString().slice(0, 10);
+                this.showNote("Log range capped at 31 days. Use Reports for longer periods.", "error");
+            }
+
+            this.currentDate = this.logEndDate;
+            const dates = this.getLogDatesInRange();
+            const needsFetch = dates.some(d => this.scopeStartStr && d < this.scopeStartStr && !this.fetchedOldDates.has(d));
+
+            if (!needsFetch) {
+                invalidateMemo();
+                return;
+            }
+
+            this.isSyncing = true;
+            try {
+                const [{ data: aData }, { data: pData }, { data: bData }, { data: capData }] = await Promise.all([
+                    this.supabase.from('attendance').select('*').gte('date', this.logStartDate).lte('date', this.logEndDate),
+                    this.supabase.from('punch_logs').select('*').gte('date', this.logStartDate).lte('date', this.logEndDate),
+                    this.supabase.from('break_logs').select('*').gte('log_date', this.logStartDate).lte('log_date', this.logEndDate),
+                    this.supabase.from('captcha_logs').select('*').gte('log_date', this.logStartDate).lte('log_date', this.logEndDate)
+                ]);
+
+                if (aData) {
+                    aData.forEach(r => {
+                        if (!this.attendanceData[r.date]) this.attendanceData[r.date] = {};
+                        this.attendanceData[r.date][r.member_id] = r.status;
+                    });
+                    this.attendanceData = { ...this.attendanceData };
+                }
+
+                if (pData) {
+                    pData.forEach(r => {
+                        if (!this.punchLogs[r.date]) this.punchLogs[r.date] = {};
+                        if (!this.punchLogs[r.date][r.member_id]) {
+                            this.punchLogs[r.date][r.member_id] = { in: r.in_time || '', out: r.out_time || '', in_ip: r.in_ip || '', out_ip: r.out_ip || '', breaks: [], captchas: [] };
+                        } else {
+                            this.punchLogs[r.date][r.member_id].in = r.in_time || '';
+                            this.punchLogs[r.date][r.member_id].out = r.out_time || '';
+                            this.punchLogs[r.date][r.member_id].in_ip = r.in_ip || '';
+                            this.punchLogs[r.date][r.member_id].out_ip = r.out_ip || '';
+                        }
+                    });
+                }
+
+                if (bData) {
+                    bData.forEach(b => {
+                        if (!this.punchLogs[b.log_date]) this.punchLogs[b.log_date] = {};
+                        if (!this.punchLogs[b.log_date][b.member_id]) this.punchLogs[b.log_date][b.member_id] = { in: '', out: '', in_ip: '', out_ip: '', breaks: [], captchas: [] };
+                        const breaks = this.punchLogs[b.log_date][b.member_id].breaks;
+                        if (!breaks.find(ex => ex.start === b.start_time)) {
+                            breaks.push({ start: b.start_time, end: b.end_time || '', type: b.type || '' });
+                        }
+                    });
+                }
+
+                if (capData) {
+                    capData.forEach(c => {
+                        if (!this.punchLogs[c.log_date]) this.punchLogs[c.log_date] = {};
+                        if (!this.punchLogs[c.log_date][c.member_id]) this.punchLogs[c.log_date][c.member_id] = { in: '', out: '', in_ip: '', out_ip: '', breaks: [], captchas: [] };
+                        const caps = this.punchLogs[c.log_date][c.member_id].captchas;
+                        if (!caps.find(ex => ex.time === c.check_time)) {
+                            caps.push({ time: c.check_time, status: c.status, ip: c.ip_address || '' });
+                        }
+                    });
+                }
+
+                dates.forEach(d => this.fetchedOldDates.add(d));
+                this.punchLogs = { ...this.punchLogs };
+                invalidateMemo();
+                this.showNote(`Loaded logs for ${this.formatDate(this.logStartDate)} to ${this.formatDate(this.logEndDate)}`, "success");
+            } catch (e) {
+                console.error("Log Range Fetch Error:", e);
+                this.showNote("Failed to fetch log range", "error");
+            } finally {
+                this.isSyncing = false;
+            }
+        },
+
+        shiftLogRange(deltaDays) {
+            const shiftStr = (str) => {
+                const parts = (str || this.initialToday).split('-').map(Number);
+                const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+                dt.setUTCDate(dt.getUTCDate() + deltaDays);
+                return dt.toISOString().slice(0, 10);
+            };
+            this.logStartDate = shiftStr(this.logStartDate);
+            this.logEndDate = shiftStr(this.logEndDate);
+            this.loadLogDateRange();
+        },
+
+        resetLogToToday() {
+            this.logStartDate = this.initialToday;
+            this.logEndDate = this.initialToday;
+            this.currentDate = this.initialToday;
+            invalidateMemo();
+        },
+
+        async exportCurrentLogView(logSearch = '', quickFilter = 'all', sortField = 'name', sortAsc = true) {
+            if (!this.hasAccess('record')) return this.showNote("Access denied", "error");
+            if (!(await ensureXLSX())) return this.showNote("Failed to load Excel engine", "error");
+
+            const rows = this.getVisibleRecordRows(logSearch, quickFilter, sortField, sortAsc);
+            if (!rows.length) return this.showNote("No log rows to export", "error");
+
+            const statusMap = new Map(this.statusOptions.map(s => [s.id, s.label]));
+            const exportRows = rows.map(r => {
+                const violations = [];
+                if (r.isBreakViolation) violations.push('Break > 60m');
+                if (r.isShortShift) violations.push(`Shift < ${Math.round(r.requiredMins / 60)}h`);
+                const captchaFails = (r.log?.captchas || []).filter(c => c.status !== 'Passed').length;
+
+                return {
+                    'Date': r.date,
+                    'Emp ID': r.member.empId,
+                    'Name': r.member.name,
+                    'Department': r.member.dept || 'General',
+                    'Shift': r.member.shift || '',
+                    'In Punch': r.log?.in || '',
+                    'Out Punch': r.log?.out || (r.isActiveDuty ? 'Active' : ''),
+                    'Shift Elapsed': this.formatClockDisplay(r.elapsedMins),
+                    'Net Active': this.formatClockDisplay(r.activeMins),
+                    'Break (Mins)': r.breakMins,
+                    'Status': statusMap.get(r.statusId) || 'Pending',
+                    'Violations': violations.length ? violations.join(', ') : 'None',
+                    'Captcha Fails': captchaFails,
+                    'In IP': r.log?.in_ip || '',
+                    'Out IP': r.log?.out_ip || ''
+                };
+            });
+
+            const wb = XLSX.utils.book_new();
+            const ws = XLSX.utils.json_to_sheet(exportRows);
+            ws['!cols'] = [
+                { wch: 12 }, { wch: 10 }, { wch: 22 }, { wch: 15 }, { wch: 15 },
+                { wch: 11 }, { wch: 11 }, { wch: 14 }, { wch: 12 }, { wch: 13 },
+                { wch: 15 }, { wch: 24 }, { wch: 14 }, { wch: 32 }, { wch: 32 }
+            ];
+            XLSX.utils.book_append_sheet(wb, ws, 'Log_View');
+
+            const suffix = this.logStartDate === this.logEndDate
+                ? this.logStartDate
+                : `${this.logStartDate}_to_${this.logEndDate}`;
+            XLSX.writeFile(wb, `Log_View_${suffix}.xlsx`);
+            this.showNote(`Exported ${exportRows.length} log rows`, "success");
         },
 
         getFilteredDatesByPeriod(p) {
@@ -3366,7 +3725,7 @@ async clearBroadcast() {
             const actor = this.activeAuthSession;
             return memoizeFrame('filteredMembers', [
                 this.members, this.filterName, this.filterDept, this.view,
-                this.currentDate, this.summaryStartDate,
+                this.currentDate, this.logStartDate, this.summaryStartDate,
                 this.isManagerOrLead, this.isSuperUser, actor?.dept
             ], () => {
                 return this.members.filter(m => {
@@ -3378,7 +3737,10 @@ async clearBroadcast() {
                         if (this.filterDept && m.dept !== this.filterDept) return false;
                     }
 
-                    if (this.view === 'record' || this.view === 'dashboard') {
+                    if (this.view === 'record') {
+                        if (m.doe && m.doe < (this.logStartDate || this.currentDate)) return false;
+                    }
+                    if (this.view === 'dashboard') {
                         if (m.doe && m.doe < this.currentDate) return false;
                     }
 
@@ -3393,16 +3755,16 @@ async clearBroadcast() {
 
         handleNameFilterChange() { if (this.filterName) this.filterDept = this.members.find(m => m.id === this.filterName)?.dept; },
 
-        markAttendance(id, s) {
+        markAttendance(id, s, dateKey = this.currentDate) {
             if (!this.hasWriteAccess('record')) return this.showNote("Read-only access for Log", "error");
-            if (!this.attendanceData[this.currentDate]) this.attendanceData[this.currentDate] = {};
-            this.attendanceData[this.currentDate][id] = s;
+            if (!this.attendanceData[dateKey]) this.attendanceData[dateKey] = {};
+            this.attendanceData[dateKey][id] = s;
             this.attendanceData = { ...this.attendanceData };
             invalidateMemo();
-            this.upsertAttCloud(this.currentDate, id, s);
+            this.upsertAttCloud(dateKey, id, s);
         },
 
-        isMarked(id, s) { return this.attendanceData[this.currentDate]?.[id] === s; },
+        isMarked(id, s, dateKey = this.currentDate) { return this.attendanceData[dateKey]?.[id] === s; },
         getTimeInputVal(tStr) {
             if (!tStr || tStr === '--:--') return '';
             if (/^\d{2}:\d{2}$/.test(tStr)) return tStr;
@@ -3417,12 +3779,16 @@ async clearBroadcast() {
         async commitEditLog() {
             if (!this.hasWriteAccess('record')) {
                 this.editingLogId = null;
+                this.editingLogDate = null;
+                this.editingLogKey = null;
                 return this.showNote("Read-only access for Log", "error");
             }
             if (!this.editingLogId) return;
             const id = this.editingLogId;
-            if (!this.punchLogs[this.currentDate]) this.punchLogs[this.currentDate] = {};
-            if (!this.punchLogs[this.currentDate][id]) this.punchLogs[this.currentDate][id] = { in: '', out: '', in_ip: '', out_ip: '', breaks: [], captchas: [] };
+            const targetDate = this.editingLogDate || this.currentDate;
+
+            if (!this.punchLogs[targetDate]) this.punchLogs[targetDate] = {};
+            if (!this.punchLogs[targetDate][id]) this.punchLogs[targetDate][id] = { in: '', out: '', in_ip: '', out_ip: '', breaks: [], captchas: [] };
 
             const formatT = (t) => {
                 if (!t) return '';
@@ -3437,8 +3803,8 @@ async clearBroadcast() {
                 this.showNote("Warning: Shift exceeds 18h. Verify AM/PM punch order.", "error");
             }
 
-            this.punchLogs[this.currentDate][id].in = nextIn;
-            this.punchLogs[this.currentDate][id].out = nextOut;
+            this.punchLogs[targetDate][id].in = nextIn;
+            this.punchLogs[targetDate][id].out = nextOut;
 
             const newBreaks = this.tempPunches.breaks
                 .filter(b => b.start)
@@ -3448,21 +3814,21 @@ async clearBroadcast() {
                     type: b.type || 'Admin Override'
                 }));
 
-            this.punchLogs[this.currentDate][id].breaks = newBreaks;
+            this.punchLogs[targetDate][id].breaks = newBreaks;
             this.punchLogs = { ...this.punchLogs };
             invalidateMemo();
 
-            this.upsertPunchCloud(this.currentDate, id);
+            this.upsertPunchCloud(targetDate, id);
 
             try {
                 await this.supabase.from('break_logs')
                     .delete()
-                    .match({ member_id: id, log_date: this.currentDate });
+                    .match({ member_id: id, log_date: targetDate });
 
                 if (newBreaks.length > 0) {
                     const breakInserts = newBreaks.map(b => ({
                         member_id: id,
-                        log_date: this.currentDate,
+                        log_date: targetDate,
                         start_time: b.start,
                         end_time: b.end || null,
                         type: b.type
@@ -3475,14 +3841,19 @@ async clearBroadcast() {
 
             this.showNote("Punch and Break Timings Saved", "success");
             this.editingLogId = null;
+            this.editingLogDate = null;
+            this.editingLogKey = null;
         },
 
-        async adminToggleBreak(mId) {
+        async adminToggleBreak(mId, dateKey = this.currentDate) {
             if (!this.hasWriteAccess('record')) return this.showNote("Read-only access for Log", "error");
-            if (!this.punchLogs[this.currentDate]) this.punchLogs[this.currentDate] = {};
-            if (!this.punchLogs[this.currentDate][mId]) this.punchLogs[this.currentDate][mId] = { in: '', out: '', in_ip: '', out_ip: '', breaks: [], captchas: [] };
+            if (!this.isMemberActiveDuty(mId, dateKey)) {
+                return this.showNote("Break Start/Stop is only enabled for active duty members", "error");
+            }
+            if (!this.punchLogs[dateKey]) this.punchLogs[dateKey] = {};
+            if (!this.punchLogs[dateKey][mId]) this.punchLogs[dateKey][mId] = { in: '', out: '', in_ip: '', out_ip: '', breaks: [], captchas: [] };
 
-            const breaks = this.punchLogs[this.currentDate][mId].breaks;
+            const breaks = this.punchLogs[dateKey][mId].breaks;
             const currentTime = this.getCurrentTimeIST();
 
             try {
@@ -3490,13 +3861,13 @@ async clearBroadcast() {
                     breaks[breaks.length - 1].end = currentTime;
                     await this.supabase.from('break_logs')
                         .update({ end_time: currentTime })
-                        .match({ member_id: mId, log_date: this.currentDate })
+                        .match({ member_id: mId, log_date: dateKey })
                         .is('end_time', null);
                     this.showNote("Break Force-Ended", "success");
                 } else {
                     breaks.push({ start: currentTime, end: '', type: 'Admin Override' });
                     await this.supabase.from('break_logs').insert({
-                        member_id: mId, log_date: this.currentDate, start_time: currentTime, type: 'Admin Override'
+                        member_id: mId, log_date: dateKey, start_time: currentTime, type: 'Admin Override'
                     });
                     this.showNote("Break Force-Started", "success");
                 }
@@ -3662,13 +4033,16 @@ async clearBroadcast() {
             setTimeout(() => { this.logoutUser(); }, 700);
         },
 
-        toggleEditLog(id) {
+        toggleEditLog(id, dateKey = this.currentDate) {
             if (!this.hasWriteAccess('record')) return this.showNote("Read-only access for Log", "error");
-            if (this.editingLogId === id) this.commitEditLog();
+            const key = `${dateKey}|${id}`;
+            if (this.editingLogKey === key) this.commitEditLog();
             else {
-                if (this.editingLogId) this.commitEditLog();
+                if (this.editingLogKey) this.commitEditLog();
                 this.editingLogId = id;
-                const log = this.punchLogs[this.currentDate]?.[id];
+                this.editingLogDate = dateKey;
+                this.editingLogKey = key;
+                const log = this.punchLogs[dateKey]?.[id];
 
                 this.tempPunches = {
                     in: this.getTimeInputVal(log?.in),
