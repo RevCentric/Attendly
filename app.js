@@ -72,7 +72,7 @@ window.attendanceApp = () => {
             try {
                 await loadScriptOnce('https://cdn.jsdelivr.net/npm/chart.js');
                 if (window.Chart) {
-                    Chart.defaults.color = '#9ca3af';
+                    Chart.defaults.color = '#64748b';
                     Chart.defaults.font.family = 'Outfit';
                 }
             } catch (e) {
@@ -132,21 +132,25 @@ window.attendanceApp = () => {
     let _cachedNetInfo = null;
     let _cachedNetInfoAt = 0;
 
+    const SUPABASE_URL_CONST = 'https://lpthzknjzmxwukwpvhii.supabase.co';
+    const SUPABASE_KEY_CONST = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxwdGh6a25qem14d3Vrd3B2aGlpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUyMzczMDksImV4cCI6MjA5MDgxMzMwOX0.C3uuAVuw3kQWFYcwAFa37bTYbVGOC3DIAgqYpw2osbs';
+
     const syncTrueTime = async () => {
         try {
-            const res = await fetchWithTimeout('https://worldtimeapi.org/api/timezone/Asia/Kolkata', {}, 2500);
-            const data = await res.json();
-            timeDrift = new Date(data.datetime).getTime() - Date.now();
-        } catch (e) {
-            try {
-                const res = await fetchWithTimeout('https://lpthzknjzmxwukwpvhii.supabase.co', { method: 'HEAD' }, 2500);
-                const serverDateStr = res.headers.get('date');
-                if (serverDateStr) {
-                    timeDrift = new Date(serverDateStr).getTime() - Date.now();
+            const res = await fetchWithTimeout(`${SUPABASE_URL_CONST}/rest/v1/`, {
+                method: 'HEAD',
+                headers: { apikey: SUPABASE_KEY_CONST }
+            }, 2500);
+            const serverDateStr = res.headers.get('date');
+            if (serverDateStr) {
+                const parsed = new Date(serverDateStr).getTime();
+                if (!Number.isNaN(parsed)) {
+                    timeDrift = parsed - Date.now();
+                    return;
                 }
-            } catch (err) {
-                console.warn("Time sync fallback failed. Defaulting to local clock.");
             }
+        } catch (e) {
+            // Fall through quietly to local clock
         }
     };
 
@@ -196,14 +200,16 @@ window.attendanceApp = () => {
         localStorage.removeItem('rc_admin_authenticated');
         localStorage.removeItem('rc_admin_pin');
         Object.keys(localStorage).forEach(k => {
-            if (k.startsWith('sb-')) localStorage.removeItem(k);
+            if (k.startsWith('sb-') || k.startsWith('rc_hrv2_')) localStorage.removeItem(k);
         });
         sessionStorage.clear();
     };
 
     return {
         theme: localStorage.getItem('appTheme') || 'light',
-        showPortalCharts: localStorage.getItem('showPortalCharts') !== 'false',
+        showPortalCharts: true,
+        portalDashPeriod: '30d',
+        portalChartType: 'bar',
         originalAdminSession: null,
         isImpersonating: false,
         roleAccess: {},
@@ -339,175 +345,279 @@ window.attendanceApp = () => {
             return icons[type] || '🕒';
         },
 
+        get portalDashboardData() {
+            const empty = {
+                labels: [], activeSeries: [], breakSeries: [],
+                totalActiveMins: 0, avgActiveMins: 0, avgBreakMins: 0,
+                loggedDays: 0, compliancePct: 100, attendanceRatePct: 100,
+                statusCounts: { present: 0, wfh: 0, perm: 0, leave: 0, holiday: 0, lop: 0 },
+                weekdayPattern: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => ({ day, avgActive: 0, avgBreak: 0, days: 0 }))
+            };
+            if (!this.userSession) return empty;
+
+            return memoizeFrame('portalDashboardData', [
+                this.userSession?.id, this.portalDashPeriod, this.calYear, this.calMonth,
+                this.punchLogs, this.attendanceData, this.liveMinuteTick
+            ], () => {
+                const uid = this.userSession.id;
+                const period = this.portalDashPeriod || '30d';
+                const activeShiftDate = this.getActiveShiftDate();
+                const dateEntries = [];
+
+                if (period === '7d' || period === '30d') {
+                    const count = period === '7d' ? 7 : 30;
+                    for (let i = count - 1; i >= 0; i--) {
+                        const d = getISTDateObject();
+                        d.setUTCDate(d.getUTCDate() - i);
+                        dateEntries.push({
+                            dStr: getISTString(d),
+                            label: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+                            dow: d.getUTCDay()
+                        });
+                    }
+                } else if (period === 'mtd') {
+                    const daysInMonth = new Date(Date.UTC(this.calYear, this.calMonth + 1, 0)).getUTCDate();
+                    const ymPrefix = `${this.calYear}-${String(this.calMonth + 1).padStart(2, '0')}-`;
+                    for (let i = 1; i <= daysInMonth; i++) {
+                        const dStr = ymPrefix + String(i).padStart(2, '0');
+                        if (dStr > this.initialToday && this.calYear === todayObj.getUTCFullYear() && this.calMonth === todayObj.getUTCMonth()) break;
+                        const dt = new Date(Date.UTC(this.calYear, this.calMonth, i));
+                        dateEntries.push({
+                            dStr,
+                            label: String(i),
+                            dow: dt.getUTCDay()
+                        });
+                    }
+                } else {
+                    // YTD: aggregate by month across selected calYear
+                    const monthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+                    const maxMonth = (this.calYear === todayObj.getUTCFullYear()) ? (todayObj.getUTCMonth() + 1) : 12;
+                    for (let m = 1; m <= maxMonth; m++) {
+                        const daysInM = new Date(Date.UTC(this.calYear, m, 0)).getUTCDate();
+                        const ymPrefix = `${this.calYear}-${String(m).padStart(2, '0')}-`;
+                        for (let i = 1; i <= daysInM; i++) {
+                            const dStr = ymPrefix + String(i).padStart(2, '0');
+                            if (dStr > this.initialToday) break;
+                            const dt = new Date(Date.UTC(this.calYear, m - 1, i));
+                            dateEntries.push({ dStr, label: monthLabels[m - 1], monthIdx: m - 1, dow: dt.getUTCDay() });
+                        }
+                    }
+                }
+
+                const statusCounts = { present: 0, wfh: 0, perm: 0, leave: 0, holiday: 0, lop: 0 };
+                const weekdayBuckets = Array.from({ length: 7 }, () => ({ act: 0, brk: 0, days: 0 }));
+                const labels = [];
+                const activeSeries = [];
+                const breakSeries = [];
+                const ytdBuckets = period === 'ytd'
+                    ? Array.from({ length: 12 }, () => ({ act: 0, brk: 0, days: 0 }))
+                    : null;
+
+                let totalActiveMins = 0;
+                let totalBreakMins = 0;
+                let loggedDays = 0;
+                let compliantBreakDays = 0;
+                let recordedAttendanceDays = 0;
+                let positiveAttendanceDays = 0;
+
+                for (let i = 0; i < dateEntries.length; i++) {
+                    const { dStr, label, dow, monthIdx } = dateEntries[i];
+                    const st = this.attendanceData[dStr]?.[uid];
+                    if (st) {
+                        if (st === 'p') { statusCounts.present++; recordedAttendanceDays++; positiveAttendanceDays++; }
+                        else if (st === 'wfh') { statusCounts.wfh++; recordedAttendanceDays++; positiveAttendanceDays++; }
+                        else if (st === '1p') { statusCounts.perm += 1; recordedAttendanceDays++; positiveAttendanceDays++; }
+                        else if (st === '2p') { statusCounts.perm += 2; recordedAttendanceDays++; positiveAttendanceDays++; }
+                        else if (st === 'co') { statusCounts.present++; recordedAttendanceDays++; positiveAttendanceDays++; }
+                        else if (st === 'a') { statusCounts.leave++; recordedAttendanceDays++; }
+                        else if (st === 'h') { statusCounts.leave += 0.5; statusCounts.present += 0.5; recordedAttendanceDays++; positiveAttendanceDays += 0.5; }
+                        else if (st === 'fh') { statusCounts.holiday++; }
+                        else if (['lop', 'loph', 'lop1', 'lop2'].includes(st)) {
+                            const lopWeight = st === 'lop' ? 1 : (st === 'loph' ? 0.5 : (st === 'lop1' ? 0.125 : 0.25));
+                            statusCounts.lop += lopWeight;
+                            recordedAttendanceDays++;
+                            if (st !== 'lop') positiveAttendanceDays += (1 - lopWeight);
+                        }
+                    }
+
+                    const log = this.punchLogs[dStr]?.[uid];
+                    let actMins = 0;
+                    let brkMins = 0;
+
+                    if (log && log.in && (log.out || dStr === activeShiftDate)) {
+                        actMins = this.getActiveMinsForLog(log, dStr);
+                        brkMins = this.calculateTotalBreakMins(log.breaks);
+                        if (actMins > 0) {
+                            totalActiveMins += actMins;
+                            totalBreakMins += brkMins;
+                            loggedDays++;
+                            if (brkMins <= 60) compliantBreakDays++;
+                            const wdIdx = (dow + 6) % 7; // Mon=0 .. Sun=6
+                            weekdayBuckets[wdIdx].act += actMins;
+                            weekdayBuckets[wdIdx].brk += brkMins;
+                            weekdayBuckets[wdIdx].days++;
+                        }
+                        if (ytdBuckets && monthIdx !== undefined && actMins > 0) {
+                            ytdBuckets[monthIdx].act += actMins;
+                            ytdBuckets[monthIdx].brk += brkMins;
+                            ytdBuckets[monthIdx].days++;
+                        }
+                    }
+
+                    if (period !== 'ytd') {
+                        labels.push(label);
+                        activeSeries.push(actMins);
+                        breakSeries.push(brkMins);
+                    }
+                }
+
+                if (period === 'ytd' && ytdBuckets) {
+                    const monthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+                    const maxMonth = (this.calYear === todayObj.getUTCFullYear()) ? (todayObj.getUTCMonth() + 1) : 12;
+                    for (let m = 0; m < maxMonth; m++) {
+                        labels.push(monthLabels[m]);
+                        const b = ytdBuckets[m];
+                        activeSeries.push(b.days ? Math.round(b.act / b.days) : 0);
+                        breakSeries.push(b.days ? Math.round(b.brk / b.days) : 0);
+                    }
+                }
+
+                const avgActiveMins = loggedDays ? Math.round(totalActiveMins / loggedDays) : 0;
+                const avgBreakMins = loggedDays ? Math.round(totalBreakMins / loggedDays) : 0;
+                const compliancePct = loggedDays ? Math.round((compliantBreakDays / loggedDays) * 100) : 100;
+                const attendanceRatePct = recordedAttendanceDays ? Math.round((positiveAttendanceDays / recordedAttendanceDays) * 100) : 100;
+                const wdNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+                const weekdayPattern = weekdayBuckets.map((b, idx) => ({
+                    day: wdNames[idx],
+                    avgActive: b.days ? Math.round(b.act / b.days) : 0,
+                    avgBreak: b.days ? Math.round(b.brk / b.days) : 0,
+                    days: b.days
+                }));
+
+                return {
+                    labels,
+                    activeSeries,
+                    breakSeries,
+                    totalActiveMins,
+                    avgActiveMins,
+                    avgBreakMins,
+                    loggedDays,
+                    compliancePct,
+                    attendanceRatePct,
+                    statusCounts: {
+                        present: Number(statusCounts.present.toFixed(1)),
+                        wfh: statusCounts.wfh,
+                        perm: statusCounts.perm,
+                        leave: Number(statusCounts.leave.toFixed(1)),
+                        holiday: statusCounts.holiday,
+                        lop: Number(statusCounts.lop.toFixed(2))
+                    },
+                    weekdayPattern
+                };
+            });
+        },
+
         async renderUserCharts() {
-            if (this.view !== 'portal' || !this.userSession || !this.showPortalCharts) return;
+            if (this.view !== 'portal' || !this.userSession) return;
             const ready = await ensureChartJS();
-            if (!ready || this.view !== 'portal' || !this.userSession || !this.showPortalCharts) return;
+            if (!ready || this.view !== 'portal' || !this.userSession) return;
 
-            const uid = this.userSession.id;
-            const ymPrefix = `${this.calYear}-${String(this.calMonth + 1).padStart(2, '0')}-`;
+            const dash = this.portalDashboardData;
+            const ACTIVE_TARGET = 480;
+            const BREAK_LIMIT = 60;
+            const chartMode = this.portalChartType === 'line' ? 'line' : 'bar';
 
-            let p = 0, a = 0, prm = 0, lop = 0, lv = 0;
-            let totalAct = 0, totalBrk = 0, days = 0;
-
-            for (let i = 1; i <= 31; i++) {
-                const dStr = ymPrefix + String(i).padStart(2, '0');
-                const st = this.attendanceData[dStr]?.[uid];
-                if (st) {
-                    if (['p', 'wfh', 'co', '1p', '2p', 'lop1', 'lop2'].includes(st)) p++;
-                    else if (st === 'a') a++;
-                    else if (st === 'h') lv += 0.5;
-                    else if (st === 'fh') lv += 1;
-                    else if (st === 'lop') lop += 1;
-                    else if (st === 'loph') lop += 0.5;
-
-                    if (st === '1p') prm += 1;
-                    else if (st === '2p') prm += 2;
-                    else if (st === 'lop1') lop += 0.125;
-                    else if (st === 'lop2') lop += 0.25;
-                }
-
-                const log = this.punchLogs[dStr]?.[uid];
-                if (log && log.in && log.out) {
-                    totalAct += this.getActiveMinsForLog(log, dStr);
-                    totalBrk += this.calculateTotalBreakMins(log.breaks);
-                    days++;
-                }
-            }
-
-            if (window.userPolarChart) window.userPolarChart.destroy();
-            if (window.userBarChart) window.userBarChart.destroy();
-            if (window.userRadialChart) window.userRadialChart.destroy();
+            if (window.userPolarChart) { window.userPolarChart.destroy(); window.userPolarChart = null; }
+            if (window.userBarChart) { window.userBarChart.destroy(); window.userBarChart = null; }
+            if (window.userRadialChart) { window.userRadialChart.destroy(); window.userRadialChart = null; }
 
             const isDark = this.theme === 'dark';
-            const fontColor = isDark ? '#d4d4d8' : '#475569';
-            const gridColor = isDark ? 'rgba(63,63,70,0.45)' : 'rgba(203,213,225,0.6)';
+            const fontColor = isDark ? '#cbd5e1' : '#475569';
+            const gridColor = isDark ? 'rgba(51,65,85,0.45)' : 'rgba(203,213,225,0.6)';
 
             const ctxPolar = document.getElementById('polarChart');
             if (ctxPolar) {
+                const sc = dash.statusCounts;
                 window.userPolarChart = new Chart(ctxPolar, {
-                    type: 'polarArea',
+                    type: 'doughnut',
                     data: {
-                        labels: ['Present', 'Absent', 'Perm (Hrs)', 'LOP', 'Holiday / Half'],
+                        labels: ['Present', 'WFH', 'Perm (Hrs)', 'Leave', 'Holiday', 'LOP'],
                         datasets: [{
-                            data: [p, a, prm, Number(lop.toFixed(2)), lv],
+                            data: [sc.present, sc.wfh, sc.perm, sc.leave, sc.holiday, sc.lop],
                             backgroundColor: [
-                                'rgba(16, 185, 129, 0.78)',
-                                'rgba(242, 101, 34, 0.78)',
-                                'rgba(15, 76, 129, 0.78)',
-                                'rgba(225, 29, 72, 0.78)',
-                                'rgba(139, 92, 246, 0.78)'
+                                '#0f4c81',
+                                '#2c6db2',
+                                '#f26522',
+                                '#f59e0b',
+                                '#8b5cf6',
+                                '#e11d48'
                             ],
-                            borderColor: isDark ? '#18181b' : '#ffffff',
+                            borderColor: isDark ? '#121c2d' : '#ffffff',
                             borderWidth: 2
                         }]
                     },
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
+                        cutout: '62%',
                         plugins: {
                             legend: {
                                 position: 'right',
-                                labels: { color: fontColor, boxWidth: 10, usePointStyle: true, font: { family: 'Outfit', weight: '700', size: 11 } }
-                            }
-                        },
-                        scales: {
-                            r: {
-                                grid: { color: gridColor },
-                                ticks: { backdropColor: 'transparent', color: fontColor, font: { size: 9 } }
+                                labels: { color: fontColor, boxWidth: 10, usePointStyle: true, font: { family: 'Outfit', weight: '600', size: 11 } }
                             }
                         }
                     }
                 });
             }
 
-            // Build rolling Last 30 Days datasets (IST)
-            const ACTIVE_TARGET = 480; // 8h target in minutes
-            const BREAK_LIMIT = 60;    // 60m daily allowance
-
-            const last30Labels = [];
-            const last30Active = [];
-            const last30Break = [];
-            let sumAct30 = 0, actDays30 = 0;
-            let sumBrk30 = 0, brkDays30 = 0;
-            const activeShiftDate = this.getActiveShiftDate();
-
-            for (let i = 29; i >= 0; i--) {
-                const d = getISTDateObject();
-                d.setUTCDate(d.getUTCDate() - i);
-                const dStr = getISTString(d);
-                last30Labels.push(
-                    d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
-                );
-
-                const log = this.punchLogs[dStr]?.[uid];
-                let actMins = 0;
-                let brkMins = 0;
-
-                if (log && log.in) {
-                    const isCountable = Boolean(log.out || dStr === activeShiftDate);
-                    if (isCountable) {
-                        actMins = this.getActiveMinsForLog(log, dStr);
-                        brkMins = this.calculateTotalBreakMins(log.breaks);
-                        if (actMins > 0) {
-                            sumAct30 += actMins;
-                            actDays30++;
-                        }
-                        sumBrk30 += brkMins;
-                        brkDays30++;
-                    }
-                }
-
-                last30Active.push(actMins);
-                last30Break.push(brkMins);
-            }
-
-            const avgAct30 = actDays30 ? Math.round(sumAct30 / actDays30) : 0;
-            const avgBrk30 = brkDays30 ? Math.round(sumBrk30 / brkDays30) : 0;
-
-// Active Shift Pace: Last 30 Days Bar Graph + 30D Avg Line + 480m Target Line
             const ctxBar = document.getElementById('barChart');
             if (ctxBar) {
-                const activeBarColors = last30Active.map(v =>
-                    (v > 0 && v < ACTIVE_TARGET) ? '#e11d48' : '#0f4c81'
-                );
+                const labels = dash.labels;
+                const activeVals = dash.activeSeries;
+                const activeColors = activeVals.map(v => (v > 0 && v < ACTIVE_TARGET) ? '#e11d48' : '#0f4c81');
+                const avgArr = Array(labels.length).fill(dash.avgActiveMins);
+                const targetArr = Array(labels.length).fill(ACTIVE_TARGET);
 
                 window.userBarChart = new Chart(ctxBar, {
-                    type: 'bar',
+                    type: chartMode,
                     data: {
-                        labels: last30Labels,
+                        labels,
                         datasets: [
                             {
-                                type: 'bar',
+                                type: chartMode,
                                 label: 'Active (m)',
-                                data: last30Active,
-                                backgroundColor: activeBarColors,
+                                data: activeVals,
+                                backgroundColor: chartMode === 'line' ? 'rgba(15, 76, 129, 0.14)' : activeColors,
+                                borderColor: '#0f4c81',
+                                borderWidth: chartMode === 'line' ? 2.5 : 0,
+                                tension: 0.35,
+                                fill: chartMode === 'line',
+                                pointRadius: chartMode === 'line' ? 3 : 0,
+                                pointBackgroundColor: activeColors,
                                 borderRadius: 4,
                                 barPercentage: 0.78,
-                                categoryPercentage: 0.88,
+                                categoryPercentage: 0.86,
                                 order: 3
                             },
                             {
                                 type: 'line',
-                                label: `30D Avg (${this.formatBreakDisplay(avgAct30)})`,
-                                data: Array(30).fill(avgAct30),
+                                label: `Avg (${this.formatBreakDisplay(dash.avgActiveMins)})`,
+                                data: avgArr,
                                 borderColor: '#f26522',
                                 borderWidth: 2,
                                 borderDash: [6, 4],
                                 pointRadius: 0,
-                                pointHoverRadius: 0,
                                 fill: false,
                                 order: 2
                             },
                             {
                                 type: 'line',
-                                label: `Target (${ACTIVE_TARGET}m)`,
-                                data: Array(30).fill(ACTIVE_TARGET),
+                                label: 'Target (8h)',
+                                data: targetArr,
                                 borderColor: '#10b981',
                                 borderWidth: 1.75,
                                 borderDash: [2, 3],
                                 pointRadius: 0,
-                                pointHoverRadius: 0,
                                 fill: false,
                                 order: 1
                             }
@@ -520,13 +630,13 @@ window.attendanceApp = () => {
                         plugins: {
                             legend: {
                                 position: 'bottom',
-                                labels: { color: fontColor, boxWidth: 10, usePointStyle: true, font: { family: 'Outfit', weight: '700', size: 10 } }
+                                labels: { color: fontColor, boxWidth: 10, usePointStyle: true, font: { family: 'Outfit', weight: '600', size: 11 } }
                             },
                             tooltip: {
                                 callbacks: {
                                     label: (ctx) => {
                                         const val = ctx.parsed.y;
-                                        const flag = ctx.dataset.type === 'bar' && val > 0 && val < ACTIVE_TARGET ? ' — Below Target' : '';
+                                        const flag = ctx.datasetIndex === 0 && val > 0 && val < ACTIVE_TARGET ? ' — Below Target' : '';
                                         return `${ctx.dataset.label}: ${val}m (${this.formatBreakDisplay(val)})${flag}`;
                                     }
                                 }
@@ -535,62 +645,67 @@ window.attendanceApp = () => {
                         scales: {
                             x: {
                                 grid: { display: false },
-                                ticks: { color: fontColor, maxTicksLimit: 6, maxRotation: 0, font: { size: 9, weight: '600' } }
+                                ticks: { color: fontColor, maxTicksLimit: 8, maxRotation: 0, font: { family: 'Outfit', size: 10, weight: '600' } }
                             },
                             y: {
                                 beginAtZero: true,
-                                suggestedMax: Math.max(540, ...last30Active),
+                                suggestedMax: Math.max(540, ...activeVals),
                                 grid: { color: gridColor },
-                                ticks: { color: fontColor, font: { size: 9 } }
+                                ticks: { color: fontColor, font: { family: 'Outfit', size: 10 } }
                             }
                         }
                     }
                 });
             }
 
-            // Break Budget: Last 30 Days Bar Graph + 30D Avg Line + 60m Limit Line
             const ctxRadial = document.getElementById('radialChart');
             if (ctxRadial) {
-                const breakBarColors = last30Break.map(v =>
-                    v > BREAK_LIMIT ? '#e11d48' : '#f26522'
-                );
+                const labels = dash.labels;
+                const breakVals = dash.breakSeries;
+                const breakColors = breakVals.map(v => v > BREAK_LIMIT ? '#e11d48' : '#f26522');
+                const avgBreakArr = Array(labels.length).fill(dash.avgBreakMins);
+                const limitArr = Array(labels.length).fill(BREAK_LIMIT);
 
                 window.userRadialChart = new Chart(ctxRadial, {
-                    type: 'bar',
+                    type: chartMode,
                     data: {
-                        labels: last30Labels,
+                        labels,
                         datasets: [
                             {
-                                type: 'bar',
+                                type: chartMode,
                                 label: 'Break (m)',
-                                data: last30Break,
-                                backgroundColor: breakBarColors,
+                                data: breakVals,
+                                backgroundColor: chartMode === 'line' ? 'rgba(242, 101, 34, 0.14)' : breakColors,
+                                borderColor: '#f26522',
+                                borderWidth: chartMode === 'line' ? 2.5 : 0,
+                                tension: 0.35,
+                                fill: chartMode === 'line',
+                                pointRadius: chartMode === 'line' ? 3 : 0,
+                                pointBackgroundColor: breakColors,
                                 borderRadius: 4,
                                 barPercentage: 0.78,
-                                categoryPercentage: 0.88,
+                                categoryPercentage: 0.86,
                                 order: 3
                             },
                             {
                                 type: 'line',
-                                label: `30D Avg (${avgBrk30}m)`,
-                                data: Array(30).fill(avgBrk30),
+                                label: `Avg (${dash.avgBreakMins}m)`,
+                                data: avgBreakArr,
                                 borderColor: isDark ? '#38bdf8' : '#0f4c81',
                                 borderWidth: 2,
                                 borderDash: [6, 4],
                                 pointRadius: 0,
-                                pointHoverRadius: 0,
                                 fill: false,
                                 order: 2
                             },
                             {
                                 type: 'line',
                                 label: `Limit (${BREAK_LIMIT}m)`,
-                                data: Array(30).fill(BREAK_LIMIT),
+                                data: limitArr,
                                 borderColor: '#e11d48',
                                 borderWidth: 1.75,
                                 borderDash: [2, 3],
                                 pointRadius: 0,
-                                pointHoverRadius: 0,
                                 fill: false,
                                 order: 1
                             }
@@ -603,13 +718,13 @@ window.attendanceApp = () => {
                         plugins: {
                             legend: {
                                 position: 'bottom',
-                                labels: { color: fontColor, boxWidth: 10, usePointStyle: true, font: { family: 'Outfit', weight: '700', size: 10 } }
+                                labels: { color: fontColor, boxWidth: 10, usePointStyle: true, font: { family: 'Outfit', weight: '600', size: 11 } }
                             },
                             tooltip: {
                                 callbacks: {
                                     label: (ctx) => {
                                         const val = ctx.parsed.y;
-                                        const flag = ctx.dataset.type === 'bar' && val > BREAK_LIMIT ? ' — Exceeded' : '';
+                                        const flag = ctx.datasetIndex === 0 && val > BREAK_LIMIT ? ' — Exceeded' : '';
                                         return `${ctx.dataset.label}: ${val}m${flag}`;
                                     }
                                 }
@@ -618,19 +733,20 @@ window.attendanceApp = () => {
                         scales: {
                             x: {
                                 grid: { display: false },
-                                ticks: { color: fontColor, maxTicksLimit: 6, maxRotation: 0, font: { size: 9, weight: '600' } }
+                                ticks: { color: fontColor, maxTicksLimit: 8, maxRotation: 0, font: { family: 'Outfit', size: 10, weight: '600' } }
                             },
                             y: {
                                 beginAtZero: true,
-                                suggestedMax: Math.max(80, ...last30Break),
+                                suggestedMax: Math.max(80, ...breakVals),
                                 grid: { color: gridColor },
-                                ticks: { color: fontColor, font: { size: 9 } }
+                                ticks: { color: fontColor, font: { family: 'Outfit', size: 10 } }
                             }
                         }
                     }
                 });
             }
-	 },	
+        },
+
         async renderDashboardChart() {
             if (this.view !== 'dashboard') return;
             const ready = await ensureChartJS();
@@ -640,8 +756,8 @@ window.attendanceApp = () => {
             if (window.adminDashboardChart) window.adminDashboardChart.destroy();
 
             const isDark = this.theme === 'dark';
-            const fontColor = isDark ? '#d4d4d8' : '#475569';
-            const gridColor = isDark ? 'rgba(63,63,70,0.45)' : 'rgba(226,232,240,0.8)';
+            const fontColor = isDark ? '#cbd5e1' : '#475569';
+            const gridColor = isDark ? 'rgba(51,65,85,0.45)' : 'rgba(226,232,240,0.8)';
 
             const statsTotals = this.dashboardStats.totals;
             const labels = this.statusOptions.map(s => s.display);
@@ -720,7 +836,7 @@ window.attendanceApp = () => {
         filterDept: '',
         initialToday: initialToday,
         currentDate: initialToday,
-	logStartDate: initialToday,
+        logStartDate: initialToday,
         logEndDate: initialToday,
         liveMinuteTick: Math.floor(Date.now() / 60000),
 
@@ -794,7 +910,7 @@ window.attendanceApp = () => {
         broadcastDept: 'All',
         broadcastMessage: '',
         activeBroadcast: null,
-	broadcastDismissed: false,
+        broadcastDismissed: false,
 
         newRoleName: '',
         newDeptName: '',
@@ -814,7 +930,7 @@ window.attendanceApp = () => {
         logoutTimePreview: '',
         logoutPenaltyWarning: null,
         editingLogId: null,
-	editingLogDate: null,
+        editingLogDate: null,
         editingLogKey: null,
         tempPunches: { in: '', out: '', breaks: [] },
         notification: null,
@@ -890,20 +1006,17 @@ window.attendanceApp = () => {
 
         togglePortalCharts() {
             this.showPortalCharts = !this.showPortalCharts;
-            localStorage.setItem('showPortalCharts', this.showPortalCharts);
-
             if (this.showPortalCharts) {
                 this.$nextTick(() => {
                     setTimeout(() => this.renderUserCharts(), 50);
                 });
-            } else {
-                if (window.userPolarChart) { window.userPolarChart.destroy(); window.userPolarChart = null; }
-                if (window.userBarChart) { window.userBarChart.destroy(); window.userBarChart = null; }
-                if (window.userRadialChart) { window.userRadialChart.destroy(); window.userRadialChart = null; }
             }
         },
 
         async init() {
+            if (this._initialized) return;
+            this._initialized = true;
+
             const todayRef = getISTDateObject();
             const initScopeDate = new Date(todayRef.getTime() - 31 * 86400000);
             this.scopeStartStr = getISTString(initScopeDate);
@@ -914,7 +1027,10 @@ window.attendanceApp = () => {
 
             this.userSession = null;
             this.localSessionToken = null;
-            this.supabase = supabase.createClient(this.supabaseUrl, this.supabaseKey);
+            if (!window.__rcSupabaseClient) {
+                window.__rcSupabaseClient = supabase.createClient(this.supabaseUrl, this.supabaseKey);
+            }
+            this.supabase = window.__rcSupabaseClient;
 
             this.supabase.auth.onAuthStateChange((event) => {
                 if (event === 'SIGNED_OUT' || event === 'USER_DELETED') {
@@ -926,9 +1042,9 @@ window.attendanceApp = () => {
                 }
             });
 
+            localStorage.removeItem('rc_admin_pin');
             if (localStorage.getItem('rc_admin_authenticated') === 'true') {
                 this.isAdminAuthenticated = true;
-                this.adminPinInput = localStorage.getItem('rc_admin_pin') || '';
             }
 
             syncTrueTime();
@@ -947,6 +1063,8 @@ window.attendanceApp = () => {
             });
 
             this.$watch('calMonth', () => { setTimeout(() => this.renderUserCharts(), 50); });
+            this.$watch('portalDashPeriod', () => { setTimeout(() => this.renderUserCharts(), 50); });
+            this.$watch('portalChartType', () => { setTimeout(() => this.renderUserCharts(), 50); });
             this.$watch('dashboardPeriod', () => { setTimeout(() => this.renderDashboardChart(), 50); });
             this.$watch('filterName', () => { setTimeout(() => this.renderDashboardChart(), 50); });
             this.$watch('filterDept', () => { setTimeout(() => this.renderDashboardChart(), 50); });
@@ -972,7 +1090,7 @@ window.attendanceApp = () => {
                 if (this.initialToday !== todayIST) {
                     this.initialToday = todayIST;
                 }
-		const curMinTick = Math.floor(now.getTime() / 60000);
+                const curMinTick = Math.floor(now.getTime() / 60000);
                 if (this.liveMinuteTick !== curMinTick) {
                     this.liveMinuteTick = curMinTick;
                 }
@@ -1192,27 +1310,27 @@ window.attendanceApp = () => {
                     }
                 })
                 .on('broadcast', { event: 'system_notice' }, (payload) => {
-    this.activeBroadcast = payload.payload;
-    this.broadcastDismissed = false;
+                    this.activeBroadcast = payload.payload;
+                    this.broadcastDismissed = false;
 
-    if (this.userSession && (payload.payload.dept === 'All' || payload.payload.dept === this.userSession.dept)) {
-        this.showNote(`📢 NOTICE: ${payload.payload.message}`, "success");
+                    if (this.userSession && (payload.payload.dept === 'All' || payload.payload.dept === this.userSession.dept)) {
+                        this.showNote(`📢 NOTICE: ${payload.payload.message}`, "success");
 
-        if ("Notification" in window && Notification.permission === "granted") {
-            try {
-                new Notification(`📢 ${payload.payload.sender} (Broadcast)`, {
-                    body: payload.payload.message,
-                    icon: "logo.png",
-                    requireInteraction: true
-                });
-            } catch (e) {}
-        }
-    }
-})
-.on('broadcast', { event: 'clear_notice' }, () => {
-    this.activeBroadcast = null;
-    this.broadcastDismissed = false;
-})
+                        if ("Notification" in window && Notification.permission === "granted") {
+                            try {
+                                new Notification(`📢 ${payload.payload.sender} (Broadcast)`, {
+                                    body: payload.payload.message,
+                                    icon: "logo.png",
+                                    requireInteraction: true
+                                });
+                            } catch (e) {}
+                        }
+                    }
+                })
+                .on('broadcast', { event: 'clear_notice' }, () => {
+                    this.activeBroadcast = null;
+                    this.broadcastDismissed = false;
+                })
                 .subscribe();
         },
 
@@ -1233,55 +1351,55 @@ window.attendanceApp = () => {
         },
 
         sendBroadcast() {
-    if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
-    if (!this.broadcastMessage.trim()) {
-        return this.showNote("Please enter a message to broadcast.", "error");
-    }
-    if (!this.systemBroadcastChannel) {
-        return this.showNote("Broadcast channel not connected.", "error");
-    }
+            if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
+            if (!this.broadcastMessage.trim()) {
+                return this.showNote("Please enter a message to broadcast.", "error");
+            }
+            if (!this.systemBroadcastChannel) {
+                return this.showNote("Broadcast channel not connected.", "error");
+            }
 
-    const actor = this.activeAuthSession;
-    const payload = {
-        dept: this.broadcastDept,
-        message: this.broadcastMessage.trim(),
-        sender: actor?.name || 'Admin',
-        time: this.getCurrentTimeIST(),
-        timestamp: Date.now()
-    };
+            const actor = this.activeAuthSession;
+            const payload = {
+                dept: this.broadcastDept,
+                message: this.broadcastMessage.trim(),
+                sender: actor?.name || 'Admin',
+                time: this.getCurrentTimeIST(),
+                timestamp: Date.now()
+            };
 
-    this.activeBroadcast = payload;
-    this.broadcastDismissed = false;
-    this.upsertConfigCloud('active_broadcast', payload);
+            this.activeBroadcast = payload;
+            this.broadcastDismissed = false;
+            this.upsertConfigCloud('active_broadcast', payload);
 
-    this.systemBroadcastChannel.send({
-        type: 'broadcast',
-        event: 'system_notice',
-        payload: payload
-    });
+            this.systemBroadcastChannel.send({
+                type: 'broadcast',
+                event: 'system_notice',
+                payload: payload
+            });
 
-    this.showNote(`Broadcast sent to ${this.broadcastDept}`, "success");
-    this.broadcastMessage = '';
-},
+            this.showNote(`Broadcast sent to ${this.broadcastDept}`, "success");
+            this.broadcastMessage = '';
+        },
 
-async clearBroadcast() {
-    if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
-    this.activeBroadcast = null;
-    this.broadcastDismissed = false;
-    try {
-        await this.supabase.from('system_config').delete().eq('key', 'active_broadcast');
-    } catch (e) {
-        console.error("Failed to delete broadcast:", e);
-    }
-    if (this.systemBroadcastChannel) {
-        this.systemBroadcastChannel.send({
-            type: 'broadcast',
-            event: 'clear_notice',
-            payload: {}
-        });
-    }
-    this.showNote("Broadcast cleared globally", "success");
-},
+        async clearBroadcast() {
+            if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
+            this.activeBroadcast = null;
+            this.broadcastDismissed = false;
+            try {
+                await this.supabase.from('system_config').delete().eq('key', 'active_broadcast');
+            } catch (e) {
+                console.error("Failed to delete broadcast:", e);
+            }
+            if (this.systemBroadcastChannel) {
+                this.systemBroadcastChannel.send({
+                    type: 'broadcast',
+                    event: 'clear_notice',
+                    payload: {}
+                });
+            }
+            this.showNote("Broadcast cleared globally", "success");
+        },
 
         handleRealtimePayload(payload) {
             if (this.isEditingLog || this.isAddingMember) return;
@@ -1394,8 +1512,15 @@ async clearBroadcast() {
         },
 
         async upsertConfigCloud(key, value) {
-            try { await this.supabase.from('system_config').upsert({ key, value }); }
-            catch (e) { console.error("Config save error", e); this.syncError = true; }
+            try {
+                const { error } = await this.supabase.from('system_config').upsert({ key, value }, { onConflict: 'key' });
+                if (error) throw error;
+                return true;
+            } catch (e) {
+                console.error("Config save error:", key, e?.message || e);
+                this.syncError = true;
+                return false;
+            }
         },
 
         async upsertMemberCloud(m) {
@@ -2115,7 +2240,8 @@ async clearBroadcast() {
             const allowedMenus = this.roleAccess[r] || [];
 
             if (Object.keys(this.roleAccess).length > 0) {
-                return allowedMenus.length > 0;
+                const mgrKeys = ['dashboard', 'record', 'members', 'summary', 'master', 'superuser', 'hrsuite_write'];
+                return allowedMenus.some(k => mgrKeys.includes(k) || k.endsWith('_write'));
             }
 
             const rLower = (r || '').toLowerCase();
@@ -2356,7 +2482,6 @@ async clearBroadcast() {
             }
             if (this.newLeave.endDate < this.newLeave.startDate) return this.showNote("End date cannot be before start date", "error");
 
-            // Snapshot already-available YTD balances directly at submission time (no extra calculation)
             const mMetrics = this.individualStats?.metrics;
             const ytdLeaveAvail = (mMetrics && mMetrics.remainingLeavesYTD !== undefined && mMetrics.remainingLeavesYTD !== null)
                 ? mMetrics.remainingLeavesYTD : null;
@@ -2582,13 +2707,13 @@ async clearBroadcast() {
         },
 
         async removeHoliday(id) {
-    if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
-    this.holidayList = this.holidayList.filter(h => h.id !== id);
-    if (this.editingHolidayId === id) this.cancelEditHoliday();
-    invalidateMemo();
-    try { await this.supabase.from('holidays').delete().eq('id', id); } catch (e) {}
-    this.showNote("Holiday removed", "success");
-},
+            if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
+            this.holidayList = this.holidayList.filter(h => h.id !== id);
+            if (this.editingHolidayId === id) this.cancelEditHoliday();
+            invalidateMemo();
+            try { await this.supabase.from('holidays').delete().eq('id', id); } catch (e) {}
+            this.showNote("Holiday removed", "success");
+        },
 
         getCurrentTimeIST() {
             return fmtISTTimeShort.format(getNow());
@@ -3022,7 +3147,7 @@ async clearBroadcast() {
                 const baseTargetMins = totalShiftMins - allowedBreakMins;
 
                 const activeDateKey = this.getActiveShiftDate();
-                const unrecorded = { id: '-', label: 'Unrecorded', color: 'text-zinc-400', bg: 'bg-zinc-100/50', display: '-' };
+                const unrecorded = { id: '-', label: 'Unrecorded', color: 'text-slate-400', bg: 'bg-slate-100/50', display: '-' };
 
                 for (let i = 0; i < 15; i++) {
                     const day = getISTDateObject(); day.setUTCDate(day.getUTCDate() - i);
@@ -3648,11 +3773,11 @@ async clearBroadcast() {
             invalidateMemo();
         },
 
-        async exportCurrentLogView(logSearch = '', quickFilter = 'all', sortField = 'name', sortAsc = true) {
+        async exportCurrentLogView(logSearch = '', quickFilter = 'all', sortField = 'name', sortAsc = true, customRows = null) {
             if (!this.hasAccess('record')) return this.showNote("Access denied", "error");
             if (!(await ensureXLSX())) return this.showNote("Failed to load Excel engine", "error");
 
-            const rows = this.getVisibleRecordRows(logSearch, quickFilter, sortField, sortAsc);
+            const rows = Array.isArray(customRows) ? customRows : this.getVisibleRecordRows(logSearch, quickFilter, sortField, sortAsc);
             if (!rows.length) return this.showNote("No log rows to export", "error");
 
             const statusMap = new Map(this.statusOptions.map(s => [s.id, s.label]));
@@ -3765,7 +3890,7 @@ async clearBroadcast() {
         },
 
         isMarked(id, s, dateKey = this.currentDate) { return this.attendanceData[dateKey]?.[id] === s; },
-        getTimeInputVal(tStr) {
+                getTimeInputVal(tStr) {
             if (!tStr || tStr === '--:--') return '';
             if (/^\d{2}:\d{2}$/.test(tStr)) return tStr;
             const m = tStr.match(/(\d+):(\d+)\s*(AM|PM)/i);
@@ -4372,7 +4497,7 @@ async clearBroadcast() {
 
                 this.isAdminAuthenticated = true;
                 localStorage.setItem('rc_admin_authenticated', 'true');
-                localStorage.setItem('rc_admin_pin', this.adminPinInput);
+                localStorage.removeItem('rc_admin_pin');
 
                 this.adminPinInput = '';
                 this.adminFailedAttempts = 0;
@@ -4445,10 +4570,10 @@ async clearBroadcast() {
             return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString([], { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' });
         },
 
-getActiveAssignedCount(field, value) {
-    const today = getISTString();
-    return this.members.filter(m => (!m.doe || m.doe >= today) && m[field] === value).length;
-},
+        getActiveAssignedCount(field, value) {
+            const today = getISTString();
+            return this.members.filter(m => (!m.doe || m.doe >= today) && m[field] === value).length;
+        },
 
         // Master Config: Roles CRUD
         addRole() {
@@ -4502,22 +4627,22 @@ getActiveAssignedCount(field, value) {
             this.showNote("Role updated", "success");
         },
         removeRole(role) {
-    if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
-    const assignedCount = this.getActiveAssignedCount('role', role);
-    if (assignedCount > 0) {
-        return this.showNote(`Cannot remove "${role}": ${assignedCount} active member${assignedCount > 1 ? 's' : ''} still assigned`, "error");
-    }
-    this.roles = this.roles.filter(r => r !== role);
-    if (this.roleAccess[role]) {
-        delete this.roleAccess[role];
-        this.roleAccess = { ...this.roleAccess };
-        this.upsertConfigCloud('role_access', this.roleAccess);
-    }
-    if (this.editingRole === role) this.cancelEditRole();
-    invalidateMemo();
-    this.upsertConfigCloud('roles', this.roles);
-    this.showNote("Role removed", "success");
-},
+            if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
+            const assignedCount = this.getActiveAssignedCount('role', role);
+            if (assignedCount > 0) {
+                return this.showNote(`Cannot remove "${role}": ${assignedCount} active member${assignedCount > 1 ? 's' : ''} still assigned`, "error");
+            }
+            this.roles = this.roles.filter(r => r !== role);
+            if (this.roleAccess[role]) {
+                delete this.roleAccess[role];
+                this.roleAccess = { ...this.roleAccess };
+                this.upsertConfigCloud('role_access', this.roleAccess);
+            }
+            if (this.editingRole === role) this.cancelEditRole();
+            invalidateMemo();
+            this.upsertConfigCloud('roles', this.roles);
+            this.showNote("Role removed", "success");
+        },
 
         // Master Config: Departments CRUD
         addDept() {
@@ -4573,17 +4698,17 @@ getActiveAssignedCount(field, value) {
             this.showNote("Department updated", "success");
         },
         removeDept(dept) {
-    if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
-    const assignedCount = this.getActiveAssignedCount('dept', dept);
-    if (assignedCount > 0) {
-        return this.showNote(`Cannot remove "${dept}": ${assignedCount} active member${assignedCount > 1 ? 's' : ''} still assigned`, "error");
-    }
-    this.departments = this.departments.filter(d => d !== dept);
-    if (this.editingDept === dept) this.cancelEditDept();
-    invalidateMemo();
-    this.upsertConfigCloud('departments', this.departments);
-    this.showNote("Department removed", "success");
-},
+            if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
+            const assignedCount = this.getActiveAssignedCount('dept', dept);
+            if (assignedCount > 0) {
+                return this.showNote(`Cannot remove "${dept}": ${assignedCount} active member${assignedCount > 1 ? 's' : ''} still assigned`, "error");
+            }
+            this.departments = this.departments.filter(d => d !== dept);
+            if (this.editingDept === dept) this.cancelEditDept();
+            invalidateMemo();
+            this.upsertConfigCloud('departments', this.departments);
+            this.showNote("Department removed", "success");
+        },
 
         // Master Config: Shifts CRUD
         addShift() {
@@ -4635,17 +4760,17 @@ getActiveAssignedCount(field, value) {
             this.showNote("Shift schedule updated", "success");
         },
         removeShift(s) {
-    if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
-    const assignedCount = this.getActiveAssignedCount('shift', s);
-    if (assignedCount > 0) {
-        return this.showNote(`Cannot remove "${s}": ${assignedCount} active member${assignedCount > 1 ? 's' : ''} still assigned`, "error");
-    }
-    this.shifts = this.shifts.filter(x => x.name !== s);
-    if (this.editingShift === s) this.cancelEditShift();
-    invalidateMemo();
-    this.upsertConfigCloud('shifts', this.shifts);
-    this.showNote("Shift removed", "success");
-},
+            if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
+            const assignedCount = this.getActiveAssignedCount('shift', s);
+            if (assignedCount > 0) {
+                return this.showNote(`Cannot remove "${s}": ${assignedCount} active member${assignedCount > 1 ? 's' : ''} still assigned`, "error");
+            }
+            this.shifts = this.shifts.filter(x => x.name !== s);
+            if (this.editingShift === s) this.cancelEditShift();
+            invalidateMemo();
+            this.upsertConfigCloud('shifts', this.shifts);
+            this.showNote("Shift removed", "success");
+        },
 
         showNote(msg, type = 'success') { this.notification = { msg, type }; setTimeout(() => this.notification = null, 4000); },
 
@@ -5083,7 +5208,7 @@ getActiveAssignedCount(field, value) {
             this.isEditing = false;
             this.newMember = { empId: '', firstName: '', lastName: '', dept: 'General', role: 'Staff', shift: 'General Shift', allowedPL: 0, allowedSL: 0, allowedPerm: 0, doj: '', doe: '', dob: '', pin: '', captchaEnabled: false };
         },
-        
+
         async resetUserPin(id) {
             if (!this.hasWriteAccess('members')) return this.showNote("Read-only access for Roster", "error");
             const idx = this.members.findIndex(m => m.id === id);
