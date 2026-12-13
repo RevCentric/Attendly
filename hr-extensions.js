@@ -119,9 +119,13 @@
                 notifyCorrections: true
             },
 
-            // ================= UNIFIED INBOX COUNTER =================
+            // ================= UNIFIED INBOX COUNTER & ALL-AVAILABLE FEED =================
             get totalInboxAlerts() {
-                let count = (this.todayEvents || []).length + (this.expiringDocuments || []).length;
+                const myPending = (this.myRecentNotifications || []).filter(i => i.status === 'pending').length;
+                let count = (this.todayEvents || []).length
+                    + (this.expiringDocuments || []).length
+                    + myPending
+                    + ((this.userSession && !this.isImpersonating && this.policiesNote && !this.hasAcknowledgedPolicy) ? 1 : 0);
                 if (this.isAdminAuthenticated || this.isManagerOrLead) {
                     count += (this.pendingLeaveCount || 0)
                         + (this.pendingCorrectionRequests || []).length
@@ -129,6 +133,47 @@
                         + (this.offenderAlerts || []).length;
                 }
                 return count;
+            },
+
+            get myRecentNotifications() {
+                if (!this.userSession) return [];
+                const myId = this.userSession.id;
+                const myEmpId = this.userSession.empId;
+                const items = [];
+                (this.leaveRequests || [])
+                    .filter(r => r.empId === myId || r.empId === myEmpId)
+                    .forEach(r => items.push({
+                        id: 'lv-' + r.id,
+                        kind: 'Time-Off',
+                        title: (this.statusOptions?.find(s => s.id === r.type)?.label || 'Leave') + ' (' + r.startDate + (r.startDate !== r.endDate ? ' → ' + r.endDate : '') + ')',
+                        detail: r.reason || '',
+                        status: r.status || 'pending',
+                        reviewer: r.reviewedByName || '',
+                        ts: r.reviewedAt || r.approvedAt || r.requestedAt || ''
+                    }));
+                (this.punchCorrections || [])
+                    .filter(c => c.memberId === myId || c.empId === myEmpId)
+                    .forEach(c => items.push({
+                        id: 'pc-' + c.id,
+                        kind: 'Punch Fix',
+                        title: c.logDate + ' · ' + c.requestedIn + ' → ' + c.requestedOut,
+                        detail: c.reason || '',
+                        status: c.status || 'pending',
+                        reviewer: c.reviewedByName || '',
+                        ts: c.reviewedAt || c.requestedAt || ''
+                    }));
+                (this.compOffRequests || [])
+                    .filter(r => r.memberId === myId || r.empId === myEmpId)
+                    .forEach(r => items.push({
+                        id: 'co-' + r.id,
+                        kind: r.requestKind === 'comp_off' ? 'Comp-Off' : 'Overtime',
+                        title: r.workDate + ' · ' + r.hours + 'h',
+                        detail: r.reason || '',
+                        status: r.status || 'pending',
+                        reviewer: r.reviewedByName || '',
+                        ts: r.reviewedAt || r.requestedAt || ''
+                    }));
+                return items.sort((a, b) => String(b.ts).localeCompare(String(a.ts))).slice(0, 20);
             },
 
             get myPunchCorrections() {
