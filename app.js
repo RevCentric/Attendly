@@ -70,7 +70,7 @@ window.attendanceApp = () => {
     const ensureChartJS = async () => {
         if (!window.Chart) {
             try {
-                await loadScriptOnce('https://cdn.jsdelivr.net/npm/chart.js');
+                await loadScriptOnce('https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js');
                 if (window.Chart) {
                     Chart.defaults.color = '#64748b';
                     Chart.defaults.font.family = 'Outfit';
@@ -186,7 +186,8 @@ window.attendanceApp = () => {
     const firstDayStr = getISTString(new Date(Date.UTC(todayObj.getUTCFullYear(), todayObj.getUTCMonth(), 1)));
     const lastDayStr = getISTString(new Date(Date.UTC(todayObj.getUTCFullYear(), todayObj.getUTCMonth() + 1, 0)));
 
-    setInterval(syncTrueTime, 15 * 60 * 1000);
+    if (window.__rcTrueTimeInterval) clearInterval(window.__rcTrueTimeInterval);
+    window.__rcTrueTimeInterval = setInterval(syncTrueTime, 15 * 60 * 1000);
 
     const isMobileDevice = () => {
         const uaMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
@@ -266,11 +267,15 @@ window.attendanceApp = () => {
                 const uid = this.userSession?.id;
                 const ymPrefix = `${year}-${String(month + 1).padStart(2, '0')}-`;
 
-                for (let i = 0; i < firstDay; i++) days.push(null);
+                for (let i = 0; i < firstDay; i++) {
+                    days.push({ _key: `pad-${ymPrefix}${i}`, isEmpty: true });
+                }
                 for (let i = 1; i <= daysInMonth; i++) {
                     const dStr = ymPrefix + String(i).padStart(2, '0');
                     const evFlags = eventsByDay.get(i);
                     days.push({
+                        _key: dStr,
+                        isEmpty: false,
                         day: i,
                         dateStr: dStr,
                         log: uid ? this.punchLogs[dStr]?.[uid] : null,
@@ -389,7 +394,6 @@ window.attendanceApp = () => {
                         });
                     }
                 } else {
-                    // YTD: aggregate by month across selected calYear
                     const monthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
                     const maxMonth = (this.calYear === todayObj.getUTCFullYear()) ? (todayObj.getUTCMonth() + 1) : 12;
                     for (let m = 1; m <= maxMonth; m++) {
@@ -452,7 +456,7 @@ window.attendanceApp = () => {
                             totalBreakMins += brkMins;
                             loggedDays++;
                             if (brkMins <= 60) compliantBreakDays++;
-                            const wdIdx = (dow + 6) % 7; // Mon=0 .. Sun=6
+                            const wdIdx = (dow + 6) % 7;
                             weekdayBuckets[wdIdx].act += actMins;
                             weekdayBuckets[wdIdx].brk += brkMins;
                             weekdayBuckets[wdIdx].days++;
@@ -544,14 +548,7 @@ window.attendanceApp = () => {
                         labels: ['Present', 'WFH', 'Perm (Hrs)', 'Leave', 'Holiday', 'LOP'],
                         datasets: [{
                             data: [sc.present, sc.wfh, sc.perm, sc.leave, sc.holiday, sc.lop],
-                            backgroundColor: [
-                                '#0f4c81',
-                                '#2c6db2',
-                                '#f26522',
-                                '#f59e0b',
-                                '#8b5cf6',
-                                '#e11d48'
-                            ],
+                            backgroundColor: ['#0f4c81', '#2c6db2', '#f26522', '#f59e0b', '#8b5cf6', '#e11d48'],
                             borderColor: isDark ? '#121c2d' : '#ffffff',
                             borderWidth: 2
                         }]
@@ -643,16 +640,8 @@ window.attendanceApp = () => {
                             }
                         },
                         scales: {
-                            x: {
-                                grid: { display: false },
-                                ticks: { color: fontColor, maxTicksLimit: 8, maxRotation: 0, font: { family: 'Outfit', size: 10, weight: '600' } }
-                            },
-                            y: {
-                                beginAtZero: true,
-                                suggestedMax: Math.max(540, ...activeVals),
-                                grid: { color: gridColor },
-                                ticks: { color: fontColor, font: { family: 'Outfit', size: 10 } }
-                            }
+                            x: { grid: { display: false }, ticks: { color: fontColor, maxTicksLimit: 8, maxRotation: 0, font: { family: 'Outfit', size: 10, weight: '600' } } },
+                            y: { beginAtZero: true, suggestedMax: Math.max(540, ...activeVals), grid: { color: gridColor }, ticks: { color: fontColor, font: { family: 'Outfit', size: 10 } } }
                         }
                     }
                 });
@@ -731,16 +720,8 @@ window.attendanceApp = () => {
                             }
                         },
                         scales: {
-                            x: {
-                                grid: { display: false },
-                                ticks: { color: fontColor, maxTicksLimit: 8, maxRotation: 0, font: { family: 'Outfit', size: 10, weight: '600' } }
-                            },
-                            y: {
-                                beginAtZero: true,
-                                suggestedMax: Math.max(80, ...breakVals),
-                                grid: { color: gridColor },
-                                ticks: { color: fontColor, font: { family: 'Outfit', size: 10 } }
-                            }
+                            x: { grid: { display: false }, ticks: { color: fontColor, maxTicksLimit: 8, maxRotation: 0, font: { family: 'Outfit', size: 10, weight: '600' } } },
+                            y: { beginAtZero: true, suggestedMax: Math.max(80, ...breakVals), grid: { color: gridColor }, ticks: { color: fontColor, font: { family: 'Outfit', size: 10 } } }
                         }
                     }
                 });
@@ -851,7 +832,7 @@ window.attendanceApp = () => {
 
         isAdminAuthenticated: false,
         adminPinInput: '',
-        masterPin: '000000',
+        masterPin: '',
 
         userSession: null,
         localSessionToken: null,
@@ -891,8 +872,8 @@ window.attendanceApp = () => {
         scopeStartStr: '',
         fetchedOldDates: new Set(),
 
-        supabaseUrl: 'https://lpthzknjzmxwukwpvhii.supabase.co',
-        supabaseKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxwdGh6a25qem14d3Vrd3B2aGlpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUyMzczMDksImV4cCI6MjA5MDgxMzMwOX0.C3uuAVuw3kQWFYcwAFa37bTYbVGOC3DIAgqYpw2osbs',
+        supabaseUrl: SUPABASE_URL_CONST,
+        supabaseKey: SUPABASE_KEY_CONST,
         supabase: null,
 
         members: [],
@@ -1034,6 +1015,7 @@ window.attendanceApp = () => {
 
             this.supabase.auth.onAuthStateChange((event) => {
                 if (event === 'SIGNED_OUT' || event === 'USER_DELETED') {
+                    this.isAdminAuthenticated = false;
                     this.userSession = null;
                     this.originalAdminSession = null;
                     this.isImpersonating = false;
@@ -1043,9 +1025,6 @@ window.attendanceApp = () => {
             });
 
             localStorage.removeItem('rc_admin_pin');
-            if (localStorage.getItem('rc_admin_authenticated') === 'true') {
-                this.isAdminAuthenticated = true;
-            }
 
             syncTrueTime();
 
@@ -1127,7 +1106,8 @@ window.attendanceApp = () => {
                 }
             };
             updateTick();
-            setInterval(updateTick, 1000);
+            if (window.__rcTickInterval) clearInterval(window.__rcTickInterval);
+            window.__rcTickInterval = setInterval(updateTick, 1000);
 
             ['mousemove', 'keydown', 'mousedown', 'touchstart'].forEach(evt => {
                 window.addEventListener(evt, () => this.resetIdleTimer(), { passive: true });
@@ -1151,7 +1131,8 @@ window.attendanceApp = () => {
                 const { data: { session }, error } = preloadedSessionRes || await this.supabase.auth.getSession();
 
                 if (error || !session) {
-                    if (!this.isAdminAuthenticated) clearAuthStorageOnly();
+                    this.isAdminAuthenticated = false;
+                    clearAuthStorageOnly();
                     return;
                 }
 
@@ -1159,11 +1140,15 @@ window.attendanceApp = () => {
                     this.isAdminAuthenticated = true;
                     localStorage.setItem('rc_admin_authenticated', 'true');
                     this.setupUserRealtime();
-                    this.syncUserData(true);
+                    await this.syncUserData(true);
                 } else {
                     let matchedMember = this.members.find(m => m.auth_id === session.user.id);
                     if (!matchedMember) {
-                        const { data: dbMember } = await this.supabase.from('members').select('*').eq('auth_id', session.user.id).single();
+                        const { data: dbMember } = await this.supabase
+                            .from('members')
+                            .select('*')
+                            .eq('auth_id', session.user.id)
+                            .maybeSingle();
                         if (dbMember) {
                             matchedMember = {
                                 id: dbMember.id, empId: dbMember.emp_id, firstName: dbMember.first_name, lastName: dbMember.last_name,
@@ -1180,6 +1165,7 @@ window.attendanceApp = () => {
                         const todayStr = getISTString();
                         if (matchedMember.doe && matchedMember.doe < todayStr) {
                             await this.supabase.auth.signOut();
+                            clearAuthStorageOnly();
                             return;
                         }
                         this.localSessionToken = matchedMember.current_session;
@@ -1192,11 +1178,13 @@ window.attendanceApp = () => {
                         this.scheduleNextCaptcha();
                     } else {
                         await this.supabase.auth.signOut();
+                        clearAuthStorageOnly();
                     }
                 }
             } catch (e) {
                 console.error("Session restore failed", e);
-                if (!this.isAdminAuthenticated) clearAuthStorageOnly();
+                this.isAdminAuthenticated = false;
+                clearAuthStorageOnly();
             }
         },
 
@@ -1423,7 +1411,7 @@ window.attendanceApp = () => {
                 if (inLogRange) {
                     const dk = record.date;
                     if (eventType === 'DELETE') {
-                        delete this.attendanceData[dk]?.[record.member_id];
+                        if (this.attendanceData[dk]) delete this.attendanceData[dk][record.member_id];
                     } else {
                         if (!this.attendanceData[dk]) this.attendanceData[dk] = {};
                         this.attendanceData[dk][record.member_id] = record.status;
@@ -1442,13 +1430,14 @@ window.attendanceApp = () => {
                     if (eventType === 'DELETE') {
                         delete this.punchLogs[dateKey][record.member_id];
                     } else {
-                        if (!this.punchLogs[dateKey][record.member_id]) {
-                            this.punchLogs[dateKey][record.member_id] = { in: '', out: '', in_ip: '', out_ip: '', breaks: [], captchas: [] };
-                        }
-                        this.punchLogs[dateKey][record.member_id].in = record.in_time || '';
-                        this.punchLogs[dateKey][record.member_id].out = record.out_time || '';
-                        this.punchLogs[dateKey][record.member_id].in_ip = record.in_ip || '';
-                        this.punchLogs[dateKey][record.member_id].out_ip = record.out_ip || '';
+                        const prev = this.punchLogs[dateKey][record.member_id] || { breaks: [], captchas: [] };
+                        this.punchLogs[dateKey][record.member_id] = {
+                            ...prev,
+                            in: record.in_time || '',
+                            out: record.out_time || '',
+                            in_ip: record.in_ip || '',
+                            out_ip: record.out_ip || ''
+                        };
                     }
                     this.punchLogs = { ...this.punchLogs };
                     invalidateMemo();
@@ -1465,7 +1454,8 @@ window.attendanceApp = () => {
                         this.punchLogs[dateKey][record.member_id] = { in: '', out: '', in_ip: '', out_ip: '', breaks: [], captchas: [] };
                     }
 
-                    const breaks = this.punchLogs[dateKey][record.member_id].breaks || [];
+                    const prevBreaks = this.punchLogs[dateKey][record.member_id].breaks || [];
+                    const breaks = prevBreaks.map(b => ({ ...b }));
                     const idx = breaks.findIndex(b => b.start === record.start_time);
                     if (eventType === 'DELETE') {
                         if (idx > -1) breaks.splice(idx, 1);
@@ -1474,7 +1464,10 @@ window.attendanceApp = () => {
                         if (idx > -1) breaks[idx] = bObj;
                         else breaks.push(bObj);
                     }
-                    this.punchLogs[dateKey][record.member_id].breaks = breaks;
+                    this.punchLogs[dateKey][record.member_id] = {
+                        ...this.punchLogs[dateKey][record.member_id],
+                        breaks
+                    };
                     this.punchLogs = { ...this.punchLogs };
                     invalidateMemo();
                 }
@@ -1495,7 +1488,8 @@ window.attendanceApp = () => {
                         this.punchLogs[dk][record.member_id] = { in: '', out: '', in_ip: '', out_ip: '', breaks: [], captchas: [] };
                     }
 
-                    const captchas = this.punchLogs[dk][record.member_id].captchas || [];
+                    const prevCaps = this.punchLogs[dk][record.member_id].captchas || [];
+                    const captchas = prevCaps.map(c => ({ ...c }));
                     const idx = captchas.findIndex(c => c.time === record.check_time);
                     if (eventType === 'DELETE') {
                         if (idx > -1) captchas.splice(idx, 1);
@@ -1504,7 +1498,10 @@ window.attendanceApp = () => {
                         if (idx > -1) captchas[idx] = cObj;
                         else captchas.push(cObj);
                     }
-                    this.punchLogs[dk][record.member_id].captchas = captchas;
+                    this.punchLogs[dk][record.member_id] = {
+                        ...this.punchLogs[dk][record.member_id],
+                        captchas
+                    };
                     this.punchLogs = { ...this.punchLogs };
                     invalidateMemo();
                 }
@@ -2490,7 +2487,7 @@ window.attendanceApp = () => {
 
             const req = {
                 id: generateSecureId(),
-                empId: this.userSession.id || this.userSession.empId,
+                empId: this.userSession.id,
                 name: this.userSession.name,
                 type: this.newLeave.type,
                 startDate: this.newLeave.startDate,
@@ -2744,19 +2741,22 @@ window.attendanceApp = () => {
         },
 
         resetIdleTimer() {
-            if (this.idleInterval) clearInterval(this.idleInterval);
+            if (this.idleInterval) {
+                clearInterval(this.idleInterval);
+                this.idleInterval = null;
+            }
 
             const monitorAdmin = this.isAdminAuthenticated;
             const monitorUser = this.userSession && !this.userSession.captchaEnabled && !this.userOnBreak && !this.isManagerOrLead;
+            this.idleSecondsRemaining = this.idleTimeout / 1000;
 
             if (monitorAdmin || monitorUser) {
-                this.idleSecondsRemaining = this.idleTimeout / 1000;
-
                 this.idleInterval = setInterval(() => {
                     this.idleSecondsRemaining--;
 
                     if (this.idleSecondsRemaining <= 0) {
                         clearInterval(this.idleInterval);
+                        this.idleInterval = null;
 
                         if (this.isAdminAuthenticated) {
                             this.logoutAdmin();
@@ -2768,8 +2768,6 @@ window.attendanceApp = () => {
                         }
                     }
                 }, 1000);
-            } else {
-                this.idleSecondsRemaining = this.idleTimeout / 1000;
             }
         },
 
@@ -3890,7 +3888,7 @@ window.attendanceApp = () => {
         },
 
         isMarked(id, s, dateKey = this.currentDate) { return this.attendanceData[dateKey]?.[id] === s; },
-                getTimeInputVal(tStr) {
+        getTimeInputVal(tStr) {
             if (!tStr || tStr === '--:--') return '';
             if (/^\d{2}:\d{2}$/.test(tStr)) return tStr;
             const m = tStr.match(/(\d+):(\d+)\s*(AM|PM)/i);
@@ -4481,17 +4479,33 @@ window.attendanceApp = () => {
         },
 
         async verifyAdmin() {
-            if (Date.now() < this.adminLockoutUntil) { this.adminPinInput = ''; return this.showNote(`Vault locked.`, "error"); }
-            if (this.adminPinInput === this.masterPin) {
+            if (Date.now() < this.adminLockoutUntil) {
+                this.adminPinInput = '';
+                return this.showNote(`Vault locked. Try again later.`, "error");
+            }
+            const candidatePin = String(this.adminPinInput || '').trim();
+            if (!candidatePin) return;
+
+            try {
+                let verified = false;
+                const { data: rpcOk, error: rpcErr } = await this.supabase.rpc('verify_admin_pin', { p_pin: candidatePin });
+                if (!rpcErr && typeof rpcOk === 'boolean') {
+                    verified = rpcOk;
+                } else if (this.masterPin && candidatePin === this.masterPin) {
+                    verified = true;
+                }
+
+                if (!verified) throw new Error('Invalid master PIN');
+
                 const { error: authError } = await this.supabase.auth.signInWithPassword({
                     email: 'master@revcentric.local',
-                    password: this.adminPinInput
+                    password: candidatePin
                 });
 
                 if (authError && authError.message.includes("Invalid login credentials")) {
                     await this.supabase.auth.signUp({
                         email: 'master@revcentric.local',
-                        password: this.adminPinInput
+                        password: candidatePin
                     });
                 }
 
@@ -4503,11 +4517,19 @@ window.attendanceApp = () => {
                 this.adminFailedAttempts = 0;
                 this.resetIdleTimer();
                 this.setupUserRealtime();
-                this.syncUserData(true);
-            } else {
-                this.adminFailedAttempts++; this.adminPinInput = '';
-                if (this.adminFailedAttempts >= 3) { this.adminLockoutUntil = Date.now() + 30000; this.adminFailedAttempts = 0; this.showNote("Vault Lockdown Triggered", "error"); }
-                else { this.pinErrorShake = true; setTimeout(() => this.pinErrorShake = false, 500); this.showNote(`Access Denied`, "error"); }
+                await this.syncUserData(true);
+            } catch (e) {
+                this.adminFailedAttempts++;
+                this.adminPinInput = '';
+                if (this.adminFailedAttempts >= 3) {
+                    this.adminLockoutUntil = Date.now() + 30000;
+                    this.adminFailedAttempts = 0;
+                    this.showNote("Vault Lockdown Triggered", "error");
+                } else {
+                    this.pinErrorShake = true;
+                    setTimeout(() => this.pinErrorShake = false, 500);
+                    this.showNote(`Access Denied`, "error");
+                }
             }
         },
 
@@ -4516,7 +4538,10 @@ window.attendanceApp = () => {
             localStorage.removeItem('rc_admin_authenticated');
             localStorage.removeItem('rc_admin_pin');
             this.view = 'portal';
-            if (this.idleInterval) clearInterval(this.idleInterval);
+            if (this.idleInterval) {
+                clearInterval(this.idleInterval);
+                this.idleInterval = null;
+            }
 
             if (this.userSyncChannel) {
                 this.supabase.removeChannel(this.userSyncChannel);
@@ -4987,7 +5012,7 @@ window.attendanceApp = () => {
 
             this.showNote("Compiling Database Snapshot...", "success");
             const wb = XLSX.utils.book_new();
-            const memberNameMap = new Map(this.members.map(m => [m.id, m.name]));
+            const memberMap = new Map(this.members.map(m => [m.id, m]));
 
             const personnelRows = this.members.map(m => ({
                 'Employee ID': m.empId,
@@ -5006,13 +5031,14 @@ window.attendanceApp = () => {
 
             const attendanceRows = [];
             Object.keys(this.attendanceData).sort().forEach(date => {
-                Object.keys(this.attendanceData[date]).forEach(empId => {
-                    if (this.attendanceData[date][empId]) {
+                Object.keys(this.attendanceData[date]).forEach(memberId => {
+                    if (this.attendanceData[date][memberId]) {
+                        const m = memberMap.get(memberId);
                         attendanceRows.push({
                             'Date': date,
-                            'Emp ID': empId,
-                            'Name': memberNameMap.get(empId) || 'Unknown',
-                            'Status': this.attendanceData[date][empId].toUpperCase()
+                            'Emp ID': m?.empId || memberId,
+                            'Name': m?.name || 'Unknown',
+                            'Status': this.attendanceData[date][memberId].toUpperCase()
                         });
                     }
                 });
@@ -5021,14 +5047,15 @@ window.attendanceApp = () => {
 
             const punchRows = [];
             Object.keys(this.punchLogs).sort().forEach(date => {
-                Object.keys(this.punchLogs[date]).forEach(empId => {
-                    const log = this.punchLogs[date][empId];
+                Object.keys(this.punchLogs[date]).forEach(memberId => {
+                    const log = this.punchLogs[date][memberId];
+                    const m = memberMap.get(memberId);
                     const captchaFails = (log.captchas || []).filter(c => c.status !== 'Passed').length;
 
                     punchRows.push({
                         'Date': date,
-                        'Emp ID': empId,
-                        'Name': memberNameMap.get(empId) || 'Unknown',
+                        'Emp ID': m?.empId || memberId,
+                        'Name': m?.name || 'Unknown',
                         'Punch In': log.in || 'Missing',
                         'Punch In IP': log.in_ip || 'N/A',
                         'Punch Out': log.out || 'Missing',
@@ -5043,7 +5070,7 @@ window.attendanceApp = () => {
 
             const leaveRows = this.leaveRequests.map(l => ({
                 'Request ID': l.id,
-                'Emp ID': l.empId,
+                'Emp ID': memberMap.get(l.empId)?.empId || l.empId,
                 'Name': l.name,
                 'Leave Type': l.type.toUpperCase(),
                 'Start Date': l.startDate,
@@ -5082,22 +5109,24 @@ window.attendanceApp = () => {
                 return { ip: ip.trim(), geo: geo.trim(), os: os.trim() };
             };
             Object.keys(this.punchLogs).sort().forEach(date => {
-                Object.keys(this.punchLogs[date]).forEach(empId => {
-                    const log = this.punchLogs[date][empId];
-                    const mName = memberNameMap.get(empId) || 'Unknown';
+                Object.keys(this.punchLogs[date]).forEach(memberId => {
+                    const log = this.punchLogs[date][memberId];
+                    const m = memberMap.get(memberId);
+                    const mName = m?.name || 'Unknown';
+                    const mEmpId = m?.empId || memberId;
 
                     if (log.in && log.in_ip) {
                         const parsedIn = parseNetworkString(log.in_ip);
-                        securityRows.push({ 'Date': date, 'Emp ID': empId, 'Name': mName, 'Event': 'Punch In', 'Time': log.in, 'IP Address': parsedIn.ip, 'Location': parsedIn.geo, 'OS': parsedIn.os });
+                        securityRows.push({ 'Date': date, 'Emp ID': mEmpId, 'Name': mName, 'Event': 'Punch In', 'Time': log.in, 'IP Address': parsedIn.ip, 'Location': parsedIn.geo, 'OS': parsedIn.os });
                     }
                     if (log.out && log.out_ip) {
                         const parsedOut = parseNetworkString(log.out_ip);
-                        securityRows.push({ 'Date': date, 'Emp ID': empId, 'Name': mName, 'Event': 'Punch Out', 'Time': log.out, 'IP Address': parsedOut.ip, 'Location': parsedOut.geo, 'OS': parsedOut.os });
+                        securityRows.push({ 'Date': date, 'Emp ID': mEmpId, 'Name': mName, 'Event': 'Punch Out', 'Time': log.out, 'IP Address': parsedOut.ip, 'Location': parsedOut.geo, 'OS': parsedOut.os });
                     }
                     if (log.captchas && log.captchas.length > 0) {
                         log.captchas.forEach(cap => {
                             const parsedCap = parseNetworkString(cap.ip);
-                            securityRows.push({ 'Date': date, 'Emp ID': empId, 'Name': mName, 'Event': `Captcha (${cap.status})`, 'Time': cap.time, 'IP Address': parsedCap.ip, 'Location': parsedCap.geo, 'OS': parsedCap.os });
+                            securityRows.push({ 'Date': date, 'Emp ID': mEmpId, 'Name': mName, 'Event': `Captcha (${cap.status})`, 'Time': cap.time, 'IP Address': parsedCap.ip, 'Location': parsedCap.geo, 'OS': parsedCap.os });
                         });
                     }
                 });
