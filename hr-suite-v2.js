@@ -54,7 +54,20 @@
         };
 
         const suite = {
-            hrTab: 'profile',
+            hrTab: 'payslips',
+
+            // Configurable Statutory Rules (India FY 2025-26 / 2026-27 defaults)
+            statutoryConfig: {
+                standardDeductionAnnual: 75000,
+                rebateCapAnnual: 1200000,
+                cessRate: 0.04,
+                pfWageCap: 15000,
+                pfEmployeeRate: 0.12,
+                esiGrossCeiling: 21000,
+                esiEmployeeRate: 0.0075,
+                ptMonthlyDefault: 200,
+                ptGrossThreshold: 15000
+            },
 
             // 1. ESS Profile, Effective-Dated CTC Schedules & Job History
             memberProfiles: readLocal('member_profiles', {}),
@@ -153,8 +166,29 @@
             shiftSwaps: readLocal('shift_swaps', []),
             swapForm: { targetId: '', swapDate: '', reason: '' },
 
+            hasHRHubAdminAccess() {
+                if (this.isAdminAuthenticated || this.isSuperUser) return true;
+                return Boolean(this.hasWriteAccess('hrsuite'));
+            },
+
             hasHRWriteAccess(fallbackMenu = 'members') {
-                return this.hasWriteAccess('hrsuite') || (fallbackMenu ? this.hasWriteAccess(fallbackMenu) : false);
+                if (this.isAdminAuthenticated || this.isSuperUser) return true;
+                return Boolean(this.hasWriteAccess('hrsuite') || (fallbackMenu && this.hasWriteAccess(fallbackMenu)));
+            },
+
+            openRosterMemberProfile(memberId, focusSection = 'identity') {
+                const m = this.resolveMember(memberId);
+                if (!m) return;
+                this.view = 'members';
+                this.rosterProfileSection = focusSection || 'identity';
+                if (this.hasWriteAccess('members')) {
+                    this.startEdit(m);
+                } else {
+                    this.isAddingMember = true;
+                    this.isEditing = true;
+                    this.newMember = { ...m };
+                }
+                this.loadProfileForm(m.id);
             },
 
             // ================= HELPERS (Cloud Table + Automatic system_config Fallback) =================
@@ -192,6 +226,37 @@
                 }
             },
 
+            // ================= RANGE LOCK & LOP HELPERS =================
+            isRangeLocked(startDate, endDate) {
+                if (!startDate || !endDate || endDate < startDate) return false;
+                const [sy, sm] = String(startDate).slice(0, 7).split('-').map(Number);
+                const [ey, em] = String(endDate).slice(0, 7).split('-').map(Number);
+                if (!sy || !sm || !ey || !em) return this.isDateLocked(startDate) || this.isDateLocked(endDate);
+
+                let y = sy, m = sm;
+                while (y < ey || (y === ey && m <= em)) {
+                    const ym = `${y}-${String(m).padStart(2, '0')}`;
+                    if (Array.isArray(this.lockedMonths) && this.lockedMonths.includes(ym)) return true;
+                    m++;
+                    if (m > 12) { m = 1; y++; }
+                }
+                return false;
+            },
+
+            getLopDaysInRange(memberId, startStr, endStr) {
+                if (!memberId || !startStr || !endStr || endStr < startStr) return 0;
+                let lopDays = 0;
+                Object.keys(this.attendanceData || {}).forEach(dk => {
+                    if (dk < startStr || dk > endStr) return;
+                    const st = this.attendanceData[dk]?.[memberId];
+                    if (st === 'lop') lopDays += 1;
+                    else if (st === 'loph') lopDays += 0.5;
+                    else if (st === 'lop1') lopDays += 0.125;
+                    else if (st === 'lop2') lopDays += 0.25;
+                });
+                return Number(lopDays.toFixed(3));
+            },
+
             // ================= INDIA CURRENCY & PAYROLL HELPERS =================
             formatMoney(amount, currency = 'INR') {
                 const n = Number(amount || 0);
@@ -208,10 +273,10 @@
             },
 
             calcIndiaMonthlyTDS(monthlyGross) {
-                // India New Tax Regime (FY 2025-26 / 2026-27): ₹75,000 standard deduction + Sec 87A rebate up to ₹12L taxable
+                const cfg = this.statutoryConfig;
                 const annualGross = Math.max(0, Number(monthlyGross || 0)) * 12;
-                const taxable = Math.max(0, annualGross - 75000);
-                if (taxable <= 1200000) return 0;
+                const taxable = Math.max(0, annualGross - cfg.standardDeductionAnnual);
+                if (taxable <= cfg.rebateCapAnnual) return 0;
                 const slabs = [
                     [400000, 0.00], [800000, 0.05], [1200000, 0.10],
                     [1600000, 0.15], [2000000, 0.20], [2400000, 0.25], [Infinity, 0.30]
@@ -223,12 +288,12 @@
                         prev = limit;
                     } else break;
                 }
-                // Marginal relief just above ₹12L taxable income
-                if (taxable - 1200000 < tax) tax = taxable - 1200000;
-                return Math.round((tax * 1.04) / 12); // Incl. 4% Health & Education Cess
+                if (taxable - cfg.rebateCapAnnual < tax) tax = taxable - cfg.rebateCapAnnual;
+                return Math.round((tax * (1 + cfg.cessRate)) / 12);
             },
 
             computeIndiaSalary(monthlyGross, opts = {}) {
+                const cfg = this.statutoryConfig;
                 const gross = Math.max(0, Number(monthlyGross || 0));
                 const currency = opts.currency || 'INR';
                 const pfEnabled = opts.pfEnabled !== false;
@@ -245,9 +310,9 @@
                         pf: 0, esi: 0, pt: 0, tds: 0, totalDeductions: 0, inHand: gross
                     };
                 }
-                const pf = pfEnabled ? Math.round(Math.min(basic, 15000) * 0.12) : 0; // 12% of Basic, ₹15k wage cap -> max ₹1,800
-                const esi = (esiEnabled && gross <= 21000) ? Math.ceil(gross * 0.0075) : 0; // 0.75% if Gross <= ₹21,000
-                const pt = (ptEnabled && gross > 15000) ? 200 : 0; // Standard ₹200/mo PT
+                const pf = pfEnabled ? Math.round(Math.min(basic, cfg.pfWageCap) * cfg.pfEmployeeRate) : 0;
+                const esi = (esiEnabled && gross <= cfg.esiGrossCeiling) ? Math.ceil(gross * cfg.esiEmployeeRate) : 0;
+                const pt = (ptEnabled && gross > cfg.ptGrossThreshold) ? cfg.ptMonthlyDefault : 0;
                 const tds = this.calcIndiaMonthlyTDS(gross);
                 const totalDeductions = pf + esi + pt + tds;
                 const inHand = Math.max(0, gross - totalDeductions);
@@ -299,7 +364,6 @@
                 try {
                     let res = await runWrite(row);
                     if (res?.error && res.error.code === 'PGRST204' && (table === 'member_profiles' || table === 'payslips')) {
-                        // Optional India columns not added to SQL yet -> persist base row + save full India structure in system_config
                         const baseRes = await runWrite(this._stripOptionalIndiaCols(table, row));
                         if (!baseRes?.error) {
                             await this.saveHRConfigFallback(table);
@@ -409,8 +473,10 @@
                     };
                 }
 
-                // Multi-slab mid-period increment proration across date range
+                // Multi-slab mid-period increment proration across date range (payable-day aware when LOP exists)
                 if (overlapping.length > 1) {
+                    const totalLop = this.getLopDaysInRange(memberId, startDate, endDate);
+                    const totalPayable = Math.max(0.125, totalRangeDays - totalLop);
                     let coveredDays = 0;
                     const acc = {
                         baseSalary: 0, basicPay: 0, hraPay: 0, specialAllowance: 0, otherAllowance: 0,
@@ -424,7 +490,11 @@
                         const segEnd = (s.effectiveTo && s.effectiveTo < endDate) ? s.effectiveTo : endDate;
                         if (segEnd < segStart) return;
                         const days = this.getDateRangeDays(segStart, segEnd);
-                        const weight = days / Math.max(1, totalRangeDays);
+                        const segLop = this.getLopDaysInRange(memberId, segStart, segEnd);
+                        const weight = totalLop > 0
+                            ? Math.max(0, days - segLop) / totalPayable
+                            : days / Math.max(1, totalRangeDays);
+
                         coveredDays += days;
                         Object.keys(acc).forEach(k => {
                             acc[k] += Number(s[k] || 0) * weight;
@@ -683,9 +753,8 @@
             async saveMemberProfile() {
                 const targetId = this.selectedProfileMemberId || this.userSession?.id;
                 if (!targetId) return;
-                const isSelf = this.userSession && targetId === this.userSession.id && !this.isImpersonating;
                 const isHR = this.hasHRWriteAccess('members');
-                if (!isSelf && !isHR) return this.showNote('Permission denied', 'error');
+                if (!isHR) return this.showNote('Write permission required to edit profile', 'error');
 
                 if (isHR && this.profileForm.effectiveTo && this.profileForm.effectiveFrom && this.profileForm.effectiveTo < this.profileForm.effectiveFrom) {
                     return this.showNote('CTC Termination Date cannot be earlier than Effective Date', 'error');
@@ -816,7 +885,7 @@
 
             // ================= 2. PERFORMANCE (OKRs & REVIEWS) =================
             async addPerformanceGoal() {
-                const targetId = ((this.isManagerOrLead || this.hasWriteAccess('hrsuite')) && this.goalForm.memberId) ? this.goalForm.memberId : this.userSession?.id;
+                const targetId = (this.hasHRHubAdminAccess() && this.goalForm.memberId) ? this.goalForm.memberId : this.userSession?.id;
                 const m = this.resolveMember(targetId);
                 if (!m || !this.goalForm.title.trim()) return this.showNote('Goal title is required', 'error');
 
@@ -856,10 +925,7 @@
             },
 
             get visibleGoals() {
-                if (this.isAdminAuthenticated || this.isSuperUser || this.hasWriteAccess('hrsuite')) return this.performanceGoals;
-                if (this.isManagerOrLead) {
-                    return this.performanceGoals.filter(g => g.memberId === this.userSession?.id || this.canReviewMemberRequest(this.resolveMember(g.memberId)));
-                }
+                if (this.hasHRHubAdminAccess()) return this.performanceGoals;
                 return this.performanceGoals.filter(g => g.memberId === this.userSession?.id);
             },
 
@@ -895,7 +961,7 @@
             },
 
             async completeManagerReview(reviewId) {
-                if (!this.isManagerOrLead && !this.hasWriteAccess('hrsuite')) return this.showNote('Manager permission required', 'error');
+                if (!this.hasHRHubAdminAccess() && !this.hasWriteAccess('record')) return this.showNote('HR Hub write permission required', 'error');
                 const draft = this.managerReviewDrafts[reviewId] || {};
                 if (!draft.feedback?.trim() || !draft.rating) return this.showNote('Enter manager rating (1-5) and feedback', 'error');
 
@@ -919,10 +985,7 @@
             },
 
             get visibleReviews() {
-                if (this.isAdminAuthenticated || this.isSuperUser || this.hasWriteAccess('hrsuite')) return this.performanceReviews;
-                if (this.isManagerOrLead) {
-                    return this.performanceReviews.filter(r => r.memberId === this.userSession?.id || this.canReviewMemberRequest(this.resolveMember(r.memberId)));
-                }
+                if (this.hasHRHubAdminAccess()) return this.performanceReviews;
                 return this.performanceReviews.filter(r => r.memberId === this.userSession?.id);
             },
 
@@ -965,15 +1028,12 @@
             },
 
             get pendingExpenseClaims() {
-                if (!this.isManagerOrLead && !this.hasWriteAccess('hrsuite')) return [];
+                if (!this.hasHRHubAdminAccess() && !this.hasWriteAccess('record') && !this.hasWriteAccess('members')) return [];
                 return this.expenseClaims.filter(e => e.status === 'pending' && this.canReviewMemberRequest(this.resolveMember(e.memberId)));
             },
 
             get visibleExpenseClaims() {
-                if (this.isAdminAuthenticated || this.isSuperUser || this.hasWriteAccess('hrsuite')) return this.expenseClaims;
-                if (this.isManagerOrLead) {
-                    return this.expenseClaims.filter(e => e.memberId === this.userSession?.id || this.canReviewMemberRequest(this.resolveMember(e.memberId)));
-                }
+                if (this.hasHRHubAdminAccess()) return this.expenseClaims;
                 return this.expenseClaims.filter(e => e.memberId === this.userSession?.id);
             },
 
@@ -1058,7 +1118,7 @@
             },
 
             get visibleAssets() {
-                if (this.isManagerOrLead || this.hasWriteAccess('hrsuite')) return this.companyAssets;
+                if (this.hasHRHubAdminAccess() || this.hasWriteAccess('members')) return this.companyAssets;
                 return this.companyAssets.filter(a => a.assignedMemberId === this.userSession?.id);
             },
 
@@ -1226,7 +1286,7 @@
             },
 
             get visibleTrainings() {
-                if (this.isManagerOrLead || this.hasWriteAccess('hrsuite')) return this.trainingAssignments;
+                if (this.hasHRHubAdminAccess() || this.hasWriteAccess('members')) return this.trainingAssignments;
                 return this.trainingAssignments.filter(t => t.memberId === this.userSession?.id);
             },
 
@@ -1323,7 +1383,7 @@
             },
 
             async updateHrTicket(ticketId, status) {
-                if (!this.isManagerOrLead && !this.hasWriteAccess('hrsuite')) return this.showNote('HR permission required', 'error');
+                if (!this.hasHRHubAdminAccess()) return this.showNote('HR Hub write permission required', 'error');
                 const note = (this.ticketResolutionDrafts[ticketId] || '').trim();
                 const actor = this.getLeaveReviewerInfo().name;
                 const now = new Date().toISOString();
@@ -1343,15 +1403,12 @@
             },
 
             get visibleHrTickets() {
-                if (this.isAdminAuthenticated || this.isSuperUser || this.hasWriteAccess('hrsuite')) return this.hrTickets;
-                if (this.isManagerOrLead) {
-                    return this.hrTickets.filter(t => t.memberId === this.userSession?.id || t.dept === this.activeAuthSession?.dept || t.isAnonymous);
-                }
+                if (this.hasHRHubAdminAccess()) return this.hrTickets;
                 return this.hrTickets.filter(t => t.memberId === this.userSession?.id);
             },
 
             get openHrTicketsCount() {
-                if (!this.isManagerOrLead && !this.hasWriteAccess('hrsuite')) return 0;
+                if (!this.hasHRHubAdminAccess()) return 0;
                 return this.visibleHrTickets.filter(t => t.status !== 'resolved').length;
             },
 
@@ -1367,15 +1424,7 @@
                 const totalDays = Math.max(1, Number(totalDaysOverride || this.getDateRangeDays(startStr, endStr) || 30));
                 const isINR = currency === 'INR';
 
-                let lopDays = 0;
-                Object.keys(this.attendanceData).forEach(dk => {
-                    if (dk < startStr || dk > endStr) return;
-                    const st = this.attendanceData[dk]?.[memberId];
-                    if (st === 'lop') lopDays += 1;
-                    else if (st === 'loph') lopDays += 0.5;
-                    else if (st === 'lop1') lopDays += 0.125;
-                    else if (st === 'lop2') lopDays += 0.25;
-                });
+                const lopDays = this.getLopDaysInRange(memberId, startStr, endStr);
 
                 const overtimeHours = this.compOffRequests
                     .filter(r => r.memberId === memberId && r.requestKind === 'overtime' && r.status === 'approved' && r.workDate >= startStr && r.workDate <= endStr)
@@ -1675,9 +1724,8 @@
                 if (!f.startDate || !f.endDate || f.endDate < f.startDate) {
                     return this.showNote('Please select a valid From and To date range', 'error');
                 }
-                if (this.isDateLocked(f.startDate) || this.isDateLocked(f.endDate)) {
-                    const lockedYm = this.isDateLocked(f.startDate) ? f.startDate.slice(0, 7) : f.endDate.slice(0, 7);
-                    return this.showNote(`Payroll is locked for ${lockedYm}. Unlock the month first to generate or edit payslips.`, 'error');
+                if (this.isRangeLocked(f.startDate, f.endDate)) {
+                    return this.showNote('Selected date range overlaps a locked payroll month. Unlock the month first to generate or edit payslips.', 'error');
                 }
 
                 const slip = await this.buildAndSavePayslip(m, f.startDate, f.endDate, f);
@@ -1706,9 +1754,8 @@
                 if (!startDate || !endDate || endDate < startDate) {
                     return this.showNote('Please select a valid From and To date range', 'error');
                 }
-                if (this.isDateLocked(startDate) || this.isDateLocked(endDate)) {
-                    const lockedYm = this.isDateLocked(startDate) ? startDate.slice(0, 7) : endDate.slice(0, 7);
-                    return this.showNote(`Payroll is locked for ${lockedYm}. Unlock the month first to batch generate payslips.`, 'error');
+                if (this.isRangeLocked(startDate, endDate)) {
+                    return this.showNote('Selected date range overlaps a locked payroll month. Unlock the month first to batch generate payslips.', 'error');
                 }
 
                 const activeMembers = this.filteredMembers.filter(m => !m.doe || m.doe >= startDate);
@@ -1752,7 +1799,7 @@
             },
 
             get visiblePayslips() {
-                const list = (this.isManagerOrLead || this.hasWriteAccess('hrsuite'))
+                const list = (this.hasHRHubAdminAccess() || this.hasWriteAccess('summary') || this.hasWriteAccess('master'))
                     ? this.payslips
                     : this.payslips.filter(p => p.memberId === this.userSession?.id);
                 return list.slice().sort((a, b) =>
@@ -1798,7 +1845,7 @@
             },
 
             get pendingShiftSwaps() {
-                if (!this.isManagerOrLead && !this.hasWriteAccess('hrsuite')) return [];
+                if (!this.hasHRHubAdminAccess() && !this.hasWriteAccess('record') && !this.hasWriteAccess('members')) return [];
                 return this.shiftSwaps.filter(s => s.status === 'pending' && this.canReviewMemberRequest(this.resolveMember(s.requesterId)));
             },
 
@@ -1865,7 +1912,7 @@
                 } catch (e) {}
 
                 const logoTag = logoSrc
-                    ? `<img src="${logoSrc}" alt="RevCentric Solutions" style="height: 46px; width: auto; object-fit: contain; flex-shrink: 0;" />`
+                    ? `<img src="${esc(logoSrc)}" alt="RevCentric Solutions" style="height: 46px; width: auto; object-fit: contain; flex-shrink: 0;" />`
                     : '';
 
                 return `
@@ -1906,25 +1953,25 @@
                             <div style="flex: 1; border: 1px solid #bbf7d0; border-radius: 10px; overflow: hidden;">
                                 <div style="background: #ecfdf5; padding: 7px 12px; font-size: 10px; font-weight: 800; color: #047857; text-transform: uppercase; letter-spacing: 0.06em; border-bottom: 1px solid #bbf7d0;">Earnings &amp; CTC Components</div>
                                 <table style="width: 100%; border-collapse: collapse; font-size: 11px;">
-                                    <tr><td style="padding: 5px 12px; color:#334155;">Basic Pay</td><td style="padding: 5px 12px; text-align:right; font-weight:700;">${fmt(p.basicPay)}</td></tr>
-                                    <tr><td style="padding: 5px 12px; color:#334155;">House Rent Allowance (HRA)</td><td style="padding: 5px 12px; text-align:right; font-weight:700;">${fmt(p.hraPay)}</td></tr>
-                                    <tr><td style="padding: 5px 12px; color:#334155;">Special Allowance</td><td style="padding: 5px 12px; text-align:right; font-weight:700;">${fmt(p.specialAllowance)}</td></tr>
-                                    <tr><td style="padding: 5px 12px; color:#334155;">Other Allowances</td><td style="padding: 5px 12px; text-align:right; font-weight:700;">${fmt(p.otherAllowance)}</td></tr>
-                                    <tr><td style="padding: 5px 12px; color:#0f4c81;">Employer CTC Contribution</td><td style="padding: 5px 12px; text-align:right; font-weight:700; color:#0f4c81;">${fmt(p.employerContribution)}</td></tr>
-                                    <tr><td style="padding: 5px 12px; color:#047857;">Overtime (${esc(p.overtimeHours || 0)}h)</td><td style="padding: 5px 12px; text-align:right; font-weight:700; color:#047857;">+${fmt(p.overtimePay)}</td></tr>
-                                    <tr><td style="padding: 5px 12px; color:#047857;">Expense Reimbursement</td><td style="padding: 5px 12px; text-align:right; font-weight:700; color:#047857;">+${fmt(p.expenseReimbursement)}</td></tr>
+                                    <tr><td style="padding: 5px 12px; color:#334155;">Basic Pay</td><td style="padding: 5px 12px; text-align:right; font-weight:700;">${esc(fmt(p.basicPay))}</td></tr>
+                                    <tr><td style="padding: 5px 12px; color:#334155;">House Rent Allowance (HRA)</td><td style="padding: 5px 12px; text-align:right; font-weight:700;">${esc(fmt(p.hraPay))}</td></tr>
+                                    <tr><td style="padding: 5px 12px; color:#334155;">Special Allowance</td><td style="padding: 5px 12px; text-align:right; font-weight:700;">${esc(fmt(p.specialAllowance))}</td></tr>
+                                    <tr><td style="padding: 5px 12px; color:#334155;">Other Allowances</td><td style="padding: 5px 12px; text-align:right; font-weight:700;">${esc(fmt(p.otherAllowance))}</td></tr>
+                                    <tr><td style="padding: 5px 12px; color:#0f4c81;">Employer CTC Contribution</td><td style="padding: 5px 12px; text-align:right; font-weight:700; color:#0f4c81;">${esc(fmt(p.employerContribution))}</td></tr>
+                                    <tr><td style="padding: 5px 12px; color:#047857;">Overtime (${esc(p.overtimeHours || 0)}h)</td><td style="padding: 5px 12px; text-align:right; font-weight:700; color:#047857;">+${esc(fmt(p.overtimePay))}</td></tr>
+                                    <tr><td style="padding: 5px 12px; color:#047857;">Expense Reimbursement</td><td style="padding: 5px 12px; text-align:right; font-weight:700; color:#047857;">+${esc(fmt(p.expenseReimbursement))}</td></tr>
                                 </table>
                             </div>
 
                             <div style="flex: 1; border: 1px solid #fecdd3; border-radius: 10px; overflow: hidden;">
                                 <div style="background: #fff1f2; padding: 7px 12px; font-size: 10px; font-weight: 800; color: #be123c; text-transform: uppercase; letter-spacing: 0.06em; border-bottom: 1px solid #fecdd3;">Statutory &amp; Deductions</div>
                                 <table style="width: 100%; border-collapse: collapse; font-size: 11px;">
-                                    <tr><td style="padding: 5px 12px; color:#be123c;">LOP Deduction (${esc(p.lopDays || 0)}d)</td><td style="padding: 5px 12px; text-align:right; font-weight:700; color:#be123c;">-${fmt(p.lopDeduction)}</td></tr>
-                                    <tr><td style="padding: 5px 12px; color:#be123c;">EPF (Employee)</td><td style="padding: 5px 12px; text-align:right; font-weight:700; color:#be123c;">-${fmt(p.pfDeduction)}</td></tr>
-                                    <tr><td style="padding: 5px 12px; color:#be123c;">ESI</td><td style="padding: 5px 12px; text-align:right; font-weight:700; color:#be123c;">-${fmt(p.esiDeduction)}</td></tr>
-                                    <tr><td style="padding: 5px 12px; color:#be123c;">Professional Tax (PT)</td><td style="padding: 5px 12px; text-align:right; font-weight:700; color:#be123c;">-${fmt(p.ptDeduction)}</td></tr>
-                                    <tr><td style="padding: 5px 12px; color:#be123c;">Income Tax (TDS)</td><td style="padding: 5px 12px; text-align:right; font-weight:700; color:#be123c;">-${fmt(p.tdsDeduction)}</td></tr>
-                                    <tr><td style="padding: 5px 12px; color:#be123c;">Other Deductions</td><td style="padding: 5px 12px; text-align:right; font-weight:700; color:#be123c;">-${fmt(p.otherDeduction)}</td></tr>
+                                    <tr><td style="padding: 5px 12px; color:#be123c;">LOP Deduction (${esc(p.lopDays || 0)}d)</td><td style="padding: 5px 12px; text-align:right; font-weight:700; color:#be123c;">-${esc(fmt(p.lopDeduction))}</td></tr>
+                                    <tr><td style="padding: 5px 12px; color:#be123c;">EPF (Employee)</td><td style="padding: 5px 12px; text-align:right; font-weight:700; color:#be123c;">-${esc(fmt(p.pfDeduction))}</td></tr>
+                                    <tr><td style="padding: 5px 12px; color:#be123c;">ESI</td><td style="padding: 5px 12px; text-align:right; font-weight:700; color:#be123c;">-${esc(fmt(p.esiDeduction))}</td></tr>
+                                    <tr><td style="padding: 5px 12px; color:#be123c;">Professional Tax (PT)</td><td style="padding: 5px 12px; text-align:right; font-weight:700; color:#be123c;">-${esc(fmt(p.ptDeduction))}</td></tr>
+                                    <tr><td style="padding: 5px 12px; color:#be123c;">Income Tax (TDS)</td><td style="padding: 5px 12px; text-align:right; font-weight:700; color:#be123c;">-${esc(fmt(p.tdsDeduction))}</td></tr>
+                                    <tr><td style="padding: 5px 12px; color:#be123c;">Other Deductions</td><td style="padding: 5px 12px; text-align:right; font-weight:700; color:#be123c;">-${esc(fmt(p.otherDeduction))}</td></tr>
                                 </table>
                             </div>
                         </div>
@@ -1932,9 +1979,9 @@
                         <div style="margin: 0 24px 16px 24px; padding: 14px 18px; border-radius: 10px; background: #0f4c81; color: #ffffff; display: flex; justify-content: space-between; align-items: center;">
                             <div>
                                 <div style="font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: #bfdbfe;">Net In-Hand Payable</div>
-                                <div style="font-size: 10px; color: #dbeafe; margin-top: 3px;">Monthly Gross: ${fmt(p.baseSalary)} · Monthly CTC: ${fmt(p.monthlyCtc || p.baseSalary)} · Annual CTC: ${fmt(p.annualCtc || ((p.baseSalary || 0) * 12))}</div>
+                                <div style="font-size: 10px; color: #dbeafe; margin-top: 3px;">Monthly Gross: ${esc(fmt(p.baseSalary))} · Monthly CTC: ${esc(fmt(p.monthlyCtc || p.baseSalary))} · Annual CTC: ${esc(fmt(p.annualCtc || ((p.baseSalary || 0) * 12)))}</div>
                             </div>
-                            <div style="font-size: 20px; font-weight: 900; letter-spacing: -0.02em;">${fmt(p.netPay)}</div>
+                            <div style="font-size: 20px; font-weight: 900; letter-spacing: -0.02em;">${esc(fmt(p.netPay))}</div>
                         </div>
 
                         <div style="padding: 13px 24px; background: #f8fafc; border-top: 1px dashed #cbd5e1; display: flex; justify-content: space-between; align-items: center; gap: 12px;">
@@ -1958,7 +2005,6 @@
                 const monthYear = this.formatPayslipMonthYear(p);
                 const docTitle = `${safeName}_Payslip_${monthYear}`;
 
-                // Use a hidden same-origin iframe + @page { margin: 0 } so browsers suppress "about:blank", page count, and top date/time/title headers
                 const oldFrame = document.getElementById('rc-payslip-print-frame');
                 if (oldFrame) oldFrame.remove();
 
@@ -2033,8 +2079,10 @@ ${markup}
                     return this.showNote('Failed to load PDF engine. Please check your connection.', 'error');
                 }
 
-                // Render on top of viewport (z-index: 999999) during the split-second capture so html2canvas captures full opaque pixels, then remove immediately
+                document.querySelectorAll('.rc-pdf-capture-overlay').forEach(el => el.remove());
+
                 const overlay = document.createElement('div');
+                overlay.className = 'rc-pdf-capture-overlay';
                 overlay.style.position = 'fixed';
                 overlay.style.inset = '0';
                 overlay.style.background = 'rgba(15, 23, 42, 0.55)';
@@ -2067,7 +2115,6 @@ ${markup}
                         html2canvas: {
                             scale: 2,
                             useCORS: true,
-                            allowTaint: true,
                             logging: false,
                             backgroundColor: '#ffffff'
                         },
@@ -2084,9 +2131,9 @@ ${markup}
                 }
             },
 
-                        // ================= CLOUD SYNC FOR HR SUITE V2 =================
+            // ================= CLOUD SYNC FOR HR SUITE V2 =================
             async syncHRSuiteV2() {
-                const isPrivileged = this.isAdminAuthenticated || this.isManagerOrLead || this.hasWriteAccess('hrsuite');
+                const isPrivileged = this.hasHRHubAdminAccess() || this.hasWriteAccess('members') || this.hasWriteAccess('summary');
                 const myId = this.userSession?.id || '';
 
                 const pull = async (table, orderCol = null, scopeMode = null) => {
@@ -2159,12 +2206,10 @@ ${markup}
                         this[prop] = (!isPrivileged && scopeFilter) ? raw.filter(scopeFilter) : raw;
                         writeLocal(table, this[prop]);
                     } else if (Array.isArray(dbRows)) {
-                        // Dedicated table exists and is genuinely empty, and no fallback data exists
                         this[prop] = [];
                     }
                 };
 
-                // Profiles (object map keyed by memberId, preserving manual CTC & statutory breakdown from DB or system_config)
                 const cfgProfs = (cfgMap.hrv2_member_profiles && typeof cfgMap.hrv2_member_profiles === 'object') ? cfgMap.hrv2_member_profiles : {};
                 if (Array.isArray(profs) && profs.length > 0) {
                     const map = isPrivileged ? { ...this.memberProfiles } : {};
@@ -2334,6 +2379,7 @@ ${markup}
 
                 this.loadProfileForm(this.userSession?.id);
                 this.initPayslipFeeder(this.userSession?.id);
+                if (!this.hasHRHubAdminAccess() && !this.hasWriteAccess('members') && this.hrTab === 'profile') this.hrTab = 'myprofile';
             }
         };
 
@@ -2345,17 +2391,22 @@ ${markup}
             await this.syncHRSuiteV2();
         };
 
-        // Extend Inbox alert badge count with Pending Expenses, Shift Swaps, Open HR Tickets & Unreturned Assets
+        // Extend Inbox alert badge count only for actionable items the user has permission to handle
         Object.defineProperty(app, 'totalInboxAlerts', {
             configurable: true,
             get() {
                 const baseCount = prev.totalInboxAlertsDesc?.get ? prev.totalInboxAlertsDesc.get.call(this) : 0;
-                if (!this.isManagerOrLead && !this.isAdminAuthenticated) return baseCount;
-                return baseCount
-                    + (this.pendingExpenseClaims || []).length
-                    + (this.pendingShiftSwaps || []).length
-                    + (this.openHrTicketsCount || 0)
-                    + (this.unreturnedExitedAssets || []).length;
+                let extra = 0;
+                if (this.hasHRHubAdminAccess() || this.hasWriteAccess('record') || this.hasWriteAccess('members')) {
+                    extra += (this.pendingExpenseClaims || []).length + (this.pendingShiftSwaps || []).length;
+                }
+                if (this.hasHRHubAdminAccess()) {
+                    extra += (this.openHrTicketsCount || 0);
+                }
+                if (this.hasHRHubAdminAccess() || this.hasWriteAccess('members')) {
+                    extra += (this.unreturnedExitedAssets || []).length;
+                }
+                return baseCount + extra;
             }
         });
 
