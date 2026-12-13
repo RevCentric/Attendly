@@ -1,73 +1,73 @@
-/* styles.css — RevCentric Solutions · Rippling-Style Enterprise HRIS Theme (Navy & Orange) */
+/* styles.css — RevCentric Solutions · Executive High-Contrast HRIS Theme (Direction B) */
 :root {
-    /* Brand Identity */
-    --rc-navy: #0f3d6e;
-    --rc-navy-hover: #0b2f56;
-    --rc-navy-deep: #07203b;
-    --rc-navy-soft: #eef4fa;
-    --rc-navy-border: #cfe0f2;
+    /* Brand Identity — Deep Executive Navy & Crisp Signal Orange */
+    --rc-navy: #0a2e57;
+    --rc-navy-hover: #072242;
+    --rc-navy-deep: #041529;
+    --rc-navy-soft: #e8f0fa;
+    --rc-navy-border: #bdd4ee;
 
-    --rc-orange: #f25c19;
-    --rc-orange-hover: #d94b0e;
-    --rc-orange-soft: #fff3ed;
-    --rc-orange-border: #fed7c3;
+    --rc-orange: #e85513;
+    --rc-orange-hover: #c9440a;
+    --rc-orange-soft: #fff1eb;
+    --rc-orange-border: #fecdb5;
 
-    /* Rippling-inspired Neutral Surfaces */
-    --rc-canvas: #f7f8fa;
+    /* High-Contrast Executive Surfaces */
+    --rc-canvas: #eef2f7;
     --rc-surface: #ffffff;
-    --rc-subtle: #f3f5f8;
-    --rc-hover: #f0f3f7;
-    --rc-border: #e4e7ec;
-    --rc-border-strong: #d0d5dd;
+    --rc-subtle: #f1f5f9;
+    --rc-hover: #e8eef6;
+    --rc-border: #cbd5e1;
+    --rc-border-strong: #94a3b8;
 
     /* Typography */
-    --rc-ink: #101828;
-    --rc-ink-secondary: #344054;
-    --rc-muted: #667085;
-    --rc-faint: #98a2b3;
+    --rc-ink: #090f1d;
+    --rc-ink-secondary: #1e293b;
+    --rc-muted: #475569;
+    --rc-faint: #64748b;
 
-    /* Elevation (restrained, enterprise-grade) */
-    --rc-shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.04);
-    --rc-shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.06), 0 1px 2px rgba(16, 24, 40, 0.03);
-    --rc-shadow-md: 0 8px 24px -6px rgba(16, 24, 40, 0.10), 0 2px 6px rgba(16, 24, 40, 0.04);
-    --rc-shadow-lg: 0 20px 44px -12px rgba(16, 24, 40, 0.18);
+    /* Elevation — Sharper Executive Depth */
+    --rc-shadow-xs: 0 1px 2px rgba(9, 15, 29, 0.06);
+    --rc-shadow-sm: 0 2px 6px rgba(9, 15, 29, 0.08), 0 1px 2px rgba(9, 15, 29, 0.05);
+    --rc-shadow-md: 0 12px 28px -6px rgba(9, 15, 29, 0.14), 0 4px 10px -2px rgba(9, 15, 29, 0.06);
+    --rc-shadow-lg: 0 24px 48px -12px rgba(9, 15, 29, 0.24);
 
-    /* Sidebar */
-    --rc-sidebar-bg: #ffffff;
-    --rc-sidebar-border: #e4e7ec;
+    /* Sidebar & Header */
+    --rc-sidebar-bg: #071b34;
+    --rc-sidebar-border: #123158;
 }
 
 .dark {
-    --rc-navy: #3b82cf;
-    --rc-navy-hover: #5395dc;
-    --rc-navy-deep: #0b1627;
-    --rc-navy-soft: rgba(59, 130, 207, 0.14);
-    --rc-navy-border: rgba(59, 130, 207, 0.30);
+    --rc-navy: #4c96e6;
+    --rc-navy-hover: #6ba8ec;
+    --rc-navy-deep: #040914;
+    --rc-navy-soft: rgba(76, 150, 230, 0.16);
+    --rc-navy-border: rgba(76, 150, 230, 0.34);
 
-    --rc-orange: #ff6e2e;
+    --rc-orange: #ff7336;
     --rc-orange-hover: #f25c19;
-    --rc-orange-soft: rgba(242, 92, 25, 0.14);
-    --rc-orange-border: rgba(242, 92, 25, 0.32);
+    --rc-orange-soft: rgba(255, 115, 54, 0.16);
+    --rc-orange-border: rgba(255, 115, 54, 0.36);
 
-    --rc-canvas: #0b111b;
-    --rc-surface: #111827;
-    --rc-subtle: #161f2f;
-    --rc-hover: #1b2538;
-    --rc-border: #1f2b3e;
-    --rc-border-strong: #2d3c54;
+    --rc-canvas: #070b14;
+    --rc-surface: #0e1525;
+    --rc-subtle: #141e33;
+    --rc-hover: #1b2842;
+    --rc-border: #24324d;
+    --rc-border-strong: #374a6e;
 
     --rc-ink: #f8fafc;
-    --rc-ink-secondary: #cbd5e1;
+    --rc-ink-secondary: #e2e8f0;
     --rc-muted: #94a3b8;
     --rc-faint: #64748b;
 
-    --rc-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.30);
-    --rc-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
-    --rc-shadow-md: 0 12px 28px -8px rgba(0, 0, 0, 0.55);
-    --rc-shadow-lg: 0 24px 52px -12px rgba(0, 0, 0, 0.72);
+    --rc-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.45);
+    --rc-shadow-sm: 0 3px 10px rgba(0, 0, 0, 0.52);
+    --rc-shadow-md: 0 14px 32px -8px rgba(0, 0, 0, 0.72);
+    --rc-shadow-lg: 0 28px 56px -12px rgba(0, 0, 0, 0.85);
 
-    --rc-sidebar-bg: #0f1623;
-    --rc-sidebar-border: #1f2b3e;
+    --rc-sidebar-bg: #050a14;
+    --rc-sidebar-border: #1c2942;
 }
 
 [x-cloak] { display: none !important; }
@@ -78,9 +78,9 @@ html {
 }
 
 html, body {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     font-size: 14px;
-    line-height: 1.5;
+    line-height: 1.48;
     background-color: var(--rc-canvas);
     color: var(--rc-ink);
     -webkit-font-smoothing: antialiased;
@@ -94,33 +94,64 @@ button, input, select, textarea { font-family: inherit; }
 }
 
 ::selection {
-    background: rgba(242, 92, 25, 0.18);
+    background: rgba(232, 85, 19, 0.22);
     color: inherit;
 }
 
 :focus-visible {
-    outline: 2px solid rgba(15, 61, 110, 0.45);
+    outline: 2px solid var(--rc-navy);
     outline-offset: 2px;
 }
 
-/* ==================== CORE SURFACES ==================== */
+/* ==================== UNIFIED EXECUTIVE CARD SYSTEM ==================== */
+.rc-card,
 .rip-card {
     background-color: var(--rc-surface);
     border: 1px solid var(--rc-border);
-    border-radius: 12px;
-    box-shadow: var(--rc-shadow-xs);
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    box-shadow: var(--rc-shadow-sm);
+    transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
 }
 
+.rc-card-elevated {
+    background-color: var(--rc-surface);
+    border: 1px solid var(--rc-border-strong);
+    box-shadow: var(--rc-shadow-md);
+}
+
+.panel-glow:hover,
 .rip-card-interactive:hover {
-    border-color: var(--rc-border-strong);
-    box-shadow: var(--rc-shadow-sm);
+    border-color: var(--rc-navy-border);
+    box-shadow: var(--rc-shadow-md);
+    transform: translateY(-2px);
 }
 
 .rip-subtle {
     background-color: var(--rc-subtle);
     border: 1px solid var(--rc-border);
     border-radius: 10px;
+}
+
+/* ==================== EXECUTIVE TOP HEADER & BANNERS ==================== */
+.exec-header-bar {
+    background: linear-gradient(135deg, #061d38 0%, #0b3463 58%, #0f437d 100%);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 8px 24px -12px rgba(4, 21, 41, 0.55);
+}
+
+.dark .exec-header-bar {
+    background: linear-gradient(135deg, #050d1c 0%, #0a1f3d 58%, #0e2a52 100%);
+    border-bottom: 1px solid var(--rc-border);
+}
+
+.exec-band-navy {
+    background: linear-gradient(135deg, #072242 0%, #0d3d73 100%);
+    color: #ffffff;
+}
+
+.exec-kpi-hero {
+    background: linear-gradient(145deg, #051830 0%, #0a2e57 52%, #11437a 100%);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 16px 34px -14px rgba(5, 24, 48, 0.65);
 }
 
 /* ==================== SIDEBAR NAVIGATION ==================== */
@@ -131,7 +162,7 @@ button, input, select, textarea { font-family: inherit; }
 
 .rip-nav-section {
     font-size: 11px;
-    font-weight: 600;
+    font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--rc-faint);
@@ -147,7 +178,7 @@ button, input, select, textarea { font-family: inherit; }
     padding: 8px 10px;
     border-radius: 8px;
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 600;
     color: var(--rc-ink-secondary);
     transition: background-color 0.12s ease, color 0.12s ease;
     position: relative;
@@ -161,7 +192,7 @@ button, input, select, textarea { font-family: inherit; }
 .rip-nav-item-active {
     background-color: var(--rc-navy-soft);
     color: var(--rc-navy) !important;
-    font-weight: 600;
+    font-weight: 700;
 }
 
 .rip-nav-item-active::before {
@@ -179,23 +210,23 @@ button, input, select, textarea { font-family: inherit; }
 .rip-btn-primary {
     background-color: var(--rc-orange);
     color: #ffffff;
-    font-weight: 600;
+    font-weight: 700;
     font-size: 13px;
-    border-radius: 8px;
+    border-radius: 10px;
     transition: background-color 0.14s ease, box-shadow 0.14s ease, transform 0.1s ease;
 }
 .rip-btn-primary:hover {
     background-color: var(--rc-orange-hover);
-    box-shadow: 0 4px 12px rgba(242, 92, 25, 0.24);
+    box-shadow: 0 6px 16px rgba(232, 85, 19, 0.30);
 }
 .rip-btn-primary:active { transform: scale(0.985); }
 
 .rip-btn-navy {
     background-color: var(--rc-navy);
     color: #ffffff;
-    font-weight: 600;
+    font-weight: 700;
     font-size: 13px;
-    border-radius: 8px;
+    border-radius: 10px;
     transition: background-color 0.14s ease, transform 0.1s ease;
 }
 .rip-btn-navy:hover { background-color: var(--rc-navy-hover); }
@@ -205,9 +236,9 @@ button, input, select, textarea { font-family: inherit; }
     background-color: var(--rc-surface);
     color: var(--rc-ink-secondary);
     border: 1px solid var(--rc-border);
-    font-weight: 500;
+    font-weight: 600;
     font-size: 13px;
-    border-radius: 8px;
+    border-radius: 10px;
     transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 .rip-btn-ghost:hover {
@@ -226,19 +257,19 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
     padding: 0 12px;
     background-color: var(--rc-surface);
     border: 1px solid var(--rc-border-strong);
-    border-radius: 8px;
+    border-radius: 10px;
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 600;
     color: var(--rc-ink);
     outline: none;
     transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 .rip-input:focus {
     border-color: var(--rc-navy);
-    box-shadow: 0 0 0 3px rgba(15, 61, 110, 0.12);
+    box-shadow: 0 0 0 3px rgba(10, 46, 87, 0.16);
 }
 .dark .rip-input:focus {
-    box-shadow: 0 0 0 3px rgba(59, 130, 207, 0.22);
+    box-shadow: 0 0 0 3px rgba(76, 150, 230, 0.24);
 }
 .rip-input:disabled {
     opacity: 0.55;
@@ -247,22 +278,45 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 
 .rip-label {
     display: block;
-    font-size: 12px;
-    font-weight: 500;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
     color: var(--rc-ink-secondary);
     margin-bottom: 5px;
 }
 
-/* ==================== TABLES & DATA ==================== */
+/* ==================== HIGH-DENSITY EXECUTIVE TABLES ==================== */
 table { border-collapse: separate; border-spacing: 0; }
+table thead th {
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    border-bottom: 1.5px solid var(--rc-border-strong);
+}
+table tbody td {
+    border-bottom: 1px solid var(--rc-border);
+}
+table tbody tr:last-child td {
+    border-bottom: none;
+}
+table tbody tr:nth-child(even) {
+    background-color: rgba(241, 245, 249, 0.45);
+}
+.dark table tbody tr:nth-child(even) {
+    background-color: rgba(20, 30, 51, 0.45);
+}
+table tbody tr:hover {
+    background-color: var(--rc-hover) !important;
+}
+
 .rip-table th {
     font-size: 11px;
-    font-weight: 600;
+    font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.05em;
     color: var(--rc-muted);
     background-color: var(--rc-subtle);
-    border-bottom: 1px solid var(--rc-border);
+    border-bottom: 1.5px solid var(--rc-border-strong);
 }
 .rip-table td {
     border-bottom: 1px solid var(--rc-border);
@@ -296,7 +350,7 @@ table { border-collapse: separate; border-spacing: 0; }
 /* ==================== TIMELINE TRACK ==================== */
 .rc-timeline-track {
     position: relative;
-    height: 6px;
+    height: 7px;
     border-radius: 9999px;
     background-color: var(--rc-border);
     overflow: hidden;
@@ -313,11 +367,11 @@ table { border-collapse: separate; border-spacing: 0; }
 .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
 .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
 .custom-scrollbar::-webkit-scrollbar-thumb {
-    background: rgba(102, 112, 133, 0.30);
+    background: rgba(71, 85, 105, 0.38);
     border-radius: 9999px;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-    background: rgba(15, 61, 110, 0.50);
+    background: rgba(10, 46, 87, 0.65);
 }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
@@ -325,14 +379,14 @@ table { border-collapse: separate; border-spacing: 0; }
 /* Login subtle grid */
 .login-grid-bg {
     background-image:
-        linear-gradient(to right, rgba(255, 255, 255, 0.12) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(255, 255, 255, 0.12) 1px, transparent 1px);
+        linear-gradient(to right, rgba(255, 255, 255, 0.14) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.14) 1px, transparent 1px);
     background-size: 32px 32px;
 }
 
 @media print {
     .no-print { display: none !important; }
-    .rip-card { box-shadow: none !important; border-color: #d0d5dd !important; }
+    .rip-card, .rc-card { box-shadow: none !important; border-color: #cbd5e1 !important; }
 }
 
 @media (prefers-reduced-motion: reduce) {
