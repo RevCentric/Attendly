@@ -2,11 +2,17 @@
 (function () {
     const prevFactory = window.attendanceApp;
     if (typeof prevFactory !== 'function') {
-        console.error('hr-suite-v2.js must be loaded after app.js and hr-extensions.js');
         return;
     }
 
-    const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    const logDebug = (...args) => {
+        if (window.RCUtils?.logDebug) window.RCUtils.logDebug(...args);
+    };
+
+    const toPaise = (rupees) => Math.round(Number(rupees || 0) * 100);
+    const fromPaise = (paise) => Math.round(Number(paise || 0) / 100);
+
+    const uid = () => (window.RCUtils?.generateId ? window.RCUtils.generateId() : (Date.now().toString(36) + Math.random().toString(36).slice(2, 7)));
     const currentQuarter = () => {
         const d = new Date();
         return `${d.getFullYear()}-Q${Math.floor(d.getMonth() / 3) + 1}`;
@@ -31,7 +37,9 @@
     const writeLocal = (key, val) => {
         try {
             localStorage.setItem('rc_hrv2_' + key, JSON.stringify(val));
-        } catch {}
+        } catch (e) {
+            logDebug('Local storage write skipped:', key, e);
+        }
     };
 
     window.attendanceApp = () => {
@@ -56,17 +64,28 @@
         const suite = {
             hrTab: 'payslips',
 
-            // Configurable Statutory Rules (India FY 2025-26 / 2026-27 defaults)
+            // Configurable Statutory & Company Salary Rules (India FY 2025-26 / 2026-27 defaults)
             statutoryConfig: {
+                basicRatio: 0.50,
+                hraRatio: 0.20,
                 standardDeductionAnnual: 75000,
                 rebateCapAnnual: 1200000,
                 cessRate: 0.04,
                 pfWageCap: 15000,
                 pfEmployeeRate: 0.12,
+                pfEmployerRate: 0.12,
                 esiGrossCeiling: 21000,
                 esiEmployeeRate: 0.0075,
+                esiEmployerRate: 0.0325,
+                ptState: 'DEFAULT',
                 ptMonthlyDefault: 200,
-                ptGrossThreshold: 15000
+                ptGrossThreshold: 15000,
+                ptSlabsByState: {
+                    DEFAULT: [{ minGross: 15000, amount: 200 }],
+                    MAHARASHTRA: [{ minGross: 10000, amount: 200, febAmount: 300 }],
+                    KARNATAKA: [{ minGross: 24999, amount: 200 }],
+                    TAMIL_NADU: [{ minGross: 21000, amount: 208 }]
+                }
             },
 
             // 1. ESS Profile, Effective-Dated CTC Schedules & Job History
@@ -211,19 +230,9 @@
             },
 
             async saveHRConfigFallback(table) {
-                const prop = this._hrTableStateMap?.[table];
-                if (!prop || this[prop] === undefined) return false;
-                const configKey = `hrv2_${table}`;
-                try {
-                    const { error } = await this.supabase
-                        .from('system_config')
-                        .upsert({ key: configKey, value: this[prop] }, { onConflict: 'key' });
-                    if (error) throw error;
-                    return true;
-                } catch (e) {
-                    console.error(`HR Hub cloud backup failed (${configKey}):`, e?.message || e);
-                    return false;
-                }
+                // Deprecated: sensitive HR/payroll arrays must never be written into shared system_config.
+                logDebug(`Skipped system_config blob write for ${table}; use dedicated RLS table.`);
+                return false;
             },
 
             // ================= RANGE LOCK & LOP HELPERS =================
@@ -272,10 +281,30 @@
                 return '₹' + (annual / 100000).toFixed(2) + ' LPA';
             },
 
-            calcIndiaMonthlyTDS(monthlyGross) {
+            computeStatePT(monthlyGross, month1to12 = null) {
                 const cfg = this.statutoryConfig;
-                const annualGross = Math.max(0, Number(monthlyGross || 0)) * 12;
-                const taxable = Math.max(0, annualGross - cfg.standardDeductionAnnual);
+                const mIdx = month1to12 || (Number(String(this.payslipMonth || this.initialToday || '').split('-')[1]) || (new Date().getMonth() + 1));
+                const state = String(cfg.ptState || 'DEFAULT').toUpperCase();
+                const slabs = cfg.ptSlabsByState?.[state] || cfg.ptSlabsByState?.DEFAULT || [{ minGross: cfg.ptGrossThreshold, amount: cfg.ptMonthlyDefault }];
+                const match = slabs.find(s =>
+                    monthlyGross > (s.minGross ?? 0) &&
+                    (s.maxGross === undefined || monthlyGross <= s.maxGross)
+                );
+                if (!match) return 0;
+                return (mIdx === 2 && match.febAmount !== undefined) ? match.febAmount : match.amount;
+            },
+
+            calcIndiaMonthlyTDS(monthlyGross, opts = {}) {
+                const cfg = this.statutoryConfig;
+                const remainingMonths = Math.max(1, Math.min(12, Number(opts.remainingMonths || 12)));
+                const ytdGross = Math.max(0, Number(opts.ytdGross || 0));
+                const ytdTaxPaid = Math.max(0, Number(opts.ytdTaxPaid || 0));
+                const declaredExemptions = Math.max(0, Number(opts.declaredExemptions || 0));
+                const projectedAnnualGross = ytdGross > 0
+                    ? (ytdGross + Math.max(0, Number(monthlyGross || 0)) * remainingMonths)
+                    : (Math.max(0, Number(monthlyGross || 0)) * 12);
+
+                const taxable = Math.max(0, projectedAnnualGross - cfg.standardDeductionAnnual - declaredExemptions);
                 if (taxable <= cfg.rebateCapAnnual) return 0;
                 const slabs = [
                     [400000, 0.00], [800000, 0.05], [1200000, 0.10],
@@ -289,34 +318,58 @@
                     } else break;
                 }
                 if (taxable - cfg.rebateCapAnnual < tax) tax = taxable - cfg.rebateCapAnnual;
-                return Math.round((tax * (1 + cfg.cessRate)) / 12);
+                const totalAnnualTax = Math.round(tax * (1 + cfg.cessRate));
+                const remainingTax = Math.max(0, totalAnnualTax - ytdTaxPaid);
+                return Math.round(remainingTax / remainingMonths);
             },
 
             computeIndiaSalary(monthlyGross, opts = {}) {
                 const cfg = this.statutoryConfig;
-                const gross = Math.max(0, Number(monthlyGross || 0));
+                const grossPaise = Math.max(0, toPaise(monthlyGross));
+                const gross = fromPaise(grossPaise);
                 const currency = opts.currency || 'INR';
                 const pfEnabled = opts.pfEnabled !== false;
                 const esiEnabled = opts.esiEnabled !== false;
                 const ptEnabled = opts.ptEnabled !== false;
-                const basic = Math.round(gross * 0.50);
-                const hra = Math.round(gross * 0.20);
-                const specialAllowance = Math.max(0, Math.round(gross - basic - hra));
-                const annualCtc = Math.round(gross * 12);
 
-                if (currency !== 'INR' || gross <= 0) {
+                const basicRatio = Number(opts.basicRatio ?? cfg.basicRatio ?? 0.50);
+                const hraRatio = Number(opts.hraRatio ?? cfg.hraRatio ?? 0.20);
+                const basicPaise = Math.round(grossPaise * basicRatio);
+                const hraPaise = Math.round(grossPaise * hraRatio);
+                const specialPaise = Math.max(0, grossPaise - basicPaise - hraPaise);
+
+                const basic = fromPaise(basicPaise);
+                const hra = fromPaise(hraPaise);
+                const specialAllowance = fromPaise(specialPaise);
+
+                if (currency !== 'INR' || grossPaise <= 0) {
                     return {
-                        gross, annualCtc, basic, hra, specialAllowance,
-                        pf: 0, esi: 0, pt: 0, tds: 0, totalDeductions: 0, inHand: gross
+                        gross, monthlyCtc: gross, annualCtc: gross * 12,
+                        basic, hra, specialAllowance,
+                        pf: 0, employerPf: 0, esi: 0, employerEsi: 0, employerContribution: 0,
+                        pt: 0, tds: 0, totalDeductions: 0, inHand: gross
                     };
                 }
-                const pf = pfEnabled ? Math.round(Math.min(basic, cfg.pfWageCap) * cfg.pfEmployeeRate) : 0;
+
+                const pfWage = Math.min(basic, cfg.pfWageCap);
+                const pf = pfEnabled ? Math.round(pfWage * cfg.pfEmployeeRate) : 0;
+                const employerPf = pfEnabled ? Math.round(pfWage * (cfg.pfEmployerRate ?? cfg.pfEmployeeRate)) : 0;
                 const esi = (esiEnabled && gross <= cfg.esiGrossCeiling) ? Math.ceil(gross * cfg.esiEmployeeRate) : 0;
-                const pt = (ptEnabled && gross > cfg.ptGrossThreshold) ? cfg.ptMonthlyDefault : 0;
-                const tds = this.calcIndiaMonthlyTDS(gross);
+                const employerEsi = (esiEnabled && gross <= cfg.esiGrossCeiling) ? Math.ceil(gross * (cfg.esiEmployerRate ?? 0.0325)) : 0;
+                const employerContribution = employerPf + employerEsi;
+                const pt = ptEnabled ? this.computeStatePT(gross, opts.month1to12) : 0;
+                const tds = opts.overrideTds !== undefined ? Math.round(Number(opts.overrideTds)) : this.calcIndiaMonthlyTDS(gross, opts);
                 const totalDeductions = pf + esi + pt + tds;
                 const inHand = Math.max(0, gross - totalDeductions);
-                return { gross, annualCtc, basic, hra, specialAllowance, pf, esi, pt, tds, totalDeductions, inHand };
+                const monthlyCtc = gross + employerContribution;
+                const annualCtc = monthlyCtc * 12;
+
+                return {
+                    gross, monthlyCtc, annualCtc,
+                    basic, hra, specialAllowance,
+                    pf, employerPf, esi, employerEsi, employerContribution,
+                    pt, tds, totalDeductions, inHand
+                };
             },
 
             _stripOptionalIndiaCols(table, row) {
@@ -344,6 +397,7 @@
                 this.profileForm.basicPay = calc.basic;
                 this.profileForm.hraPay = calc.hra;
                 this.profileForm.specialAllowance = calc.specialAllowance;
+                this.profileForm.employerContribution = calc.employerContribution;
                 this.profileForm.pfDeduction = calc.pf;
                 this.profileForm.esiDeduction = calc.esi;
                 this.profileForm.ptDeduction = calc.pt;
@@ -364,39 +418,45 @@
                 try {
                     let res = await runWrite(row);
                     if (res?.error && res.error.code === 'PGRST204' && (table === 'member_profiles' || table === 'payslips')) {
-                        const baseRes = await runWrite(this._stripOptionalIndiaCols(table, row));
-                        if (!baseRes?.error) {
-                            await this.saveHRConfigFallback(table);
-                            return true;
-                        }
-                        res = baseRes;
+                        res = await runWrite(this._stripOptionalIndiaCols(table, row));
                     }
                     if (res?.error) throw res.error;
+                    this.syncError = false;
                     return true;
                 } catch (e) {
                     const reason = [e?.code, e?.message].filter(Boolean).join(': ') || 'Unknown error';
-                    console.error(`[HR Hub Supabase Error] ${table} (${mode}):`, reason, e);
-                    const ok = await this.saveHRConfigFallback(table);
-                    if (!ok) {
-                        this.showNote(`Supabase save failed (${table}): ${reason}`, 'error');
-                    }
-                    return ok;
+                    logDebug(`[HR Hub Supabase Error] ${table} (${mode}):`, reason, e);
+                    this.syncError = true;
+                    this.showNote(`Supabase save failed (${table}): ${reason}`, 'error');
+                    return false;
                 }
             },
 
-            async updateTable(table, id, patch) {
+            async updateTable(table, id, patch, expectedUpdatedAt = null) {
                 try {
-                    const { error } = await this.supabase.from(table).update(patch).eq('id', id);
+                    const nextUpdatedAt = new Date().toISOString();
+                    let query = this.supabase
+                        .from(table)
+                        .update({ ...patch, updated_at: nextUpdatedAt })
+                        .eq('id', id);
+                    if (expectedUpdatedAt) {
+                        query = query.eq('updated_at', expectedUpdatedAt);
+                    }
+                    const { data, error } = await query.select('id');
                     if (error) throw error;
+                    if (expectedUpdatedAt && (!data || data.length === 0)) {
+                        this.showNote('Save conflict: record was updated by another admin. Refreshing...', 'error');
+                        await this.syncHRSuiteV2();
+                        return false;
+                    }
+                    this.syncError = false;
                     return true;
                 } catch (e) {
                     const reason = [e?.code, e?.message].filter(Boolean).join(': ') || 'Unknown error';
-                    console.error(`[HR Hub Supabase Error] ${table} (update):`, reason, e);
-                    const ok = await this.saveHRConfigFallback(table);
-                    if (!ok) {
-                        this.showNote(`Supabase update failed (${table}): ${reason}`, 'error');
-                    }
-                    return ok;
+                    logDebug(`[HR Hub Supabase Error] ${table} (update):`, reason, e);
+                    this.syncError = true;
+                    this.showNote(`Supabase update failed (${table}): ${reason}`, 'error');
+                    return false;
                 }
             },
 
@@ -598,7 +658,6 @@
 
                 this.ctcSchedules = workingList;
                 writeLocal('ctc_schedules', this.ctcSchedules);
-                await this.saveHRConfigFallback('ctc_schedules');
 
                 // Keep memberProfiles[targetId] synced with the currently active CTC schedule
                 const activeSlab = this.getActiveCtcSchedule(targetId, this.initialToday) || newEntry;
@@ -646,21 +705,20 @@
                     updated_at: syncedProf.updatedAt
                 });
 
-                try {
-                    await this.supabase.from('ctc_schedules').upsert({
-                        id: newEntry.id, member_id: newEntry.memberId, member_name: newEntry.memberName,
-                        revision_label: newEntry.revisionLabel,
-                        effective_from: newEntry.effectiveFrom || null,
-                        effective_to: newEntry.effectiveTo || null,
-                        currency: newEntry.currency, base_salary: newEntry.baseSalary,
-                        basic_pay: newEntry.basicPay, hra_pay: newEntry.hraPay,
-                        special_allowance: newEntry.specialAllowance, other_allowance: newEntry.otherAllowance,
-                        employer_contribution: newEntry.employerContribution,
-                        pf_deduction: newEntry.pfDeduction, esi_deduction: newEntry.esiDeduction,
-                        pt_deduction: newEntry.ptDeduction, tds_deduction: newEntry.tdsDeduction,
-                        other_deduction: newEntry.otherDeduction, updated_at: newEntry.updatedAt
-                    });
-                } catch (e) {}
+                const ctcSaved = await this.persistTable('ctc_schedules', {
+                    id: newEntry.id, member_id: newEntry.memberId, member_name: newEntry.memberName,
+                    revision_label: newEntry.revisionLabel,
+                    effective_from: newEntry.effectiveFrom || null,
+                    effective_to: newEntry.effectiveTo || null,
+                    currency: newEntry.currency, base_salary: newEntry.baseSalary,
+                    basic_pay: newEntry.basicPay, hra_pay: newEntry.hraPay,
+                    special_allowance: newEntry.specialAllowance, other_allowance: newEntry.otherAllowance,
+                    employer_contribution: newEntry.employerContribution,
+                    pf_deduction: newEntry.pfDeduction, esi_deduction: newEntry.esiDeduction,
+                    pt_deduction: newEntry.ptDeduction, tds_deduction: newEntry.tdsDeduction,
+                    other_deduction: newEntry.otherDeduction, updated_at: newEntry.updatedAt
+                });
+                if (!ctcSaved) return null;
 
                 return newEntry;
             },
@@ -697,10 +755,10 @@
             async deleteCtcSchedule(schedId) {
                 if (!this.hasHRWriteAccess('members')) return this.showNote('HR write access required', 'error');
                 if (String(schedId).startsWith('legacy_')) return this.showNote('Baseline record cannot be deleted directly', 'error');
+                const deleted = await this.persistTable('ctc_schedules', schedId, 'delete');
+                if (!deleted) return;
                 this.ctcSchedules = (this.ctcSchedules || []).filter(s => s.id !== schedId);
                 writeLocal('ctc_schedules', this.ctcSchedules);
-                await this.saveHRConfigFallback('ctc_schedules');
-                try { await this.supabase.from('ctc_schedules').delete().eq('id', schedId); } catch (e) {}
                 if (this.editingCtcScheduleId === schedId) this.editingCtcScheduleId = '';
                 this.loadProfileForm(this.selectedProfileMemberId);
                 this.showNote('CTC schedule removed', 'success');
@@ -1732,7 +1790,6 @@
                 const keep = this.payslips.filter(p => p.id !== slip.id);
                 this.payslips = [slip, ...keep];
                 writeLocal('payslips', this.payslips);
-                await this.saveHRConfigFallback('payslips');
 
                 await this.recordAuditLog(
                     'PAYSLIP_GENERATED',
@@ -1792,7 +1849,6 @@
                 const keep = this.payslips.filter(p => !createdIds.has(p.id));
                 this.payslips = [...created, ...keep];
                 writeLocal('payslips', this.payslips);
-                await this.saveHRConfigFallback('payslips');
 
                 await this.recordAuditLog('PAYSLIPS_BATCH_GENERATED', { id: 'PAYROLL', name: `${startDate} to ${endDate}` }, 'payslips', '', `${created.length} slips published`, startDate);
                 this.showNote(`Generated ${created.length} payslip(s) for ${startDate} to ${endDate}`, 'success');
@@ -1909,7 +1965,7 @@
                         c.getContext('2d').drawImage(imgEl, 0, 0);
                         logoSrc = c.toDataURL('image/png');
                     }
-                } catch (e) {}
+                } catch (e) { logDebug('Logo dataURL conversion skipped:', e); }
 
                 const logoTag = logoSrc
                     ? `<img src="${esc(logoSrc)}" alt="RevCentric Solutions" style="height: 46px; width: auto; object-fit: contain; flex-shrink: 0;" />`
@@ -2124,7 +2180,7 @@ ${markup}
                     await worker.save();
                     this.showNote(`Downloaded ${fileName}`, 'success');
                 } catch (err) {
-                    console.error('Payslip PDF generation error:', err);
+                    logDebug('Payslip PDF generation error:', err);
                     this.showNote('PDF download failed: ' + (err?.message || 'Unknown error'), 'error');
                 } finally {
                     overlay.remove();
@@ -2163,7 +2219,7 @@ ${markup}
                         const { data, error } = await this.supabase
                             .from('system_config')
                             .select('key, value')
-                            .or('key.like.hrv2_%,key.eq.company_address');
+                            .eq('key', 'company_address');
                         if (error || !data) return {};
                         const map = {};
                         data.forEach(row => { map[row.key] = row.value; });
@@ -2173,7 +2229,8 @@ ${markup}
                             writeLocal('company_address', map.company_address);
                         }
                         return map;
-                    } catch {
+                    } catch (e) {
+                        logDebug('Company address pull skipped:', e);
                         return {};
                     }
                 };

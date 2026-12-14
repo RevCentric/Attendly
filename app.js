@@ -42,6 +42,38 @@ window.attendanceApp = () => {
         return { cleanReason: rawReason, ytdLeaveAvail, ytdPermAvail };
     };
 
+    const RC_CONFIG = Object.freeze({
+        IST_OFFSET_MS: 19800000,
+        IST_TIMEZONE: 'Asia/Kolkata',
+        EST_TIMEZONE: 'America/New_York',
+        CST_TIMEZONE: 'America/Chicago',
+        TRUE_TIME_SYNC_MS: 15 * 60 * 1000,
+        LOCKOUT_MS: 30 * 1000,
+        IDLE_TIMEOUT_MS: 5 * 60 * 1000,
+        CAPTCHA_TIMEOUT_SEC: 120,
+        DEBUG: false,
+        CDN: Object.freeze({
+            CHART_JS: {
+                url: 'https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js',
+                integrity: ''
+            },
+            XLSX: {
+                url: 'https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js',
+                integrity: ''
+            },
+            HTML2PDF: {
+                url: 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js',
+                integrity: ''
+            }
+        })
+    });
+
+    const logDebug = (...args) => {
+        if (RC_CONFIG.DEBUG && typeof window !== 'undefined' && window.console) {
+            window.console.warn(...args);
+        }
+    };
+
     const fetchWithTimeout = (url, options = {}, timeoutMs = 2500) => {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -50,12 +82,16 @@ window.attendanceApp = () => {
     };
 
     const scriptLoadCache = new Map();
-    const loadScriptOnce = (src) => {
+    const loadScriptOnce = (src, integrity = '') => {
         if (scriptLoadCache.has(src)) return scriptLoadCache.get(src);
         const p = new Promise((resolve, reject) => {
             const s = document.createElement('script');
             s.src = src;
             s.async = true;
+            if (integrity) {
+                s.integrity = integrity;
+                s.crossOrigin = 'anonymous';
+            }
             s.onload = () => resolve(true);
             s.onerror = () => {
                 scriptLoadCache.delete(src);
@@ -70,13 +106,13 @@ window.attendanceApp = () => {
     const ensureChartJS = async () => {
         if (!window.Chart) {
             try {
-                await loadScriptOnce('https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js');
+                await loadScriptOnce(RC_CONFIG.CDN.CHART_JS.url, RC_CONFIG.CDN.CHART_JS.integrity);
                 if (window.Chart) {
                     Chart.defaults.color = '#64748b';
                     Chart.defaults.font.family = 'Outfit';
                 }
             } catch (e) {
-                console.warn('Chart.js lazy-load failed:', e);
+                logDebug('Chart.js lazy-load failed:', e);
                 return false;
             }
         }
@@ -86,9 +122,9 @@ window.attendanceApp = () => {
     const ensureXLSX = async () => {
         if (!window.XLSX) {
             try {
-                await loadScriptOnce('https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js');
+                await loadScriptOnce(RC_CONFIG.CDN.XLSX.url, RC_CONFIG.CDN.XLSX.integrity);
             } catch (e) {
-                console.warn('SheetJS lazy-load failed:', e);
+                logDebug('SheetJS lazy-load failed:', e);
                 return false;
             }
         }
@@ -97,7 +133,7 @@ window.attendanceApp = () => {
 
     const parseTimeToMins = (str) => {
         if (!str) return -1;
-        const m = str.match(/(\d+):(\d+)(?:\s*(AM|PM))?/i);
+        const m = String(str).match(/(\d+):(\d+)(?:\s*(AM|PM))?/i);
         if (!m) return -1;
         let h = parseInt(m[1], 10);
         const mins = parseInt(m[2], 10);
@@ -173,7 +209,21 @@ window.attendanceApp = () => {
     };
 
     const getCurrentTimeIST = () => fmtISTTimeShort.format(getNow());
-    const generateSecureId = () => Date.now().toString(36) + Math.random().toString(36).substring(2, 8);
+    const generateSecureId = () => {
+        if (typeof window !== 'undefined' && window.crypto && typeof window.crypto.randomUUID === 'function') {
+            return window.crypto.randomUUID();
+        }
+        return Date.now().toString(36) + Math.random().toString(36).substring(2, 10);
+    };
+    if (typeof window !== 'undefined') {
+        window.RCUtils = Object.assign(window.RCUtils || {}, {
+            generateId: generateSecureId,
+            parseTimeToMins,
+            loadScriptOnce,
+            logDebug,
+            config: RC_CONFIG
+        });
+    }
     const fetchSecureApiTimeIST = async () => getCurrentTimeIST();
 
     const getGreetingFromDate = (istDate) => {
@@ -187,7 +237,7 @@ window.attendanceApp = () => {
     const lastDayStr = getISTString(new Date(Date.UTC(todayObj.getUTCFullYear(), todayObj.getUTCMonth() + 1, 0)));
 
     if (window.__rcTrueTimeInterval) clearInterval(window.__rcTrueTimeInterval);
-    window.__rcTrueTimeInterval = setInterval(syncTrueTime, 15 * 60 * 1000);
+    window.__rcTrueTimeInterval = setInterval(syncTrueTime, RC_CONFIG.TRUE_TIME_SYNC_MS);
 
     const isMobileDevice = () => {
         const uaMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
@@ -832,7 +882,6 @@ window.attendanceApp = () => {
 
         isAdminAuthenticated: false,
         adminPinInput: '',
-        masterPin: '',
 
         userSession: null,
         localSessionToken: null,
@@ -862,7 +911,7 @@ window.attendanceApp = () => {
         adminLockoutUntil: 0,
         userFailedAttempts: {},
         userLockoutUntil: {},
-        idleTimeout: 5 * 60 * 1000,
+        idleTimeout: RC_CONFIG.IDLE_TIMEOUT_MS,
         idleInterval: null,
         idleSecondsRemaining: 300,
 
@@ -903,6 +952,10 @@ window.attendanceApp = () => {
 
         isSyncing: false,
         syncError: false,
+        pendingSyncQueue: [],
+        get hasUnsyncedChanges() {
+            return Boolean(this.syncError || (this.pendingSyncQueue && this.pendingSyncQueue.length > 0));
+        },
 
         showPoliciesModal: false,
         showLeaveModal: false,
@@ -916,7 +969,7 @@ window.attendanceApp = () => {
         tempPunches: { in: '', out: '', breaks: [] },
         notification: null,
 
-        newMember: { empId: '', firstName: '', lastName: '', dept: 'General', role: 'Staff', shift: 'General Shift', allowedPL: 0, allowedSL: 0, allowedPerm: 0, doj: '', doe: '', dob: '', pin: '', captchaEnabled: false },
+        newMember: { empId: '', firstName: '', lastName: '', dept: 'General', role: 'Staff', shift: 'General Shift', allowedPL: 0, allowedSL: 0, allowedPerm: 0, doj: '', doe: '', dob: '', captchaEnabled: false },
         newLeave: { type: 'a', startDate: '', endDate: '', startTime: '', endTime: '', reason: '' },
 
         statusOptions: [
@@ -1003,7 +1056,7 @@ window.attendanceApp = () => {
             this.scopeStartStr = getISTString(initScopeDate);
 
             if ("Notification" in window && Notification.permission === "default") {
-                Notification.requestPermission().catch(e => console.warn("Auto-prompt blocked:", e));
+                Notification.requestPermission().catch(e => logDebug("Auto-prompt blocked:", e));
             }
 
             this.userSession = null;
@@ -1119,11 +1172,11 @@ window.attendanceApp = () => {
                 const bc = new BroadcastChannel('revcentric_captcha');
                 bc.onmessage = (e) => {
                     if (e.data?.type === 'CAPTCHA_TRIGGERED' && this.userSession && e.data.userId === this.userSession.id) {
-                        try { window.focus(); } catch (err) {}
+                        try { window.focus(); } catch (err) { logDebug("Window focus blocked:", err); }
                         if (navigator.vibrate) navigator.vibrate([300, 100, 300]);
                     }
                 };
-            } catch (e) {}
+            } catch (e) { logDebug("BroadcastChannel unsupported:", e); }
         },
 
         async restoreSession(preloadedSessionRes = null) {
@@ -1144,16 +1197,16 @@ window.attendanceApp = () => {
                 } else {
                     let matchedMember = this.members.find(m => m.auth_id === session.user.id);
                     if (!matchedMember) {
-                        const { data: dbMember } = await this.supabase
+                        const { data: dbMember, error: dbErr } = await this.supabase
                             .from('members')
-                            .select('*')
+                            .select('id, emp_id, first_name, last_name, dept, role, shift, doj, doe, dob, allowed_pl, allowed_sl, allowed_perm, captcha_enabled, auth_id, current_session')
                             .eq('auth_id', session.user.id)
                             .maybeSingle();
-                        if (dbMember) {
+                        if (!dbErr && dbMember) {
                             matchedMember = {
                                 id: dbMember.id, empId: dbMember.emp_id, firstName: dbMember.first_name, lastName: dbMember.last_name,
                                 name: `${dbMember.first_name} ${dbMember.last_name || ''}`.trim(),
-                                dept: dbMember.dept, role: dbMember.role, shift: dbMember.shift, pin: dbMember.pin,
+                                dept: dbMember.dept, role: dbMember.role, shift: dbMember.shift,
                                 doj: dbMember.doj, doe: dbMember.doe, dob: dbMember.dob, allowedPL: dbMember.allowed_pl, allowedSL: dbMember.allowed_sl,
                                 allowedPerm: dbMember.allowed_perm, captchaEnabled: dbMember.captcha_enabled, auth_id: dbMember.auth_id,
                                 current_session: dbMember.current_session
@@ -1182,7 +1235,7 @@ window.attendanceApp = () => {
                     }
                 }
             } catch (e) {
-                console.error("Session restore failed", e);
+                logDebug("Session restore failed", e);
                 this.isAdminAuthenticated = false;
                 clearAuthStorageOnly();
             }
@@ -1224,20 +1277,7 @@ window.attendanceApp = () => {
                 os = "Linux";
             }
 
-            let result = `Unknown IP | OS: ${os}`;
-            try {
-                const res = await fetchWithTimeout('https://ipapi.co/json/', {}, 2500);
-                const data = await res.json();
-                let locationTag = "";
-                if (data.country_code && data.country_code !== 'US') locationTag = ` [🚨 Outside US: ${data.country_name}]`;
-                result = `${data.ip}${locationTag} | OS: ${os}`;
-            } catch (e) {
-                try {
-                    const fbRes = await fetchWithTimeout('https://api.ipify.org?format=json', {}, 2500);
-                    const fbData = await fbRes.json();
-                    result = `${fbData.ip} | OS: ${os}`;
-                } catch (err) {}
-            }
+            const result = `Server-Verified IP | OS: ${os}`;
             _cachedNetInfo = result;
             _cachedNetInfoAt = nowMs;
             return result;
@@ -1252,7 +1292,7 @@ window.attendanceApp = () => {
                 const issues = [];
                 if (isOutsideUS) issues.push('Foreign IP');
                 if (isAndroid) issues.push('Android Device');
-                console.warn(`🚨 SECURITY ALERT: ${memberName} detected on ${issues.join(' & ')} at ${this.getCurrentTimeIST()}. Details: ${netString}`);
+                logDebug(`SECURITY ALERT: ${memberName} detected on ${issues.join(' & ')} at ${this.getCurrentTimeIST()}. Details: ${netString}`);
             }
         },
 
@@ -1311,7 +1351,7 @@ window.attendanceApp = () => {
                                     icon: "logo.png",
                                     requireInteraction: true
                                 });
-                            } catch (e) {}
+                            } catch (e) { logDebug("Broadcast notification failed:", e); }
                         }
                     }
                 })
@@ -1377,7 +1417,7 @@ window.attendanceApp = () => {
             try {
                 await this.supabase.from('system_config').delete().eq('key', 'active_broadcast');
             } catch (e) {
-                console.error("Failed to delete broadcast:", e);
+                logDebug("Failed to delete broadcast:", e);
             }
             if (this.systemBroadcastChannel) {
                 this.systemBroadcastChannel.send({
@@ -1508,47 +1548,157 @@ window.attendanceApp = () => {
             }
         },
 
-        async upsertConfigCloud(key, value) {
+        enqueueFailedWrite(kind, payload) {
+            this.pendingSyncQueue = [
+                ...(this.pendingSyncQueue || []).filter(item => item.key !== `${kind}:${payload.key || ''}`),
+                { key: `${kind}:${payload.key || ''}`, kind, payload, queuedAt: Date.now() }
+            ];
+            this.syncError = true;
+        },
+
+        async flushPendingSyncQueue() {
+            if (!this.pendingSyncQueue || this.pendingSyncQueue.length === 0) return;
+            const queue = [...this.pendingSyncQueue];
+            const remaining = [];
+            for (const item of queue) {
+                try {
+                    if (item.kind === 'config') {
+                        const ok = await this.upsertConfigCloud(item.payload.key, item.payload.value, true);
+                        if (!ok) remaining.push(item);
+                    } else if (item.kind === 'member') {
+                        const ok = await this.upsertMemberCloud(item.payload.m, true);
+                        if (!ok) remaining.push(item);
+                    } else if (item.kind === 'attendance') {
+                        const ok = await this.upsertAttCloud(item.payload.date, item.payload.mId, item.payload.status, true);
+                        if (!ok) remaining.push(item);
+                    } else if (item.kind === 'punch') {
+                        const ok = await this.upsertPunchCloud(item.payload.date, item.payload.mId, true);
+                        if (!ok) remaining.push(item);
+                    } else if (item.kind === 'leave') {
+                        const ok = await this.upsertLeaveCloud(item.payload.req, true);
+                        if (!ok) remaining.push(item);
+                    } else if (item.kind === 'holiday') {
+                        const ok = await this.upsertHolidayCloud(item.payload.h, true);
+                        if (!ok) remaining.push(item);
+                    }
+                } catch (e) {
+                    logDebug('Retry queue item failed:', e);
+                    remaining.push(item);
+                }
+            }
+            this.pendingSyncQueue = remaining;
+            this.syncError = remaining.length > 0;
+            if (remaining.length === 0) {
+                this.showNote('All queued changes synced to cloud', 'success');
+            }
+        },
+
+        async recordPunchServer(action, status = null) {
+            if (!this.userSession || this.isImpersonating) return null;
+            const activeDate = this.getActiveShiftDate();
+            const uId = this.userSession.id;
+            try {
+                const { data, error } = await this.supabase.rpc('record_punch', {
+                    p_member_id: uId,
+                    p_date: activeDate,
+                    p_action: action,
+                    p_status: status
+                });
+                if (error) throw error;
+
+                if (!this.punchLogs[activeDate]) this.punchLogs[activeDate] = {};
+                const prev = this.punchLogs[activeDate][uId] || { breaks: [], captchas: [] };
+                this.punchLogs[activeDate][uId] = {
+                    ...prev,
+                    in: data?.in_time || prev.in || '',
+                    out: data?.out_time || prev.out || '',
+                    in_ip: data?.in_ip || prev.in_ip || '',
+                    out_ip: data?.out_ip || prev.out_ip || ''
+                };
+                if (status) {
+                    if (!this.attendanceData[activeDate]) this.attendanceData[activeDate] = {};
+                    this.attendanceData[activeDate][uId] = status;
+                    this.attendanceData = { ...this.attendanceData };
+                }
+                this.punchLogs = { ...this.punchLogs };
+                invalidateMemo();
+                this.syncError = (this.pendingSyncQueue || []).length > 0;
+                return data;
+            } catch (e) {
+                logDebug('Server punch RPC error:', e);
+                this.syncError = true;
+                this.showNote('Punch sync failed — check connection and retry', 'error');
+                return null;
+            }
+        },
+
+        async upsertConfigCloud(key, value, isRetry = false) {
             try {
                 const { error } = await this.supabase.from('system_config').upsert({ key, value }, { onConflict: 'key' });
                 if (error) throw error;
+                if (!isRetry) this.syncError = (this.pendingSyncQueue || []).length > 0;
                 return true;
             } catch (e) {
-                console.error("Config save error:", key, e?.message || e);
-                this.syncError = true;
+                logDebug("Config save error:", key, e?.message || e);
+                if (!isRetry) {
+                    this.enqueueFailedWrite('config', { key, value });
+                    this.showNote(`Config "${key}" not synced — queued for retry`, 'error');
+                }
                 return false;
             }
         },
 
-        async upsertMemberCloud(m) {
+        async upsertMemberCloud(m, isRetry = false) {
             try {
                 const payload = {
                     id: m.id, emp_id: m.empId, first_name: m.firstName, last_name: m.lastName,
-                    dept: m.dept, role: m.role, shift: m.shift, pin: m.pin,
+                    dept: m.dept, role: m.role, shift: m.shift,
                     doj: m.doj || null, doe: m.doe || null, dob: m.dob || null,
                     allowed_pl: m.allowedPL, allowed_sl: m.allowedSL, allowed_perm: m.allowedPerm,
                     captcha_enabled: m.captchaEnabled
                 };
                 if (m.auth_id) payload.auth_id = m.auth_id;
-                await this.supabase.from('members').upsert(payload);
-            } catch (e) { console.error("Member save error", e); }
+                const { error } = await this.supabase.from('members').upsert(payload);
+                if (error) throw error;
+                if (!isRetry) this.syncError = (this.pendingSyncQueue || []).length > 0;
+                return true;
+            } catch (e) {
+                logDebug("Member save error", e);
+                if (!isRetry) {
+                    this.enqueueFailedWrite('member', { key: m.id, m });
+                    this.showNote("Roster save failed — queued for retry", "error");
+                }
+                return false;
+            }
         },
 
-        async upsertAttCloud(date, mId, status) {
+        async upsertAttCloud(date, mId, status, isRetry = false) {
             try {
                 if (!status) {
-                    await this.supabase.from('attendance').delete().match({ date, member_id: mId });
+                    const { error } = await this.supabase.from('attendance').delete().match({ date, member_id: mId });
+                    if (error) throw error;
                 } else {
                     const { data, error } = await this.supabase.from('attendance')
                         .update({ status })
                         .match({ date, member_id: mId })
                         .select();
 
-                    if (!error && (!data || data.length === 0)) {
-                        await this.supabase.from('attendance').insert({ date, member_id: mId, status });
+                    if (error) throw error;
+                    if (!data || data.length === 0) {
+                        const { error: insErr } = await this.supabase.from('attendance').insert({ date, member_id: mId, status });
+                        if (insErr) throw insErr;
                     }
                 }
-            } catch (e) { console.error("Attendance save error", e); }
+                if (!isRetry) this.syncError = (this.pendingSyncQueue || []).length > 0;
+                return true;
+            } catch (e) {
+                logDebug("Attendance save error", e);
+                if (!isRetry) {
+                    this.enqueueFailedWrite('attendance', { key: `${date}_${mId}`, date, mId, status });
+                    this.showNote("Attendance not synced — queued for retry", "error");
+                }
+                return false;
+            }
         },
 
         async bulkUpsertAttCloud(recordsArray) {
@@ -1563,40 +1713,55 @@ window.attendanceApp = () => {
                             .match({ date: rec.date, member_id: rec.member_id })
                             .select();
 
-                        if (!error && (!data || data.length === 0)) {
-                            await this.supabase.from('attendance').insert(rec);
+                        if (error) throw error;
+                        if (!data || data.length === 0) {
+                            const { error: insErr } = await this.supabase.from('attendance').insert(rec);
+                            if (insErr) throw insErr;
                         }
                     }));
                 }
-            } catch (e) { console.error("Bulk Attendance save error", e); }
+            } catch (e) {
+                logDebug("Bulk Attendance save error", e);
+                this.syncError = true;
+                this.showNote("Some bulk attendance records failed to sync", "error");
+            }
         },
 
-        async upsertPunchCloud(date, mId) {
+        async upsertPunchCloud(date, mId, isRetry = false) {
             try {
                 const log = this.punchLogs[date]?.[mId];
-                if (!log) return;
+                if (!log) return true;
 
                 const { data, error } = await this.supabase.from('punch_logs')
                     .update({
                         in_time: log.in || null, out_time: log.out || null,
-                        in_ip: log.in_ip || null, out_ip: log.out_ip || null,
                         breaks: log.breaks || []
                     })
                     .match({ date, member_id: mId })
                     .select();
 
-                if (!error && (!data || data.length === 0)) {
-                    await this.supabase.from('punch_logs').insert({
+                if (error) throw error;
+                if (!data || data.length === 0) {
+                    const { error: insErr } = await this.supabase.from('punch_logs').insert({
                         date, member_id: mId,
                         in_time: log.in || null, out_time: log.out || null,
-                        in_ip: log.in_ip || null, out_ip: log.out_ip || null,
                         breaks: log.breaks || []
                     });
+                    if (insErr) throw insErr;
                 }
-            } catch (e) { console.error("Punch save error", e); }
+                if (!isRetry) this.syncError = (this.pendingSyncQueue || []).length > 0;
+                return true;
+            } catch (e) {
+                logDebug("Punch save error", e);
+                if (!isRetry) {
+                    this.enqueueFailedWrite('punch', { key: `${date}_${mId}`, date, mId });
+                    this.showNote("Punch log not synced — queued for retry", "error");
+                }
+                return false;
+            }
         },
 
-        async upsertLeaveCloud(req) {
+        async upsertLeaveCloud(req, isRetry = false) {
             const cleanReason = String(req.reason || '').replace(YTD_SNAPSHOT_REGEX, '').trim();
             const basePayload = {
                 id: req.id, emp_id: req.empId, type: req.type, start_date: req.start_date || req.startDate,
@@ -1622,30 +1787,67 @@ window.attendanceApp = () => {
                     const fallbackReason = hasSnap
                         ? `${cleanReason} [[YTD_AVAIL:${req.ytdLeaveAvail ?? ''}|${req.ytdPermAvail ?? ''}]]`.trim()
                         : cleanReason;
-                    await this.supabase.from('leave_requests').upsert({ ...basePayload, reason: fallbackReason });
+                    const { error: fbErr } = await this.supabase.from('leave_requests').upsert({ ...basePayload, reason: fallbackReason });
+                    if (fbErr) throw fbErr;
                 }
-            } catch (e) { console.error("Leave save error", e); }
+                if (!isRetry) this.syncError = (this.pendingSyncQueue || []).length > 0;
+                return true;
+            } catch (e) {
+                logDebug("Leave save error", e);
+                if (!isRetry) {
+                    this.enqueueFailedWrite('leave', { key: req.id, req });
+                    this.showNote("Leave request not synced — queued for retry", "error");
+                }
+                return false;
+            }
         },
 
-        async upsertHolidayCloud(h) {
-            try { await this.supabase.from('holidays').upsert({ id: h.id, name: h.name, date: h.date, dept: h.dept }); }
-            catch (e) { console.error("Holiday save error", e); }
+        async upsertHolidayCloud(h, isRetry = false) {
+            try {
+                const { error } = await this.supabase.from('holidays').upsert({ id: h.id, name: h.name, date: h.date, dept: h.dept });
+                if (error) throw error;
+                if (!isRetry) this.syncError = (this.pendingSyncQueue || []).length > 0;
+                return true;
+            } catch (e) {
+                logDebug("Holiday save error", e);
+                if (!isRetry) {
+                    this.enqueueFailedWrite('holiday', { key: h.id, h });
+                    this.showNote("Holiday not synced — queued for retry", "error");
+                }
+                return false;
+            }
         },
 
         async syncInitialConfig() {
             this.isSyncing = true;
             try {
-                const [{ data: cData }, { data: mData }] = await Promise.all([
-                    this.supabase.from('system_config').select('*'),
-                    this.supabase.from('members').select('*')
+                const [{ data: cData, error: cErr }, { data: mData, error: mErr }] = await Promise.all([
+                    this.supabase
+                        .from('system_config')
+                        .select('key, value')
+                        .in('key', [
+                            'roles',
+                            'departments',
+                            'shifts',
+                            'split_shift_emps',
+                            'week_off_days',
+                            'role_access',
+                            'policies_note',
+                            'active_broadcast'
+                        ]),
+                    this.supabase
+                        .from('members')
+                        .select('id, emp_id, first_name, last_name, dept, role, shift, doj, doe, dob, allowed_pl, allowed_sl, allowed_perm, captcha_enabled, auth_id, current_session')
                 ]);
+
+                if (cErr) throw cErr;
+                if (mErr) throw mErr;
 
                 if (cData) {
                     cData.forEach(row => {
                         if (row.key === 'roles') this.roles = row.value;
                         if (row.key === 'departments') this.departments = row.value;
                         if (row.key === 'shifts') this.shifts = row.value;
-                        if (row.key === 'master_pin') this.masterPin = row.value;
                         if (row.key === 'split_shift_emps') this.splitShiftEmps = row.value || [];
                         if (row.key === 'week_off_days' && Array.isArray(row.value)) this.weekOffDays = row.value;
                         if (row.key === 'role_access') this.roleAccess = row.value || {};
@@ -1660,7 +1862,7 @@ window.attendanceApp = () => {
                     this.members = mData.map(m => ({
                         id: m.id, empId: m.emp_id, firstName: m.first_name, lastName: m.last_name,
                         name: `${m.first_name} ${m.last_name || ''}`.trim(),
-                        dept: m.dept, role: m.role, shift: m.shift, pin: m.pin,
+                        dept: m.dept, role: m.role, shift: m.shift,
                         doj: m.doj, doe: m.doe, dob: m.dob, allowedPL: m.allowed_pl, allowedSL: m.allowed_sl,
                         allowedPerm: m.allowed_perm, captchaEnabled: m.captcha_enabled, auth_id: m.auth_id,
                         current_session: m.current_session
@@ -1668,9 +1870,9 @@ window.attendanceApp = () => {
                     this.members.sort((a, b) => a.empId.localeCompare(b.empId, undefined, { numeric: true, sensitivity: 'base' }));
                 }
                 invalidateMemo();
-                this.syncError = false;
+                this.syncError = (this.pendingSyncQueue || []).length > 0;
             } catch (e) {
-                console.error("Initial Config Pull Error:", e);
+                logDebug("Initial Config Pull Error:", e);
                 this.syncError = true;
             } finally {
                 this.isSyncing = false;
@@ -1829,10 +2031,11 @@ window.attendanceApp = () => {
                     this.renderDashboardChart();
                 }, 100);
 
-                this.syncError = false;
+                await this.flushPendingSyncQueue();
+                this.syncError = (this.pendingSyncQueue || []).length > 0;
                 if (!silent) this.showNote("Database Synced", "success");
             } catch (e) {
-                console.error("Cloud Pull Error:", e);
+                logDebug("Cloud Pull Error:", e);
                 this.syncError = true;
             } finally {
                 this.isSyncing = false;
@@ -1891,7 +2094,7 @@ window.attendanceApp = () => {
                 invalidateMemo();
                 this.showNote(`Historical log loaded for ${this.formatDate(targetDate)}`, "success");
             } catch (e) {
-                console.error("Historical Pull Error:", e);
+                logDebug("Historical Pull Error:", e);
                 this.fetchedOldDates.delete(targetDate);
                 this.showNote("Failed to load historical data", "error");
             } finally {
@@ -1955,7 +2158,7 @@ window.attendanceApp = () => {
                 };
                 document.addEventListener('click', this._unlockAudioHandler, { once: true });
                 document.addEventListener('keydown', this._unlockAudioHandler, { once: true });
-            } catch (e) {}
+            } catch (e) { logDebug("AudioContext unavailable:", e); }
         },
 
         stopCaptchaTone() {
@@ -1964,7 +2167,7 @@ window.attendanceApp = () => {
                 this._captchaToneInterval = null;
             }
             if (this._captchaAudioCtx) {
-                try { this._captchaAudioCtx.close(); } catch (e) {}
+                try { this._captchaAudioCtx.close(); } catch (e) { logDebug("AudioContext close skipped:", e); }
                 this._captchaAudioCtx = null;
             }
             if (this._unlockAudioHandler) {
@@ -1981,7 +2184,7 @@ window.attendanceApp = () => {
 
             this.stopCaptchaTone();
 
-            try { if (navigator.vibrate) navigator.vibrate(0); } catch (e) {}
+            try { if (navigator.vibrate) navigator.vibrate(0); } catch (e) { logDebug("Vibrate stop skipped:", e); }
 
             if (this._captchaVisibilityHandler) {
                 document.removeEventListener('visibilitychange', this._captchaVisibilityHandler);
@@ -1989,7 +2192,7 @@ window.attendanceApp = () => {
                 this._captchaVisibilityHandler = null;
             }
 
-            try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {}); } catch (e) {}
+            try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {}); } catch (e) { logDebug("Fullscreen exit skipped:", e); }
 
             if (this.titleFlashInterval) {
                 clearInterval(this.titleFlashInterval);
@@ -2059,22 +2262,22 @@ window.attendanceApp = () => {
                         tag: "captcha-alert",
                         renotify: true
                     });
-                } catch (e) {}
+                } catch (e) { logDebug("Captcha notification skipped:", e); }
             }
 
-            try { window.focus(); } catch (e) {}
+            try { window.focus(); } catch (e) { logDebug("Window focus skipped:", e); }
 
             try {
                 const el = document.documentElement;
                 if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
                 else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
-            } catch (e) {}
+            } catch (e) { logDebug("Fullscreen request skipped:", e); }
 
             this.startCaptchaTone();
 
             try {
                 if (navigator.vibrate) navigator.vibrate([500, 200, 500, 200, 500, 200, 1000]);
-            } catch (e) {}
+            } catch (e) { logDebug("Vibrate skipped:", e); }
 
             const originalTitle = document.title || "RevCentric Solutions";
             let isFlashing = false;
@@ -2087,11 +2290,11 @@ window.attendanceApp = () => {
                 const bc = new BroadcastChannel('revcentric_captcha');
                 bc.postMessage({ type: 'CAPTCHA_TRIGGERED', userId: this.userSession?.id });
                 bc.close();
-            } catch (e) {}
+            } catch (e) { logDebug("BroadcastChannel post skipped:", e); }
 
             this._captchaVisibilityHandler = () => {
                 if (!document.hidden && this.showCaptchaModal) {
-                    try { window.focus(); } catch (e) {}
+                    try { window.focus(); } catch (e) { logDebug("Focus skipped:", e); }
                     setTimeout(() => {
                         const el = document.querySelector('[x-ref="captchaInputRef"]') || document.getElementById('captcha-input-field');
                         if (el) el.focus();
@@ -2173,15 +2376,20 @@ window.attendanceApp = () => {
 
             try {
                 if (status === 'Pending') {
-                    await this.supabase.from('captcha_logs').insert({
+                    const { error } = await this.supabase.from('captcha_logs').insert({
                         member_id: uId, log_date: activeDate, check_time: checkTime, status: status, ip_address: currentIp
                     });
+                    if (error) throw error;
                 } else {
-                    await this.supabase.from('captcha_logs')
+                    const { error } = await this.supabase.from('captcha_logs')
                         .update({ status: status, ip_address: currentIp })
                         .match({ member_id: uId, log_date: activeDate, check_time: checkTime });
+                    if (error) throw error;
                 }
-            } catch (e) { console.error("Captcha log error", e); }
+            } catch (e) {
+                logDebug("Captcha log error", e);
+                this.syncError = true;
+            }
         },
 
         async forceCaptcha(mId) {
@@ -2214,12 +2422,13 @@ window.attendanceApp = () => {
             }
 
             try {
-                await this.supabase.from('captcha_logs').insert({
+                const { error } = await this.supabase.from('captcha_logs').insert({
                     member_id: mId, log_date: dateKey, check_time: checkTime, status: 'Pending', ip_address: currentIp
                 });
+                if (error) throw error;
                 this.showNote(`Verification Forced on ${dateKey} log`, "success");
             } catch (e) {
-                console.error(e);
+                logDebug("Force captcha error:", e);
                 this.showNote("Failed to force verify", "error");
             }
         },
@@ -2708,7 +2917,14 @@ window.attendanceApp = () => {
             this.holidayList = this.holidayList.filter(h => h.id !== id);
             if (this.editingHolidayId === id) this.cancelEditHoliday();
             invalidateMemo();
-            try { await this.supabase.from('holidays').delete().eq('id', id); } catch (e) {}
+            try {
+                const { error } = await this.supabase.from('holidays').delete().eq('id', id);
+                if (error) throw error;
+            } catch (e) {
+                logDebug("Holiday delete error:", e);
+                this.syncError = true;
+                this.showNote("Holiday delete failed to sync", "error");
+            }
             this.showNote("Holiday removed", "success");
         },
 
@@ -2878,17 +3094,27 @@ window.attendanceApp = () => {
                 if (timeOverride) {
                     breaks[breaks.length - 1].start = startTime;
                     try {
-                        await this.supabase.from('break_logs').update({ start_time: startTime, type: breakType })
+                        const { error } = await this.supabase.from('break_logs').update({ start_time: startTime, type: breakType })
                             .match({ member_id: uId, log_date: activeDate }).is('end_time', null);
-                    } catch (e) {}
+                        if (error) throw error;
+                    } catch (e) {
+                        logDebug("Break update error:", e);
+                        this.syncError = true;
+                        this.showNote("Break update failed to sync", "error");
+                    }
                 }
             } else {
                 breaks.push({ start: startTime, end: '', type: breakType });
                 try {
-                    await this.supabase.from('break_logs').insert({
+                    const { error } = await this.supabase.from('break_logs').insert({
                         member_id: uId, log_date: activeDate, start_time: startTime, type: breakType
                     });
-                } catch (e) { console.error("Break start error", e); }
+                    if (error) throw error;
+                } catch (e) {
+                    logDebug("Break start error", e);
+                    this.syncError = true;
+                    this.showNote("Break start failed to sync", "error");
+                }
             }
 
             this.punchLogs = { ...this.punchLogs };
@@ -2896,20 +3122,32 @@ window.attendanceApp = () => {
             this.breakPinInput = '';
 
             this.showNote(timeOverride ? "Penalty Break Applied" : `${breakType} Break Started`, timeOverride ? "error" : "success");
-            try { const elem = document.documentElement; if (elem.requestFullscreen) elem.requestFullscreen().catch(e => e); } catch (e) {}
+            try { const elem = document.documentElement; if (elem.requestFullscreen) elem.requestFullscreen().catch(e => e); } catch (e) { logDebug("Fullscreen skipped:", e); }
             setTimeout(() => { const el = document.getElementById('break-pin-input'); if (el) el.focus(); }, 100);
         },
 
-        handleBreakUnlock() {
-            if (this.isImpersonating) return;
-            if (this.breakPinInput === this.userSession.pin) {
-                this.endBreak();
+        async handleBreakUnlock() {
+            if (this.isImpersonating || !this.userSession) return;
+            const candidatePin = String(this.breakPinInput || '').trim();
+            if (!candidatePin) return;
+            try {
+                const { data: verified, error } = await this.supabase.rpc('verify_member_pin', {
+                    p_member_id: this.userSession.id,
+                    p_pin: candidatePin
+                });
+                if (error || verified !== true) {
+                    this.pinErrorShake = true;
+                    setTimeout(() => this.pinErrorShake = false, 500);
+                    this.showNote("Invalid PIN.", "error");
+                    this.breakPinInput = '';
+                    return;
+                }
+                await this.endBreak();
                 this.breakPinInput = '';
-                try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(e => e); } catch (e) {}
-            } else {
-                this.pinErrorShake = true;
-                setTimeout(() => this.pinErrorShake = false, 500);
-                this.showNote("Invalid PIN.", "error");
+                try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(e => e); } catch (e) { logDebug("Fullscreen exit skipped:", e); }
+            } catch (e) {
+                logDebug("Break unlock RPC error:", e);
+                this.showNote("Unable to verify PIN right now.", "error");
                 this.breakPinInput = '';
             }
         },
@@ -2934,11 +3172,16 @@ window.attendanceApp = () => {
                 invalidateMemo();
 
                 try {
-                    await this.supabase.from('break_logs')
+                    const { error } = await this.supabase.from('break_logs')
                         .update({ end_time: endTime })
                         .match({ member_id: uId, log_date: activeDate })
                         .is('end_time', null);
-                } catch (e) { console.error("Break end error", e); }
+                    if (error) throw error;
+                } catch (e) {
+                    logDebug("Break end error", e);
+                    this.syncError = true;
+                    this.showNote("Break end failed to sync", "error");
+                }
 
                 this.showNote("Break Ended", "success");
                 this.selectedBreakType = '';
@@ -3745,7 +3988,7 @@ window.attendanceApp = () => {
                 invalidateMemo();
                 this.showNote(`Loaded logs for ${this.formatDate(this.logStartDate)} to ${this.formatDate(this.logEndDate)}`, "success");
             } catch (e) {
-                console.error("Log Range Fetch Error:", e);
+                logDebug("Log Range Fetch Error:", e);
                 this.showNote("Failed to fetch log range", "error");
             } finally {
                 this.isSyncing = false;
@@ -3959,7 +4202,9 @@ window.attendanceApp = () => {
                     await this.supabase.from('break_logs').insert(breakInserts);
                 }
             } catch (e) {
-                console.error("Failed to update break_logs", e);
+                logDebug("Failed to update break_logs", e);
+                this.syncError = true;
+                this.showNote("Failed to sync break logs", "error");
             }
 
             this.showNote("Punch and Break Timings Saved", "success");
@@ -3997,7 +4242,8 @@ window.attendanceApp = () => {
                 this.punchLogs = { ...this.punchLogs };
                 invalidateMemo();
             } catch (e) {
-                console.error("Admin break toggle error", e);
+                logDebug("Admin break toggle error", e);
+                this.syncError = true;
                 this.showNote("Error saving break", "error");
             }
         },
@@ -4019,29 +4265,14 @@ window.attendanceApp = () => {
             if (this.isImpersonating) return this.showNote("Read-only preview mode. Exit Staff View to perform actions.", "error");
             if (!this.userSession) return;
 
-            const secureTime = await fetchSecureApiTimeIST();
-            if (!secureTime) return;
-
             const activeDate = this.getActiveShiftDate(), uId = this.userSession.id;
-            const currentIp = await this.fetchDeviceAndNetworkInfo();
+            const currentNet = await this.fetchDeviceAndNetworkInfo();
+            this.checkSecurityFlag(currentNet, this.userSession.name);
 
-            this.checkSecurityFlag(currentIp, this.userSession.name);
+            const hasIn = Boolean(this.punchLogs[activeDate]?.[uId]?.in);
+            const res = await this.recordPunchServer(hasIn ? 'status' : 'in', s);
+            if (!res) return;
 
-            if (!this.attendanceData[activeDate]) this.attendanceData[activeDate] = {};
-            this.attendanceData[activeDate][uId] = s;
-
-            if (!this.punchLogs[activeDate]) this.punchLogs[activeDate] = {};
-
-            if (!this.punchLogs[activeDate][uId] || !this.punchLogs[activeDate][uId].in) {
-                this.punchLogs[activeDate][uId] = { in: secureTime, out: '', in_ip: currentIp, out_ip: '', breaks: [], captchas: [] };
-            }
-
-            this.attendanceData = { ...this.attendanceData };
-            this.punchLogs = { ...this.punchLogs };
-            invalidateMemo();
-
-            this.upsertAttCloud(activeDate, uId, s);
-            this.upsertPunchCloud(activeDate, uId);
             this.showNote("Shift Record Updated", "success");
             this.scheduleNextCaptcha();
         },
@@ -4097,27 +4328,24 @@ window.attendanceApp = () => {
                 return;
             }
             this.clearCaptchaTimers();
-            const secureTime = await fetchSecureApiTimeIST();
-            if (!secureTime) {
+            const activeDate = this.getActiveShiftDate(), uId = this.userSession.id, empCode = this.userSession.empId;
+            const currentNet = await this.fetchDeviceAndNetworkInfo();
+            this.checkSecurityFlag(currentNet, this.userSession.name);
+
+            const punchRes = await this.recordPunchServer('out');
+            if (!punchRes) {
                 this.showLogoutModal = false;
                 return;
             }
-            const activeDate = this.getActiveShiftDate(), uId = this.userSession.id, empCode = this.userSession.empId;
-            if (!this.punchLogs[activeDate]) this.punchLogs[activeDate] = {};
-            if (!this.punchLogs[activeDate][uId]) this.punchLogs[activeDate][uId] = { in: '', out: '', in_ip: '', out_ip: '', breaks: [], captchas: [] };
+            const serverOutTime = punchRes.out_time || this.getCurrentTimeIST();
 
-            const breaks = this.punchLogs[activeDate][uId].breaks;
-            if (breaks?.length > 0 && !breaks[breaks.length - 1].end) breaks[breaks.length - 1].end = secureTime;
-
-            const currentIp = await this.fetchDeviceAndNetworkInfo();
-            this.checkSecurityFlag(currentIp, this.userSession.name);
-
-            this.punchLogs[activeDate][uId].out = secureTime;
-            this.punchLogs[activeDate][uId].out_ip = currentIp;
-            this.punchLogs = { ...this.punchLogs };
-            invalidateMemo();
-
-            await this.upsertPunchCloud(activeDate, uId);
+            const breaks = this.punchLogs[activeDate]?.[uId]?.breaks;
+            if (breaks?.length > 0 && !breaks[breaks.length - 1].end) {
+                breaks[breaks.length - 1].end = serverOutTime;
+                this.punchLogs = { ...this.punchLogs };
+                invalidateMemo();
+                await this.upsertPunchCloud(activeDate, uId);
+            }
 
             const finalActiveMins = this.getActiveMinsForLog(this.punchLogs[activeDate][uId], activeDate);
             const activeLeave = this.leaveRequests.find(l =>
@@ -4185,7 +4413,7 @@ window.attendanceApp = () => {
             this.newMember = JSON.parse(JSON.stringify(m));
             this.isAddingMember = true;
         },
-        resetMemberForm() { this.isAddingMember = false; this.isEditing = false; this.newMember = { empId: '', firstName: '', lastName: '', dept: 'General', role: 'Staff', shift: 'General Shift', allowedPL: 0, allowedSL: 0, allowedPerm: 0, doj: '', doe: '', dob: '', pin: '', captchaEnabled: false }; },
+        resetMemberForm() { this.isAddingMember = false; this.isEditing = false; this.newMember = { empId: '', firstName: '', lastName: '', dept: 'General', role: 'Staff', shift: 'General Shift', allowedPL: 0, allowedSL: 0, allowedPerm: 0, doj: '', doe: '', dob: '', captchaEnabled: false }; },
 
         async handlePinVerification() {
             const uid = this.tempUser.id;
@@ -4198,24 +4426,10 @@ window.attendanceApp = () => {
                 return this.showNote(`Account locked. Try again later`, "error");
             }
 
-            let { data: authData, error: authError } = await this.supabase.auth.signInWithPassword({
+            const { data: authData, error: authError } = await this.supabase.auth.signInWithPassword({
                 email: ghostEmail,
                 password: pinPassword
             });
-
-            if (authError && authError.message.includes("Invalid login credentials")) {
-                if (!this.tempUser.auth_id && this.tempUser.pin && pinPassword === this.tempUser.pin) {
-                    const { data: signUpData, error: signUpError } = await this.supabase.auth.signUp({
-                        email: ghostEmail,
-                        password: pinPassword
-                    });
-                    if (!signUpError && signUpData.user) {
-                        authData = signUpData;
-                        authError = null;
-                        await this.supabase.from('members').update({ auth_id: authData.user.id }).eq('id', uid);
-                    }
-                }
-            }
 
             if (authError) {
                 this.pinErrorShake = true;
@@ -4224,7 +4438,7 @@ window.attendanceApp = () => {
                 this.userFailedAttempts[uid] = (this.userFailedAttempts[uid] || 0) + 1;
                 this.loginPinInput = '';
                 if (this.userFailedAttempts[uid] >= 3) {
-                    this.userLockoutUntil[uid] = Date.now() + 30000;
+                    this.userLockoutUntil[uid] = Date.now() + RC_CONFIG.LOCKOUT_MS;
                     this.userFailedAttempts[uid] = 0;
                     this.showNote("Too many failed attempts. Locked for 30s.", "error");
                 } else {
@@ -4289,10 +4503,11 @@ window.attendanceApp = () => {
                 this.punchLogs = { ...this.punchLogs };
                 invalidateMemo();
                 try {
-                    await this.supabase.from('captcha_logs').insert({
+                    const { error } = await this.supabase.from('captcha_logs').insert({
                         member_id: uid, log_date: trapDate, check_time: missedTime, status: 'Missed', ip_address: currentIp
                     });
-                } catch (e) { console.error("Session-close captcha log error", e); }
+                    if (error) throw error;
+                } catch (e) { logDebug("Session-close captcha log error", e); }
 
                 this.showNote("Session closed during active shift. Break initiated.", "error");
                 this.startBreak(missedTime);
@@ -4310,16 +4525,9 @@ window.attendanceApp = () => {
             if (!this.punchLogs[activeDate]) this.punchLogs[activeDate] = {};
 
             if (!this.punchLogs[activeDate][uId] || !this.punchLogs[activeDate][uId].in) {
-                const currentIp = await this.fetchDeviceAndNetworkInfo();
-                this.checkSecurityFlag(currentIp, this.userSession.name);
-
-                this.punchLogs[activeDate][uId] = {
-                    in: this.getCurrentTimeIST(), out: '',
-                    in_ip: currentIp, out_ip: '',
-                    breaks: [], captchas: []
-                };
-                this.punchLogs = { ...this.punchLogs };
-                this.upsertPunchCloud(activeDate, uId);
+                const currentNet = await this.fetchDeviceAndNetworkInfo();
+                this.checkSecurityFlag(currentNet, this.userSession.name);
+                await this.recordPunchServer('in', 'p');
             }
             invalidateMemo();
             this.loginStep = 'id'; this.loginIdInput = ''; this.loginPinInput = ''; this.tempUser = null;
@@ -4351,9 +4559,8 @@ window.attendanceApp = () => {
 
             const idx = this.members.findIndex(m => m.id === this.tempUser.id);
             if (idx !== -1) {
-                this.members[idx].pin = pinPassword;
                 this.members[idx].auth_id = authData.user.id;
-                this.upsertMemberCloud(this.members[idx]);
+                await this.upsertMemberCloud(this.members[idx]);
 
                 this.isImpersonating = false;
                 this.originalAdminSession = null;
@@ -4407,16 +4614,9 @@ window.attendanceApp = () => {
 
                 if (!this.punchLogs[activeDate]) this.punchLogs[activeDate] = {};
                 if (!this.punchLogs[activeDate][uId] || !this.punchLogs[activeDate][uId].in) {
-                    const currentIp = await this.fetchDeviceAndNetworkInfo();
-                    this.checkSecurityFlag(currentIp, this.userSession.name);
-
-                    this.punchLogs[activeDate][uId] = {
-                        in: this.getCurrentTimeIST(), out: '',
-                        in_ip: currentIp, out_ip: '',
-                        breaks: [], captchas: []
-                    };
-                    this.punchLogs = { ...this.punchLogs };
-                    this.upsertPunchCloud(activeDate, uId);
+                    const currentNet = await this.fetchDeviceAndNetworkInfo();
+                    this.checkSecurityFlag(currentNet, this.userSession.name);
+                    await this.recordPunchServer('in', 'p');
                 }
                 invalidateMemo();
                 this.loginStep = 'id'; this.loginIdInput = ''; this.loginPinInput = ''; this.tempUser = null;
@@ -4443,7 +4643,7 @@ window.attendanceApp = () => {
             try {
                 await this.supabase.auth.signOut();
             } catch (e) {
-                console.warn("Supabase signout skipped or failed:", e);
+                logDebug("Supabase signout skipped or failed:", e);
             }
 
             clearAuthStorageOnly();
@@ -4464,7 +4664,7 @@ window.attendanceApp = () => {
                     return this.showNote("Access Denied: Account Deactivated", "error");
                 }
                 this.tempUser = JSON.parse(JSON.stringify(matched));
-                this.loginStep = !matched.pin ? 'setup' : 'pin';
+                this.loginStep = !matched.auth_id ? 'setup' : 'pin';
                 this.loginIdInput = '';
                 if ("Notification" in window && Notification.permission === "default") {
                     Notification.requestPermission().catch(() => {});
@@ -4481,32 +4681,24 @@ window.attendanceApp = () => {
         async verifyAdmin() {
             if (Date.now() < this.adminLockoutUntil) {
                 this.adminPinInput = '';
-                return this.showNote(`Vault locked. Try again later.`, "error");
+                return this.showNote("Vault locked. Try again later.", "error");
             }
             const candidatePin = String(this.adminPinInput || '').trim();
             if (!candidatePin) return;
 
             try {
-                let verified = false;
                 const { data: rpcOk, error: rpcErr } = await this.supabase.rpc('verify_admin_pin', { p_pin: candidatePin });
-                if (!rpcErr && typeof rpcOk === 'boolean') {
-                    verified = rpcOk;
-                } else if (this.masterPin && candidatePin === this.masterPin) {
-                    verified = true;
+                if (rpcErr || rpcOk !== true) {
+                    throw new Error('Invalid master PIN');
                 }
-
-                if (!verified) throw new Error('Invalid master PIN');
 
                 const { error: authError } = await this.supabase.auth.signInWithPassword({
                     email: 'master@revcentric.local',
                     password: candidatePin
                 });
 
-                if (authError && authError.message.includes("Invalid login credentials")) {
-                    await this.supabase.auth.signUp({
-                        email: 'master@revcentric.local',
-                        password: candidatePin
-                    });
+                if (authError) {
+                    throw authError;
                 }
 
                 this.isAdminAuthenticated = true;
@@ -4522,13 +4714,13 @@ window.attendanceApp = () => {
                 this.adminFailedAttempts++;
                 this.adminPinInput = '';
                 if (this.adminFailedAttempts >= 3) {
-                    this.adminLockoutUntil = Date.now() + 30000;
+                    this.adminLockoutUntil = Date.now() + RC_CONFIG.LOCKOUT_MS;
                     this.adminFailedAttempts = 0;
                     this.showNote("Vault Lockdown Triggered", "error");
                 } else {
                     this.pinErrorShake = true;
                     setTimeout(() => this.pinErrorShake = false, 500);
-                    this.showNote(`Access Denied`, "error");
+                    this.showNote("Access Denied", "error");
                 }
             }
         },
@@ -4804,7 +4996,7 @@ window.attendanceApp = () => {
             if (!window.html2pdf) {
                 this.showNote("Loading PDF engine...", "success");
                 try {
-                    await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js');
+                    await loadScriptOnce(RC_CONFIG.CDN.HTML2PDF.url, RC_CONFIG.CDN.HTML2PDF.integrity);
                 } catch (e) {
                     return this.showNote("Failed to load PDF engine", "error");
                 }
@@ -4898,7 +5090,7 @@ window.attendanceApp = () => {
 
                 this.showNote("Report data loaded successfully", "success");
             } catch (e) {
-                console.error("Report Fetch Error:", e);
+                logDebug("Report Fetch Error:", e);
                 this.showNote("Failed to fetch report data", "error");
             } finally {
                 this.isSyncing = false;
@@ -5235,7 +5427,7 @@ window.attendanceApp = () => {
             if (!this.hasWriteAccess('members')) return this.showNote("Read-only access for Roster", "error");
             this.isAddingMember = true;
             this.isEditing = false;
-            this.newMember = { empId: '', firstName: '', lastName: '', dept: 'General', role: 'Staff', shift: 'General Shift', allowedPL: 0, allowedSL: 0, allowedPerm: 0, doj: '', doe: '', dob: '', pin: '', captchaEnabled: false };
+            this.newMember = { empId: '', firstName: '', lastName: '', dept: 'General', role: 'Staff', shift: 'General Shift', allowedPL: 0, allowedSL: 0, allowedPerm: 0, doj: '', doe: '', dob: '', captchaEnabled: false };
         },
 
         async resetUserPin(id) {
@@ -5249,21 +5441,20 @@ window.attendanceApp = () => {
                         body: { memberId: member.id, authId: member.auth_id }
                     });
                     if (error) throw error;
-                    this.members[idx].pin = '';
                     this.members[idx].auth_id = null;
                     this.members = [...this.members];
                     invalidateMemo();
                     this.showNote("User PIN & Auth reset successfully", "success");
                     return;
                 } catch (e) {
-                    console.warn("Edge function reset-member-pin failed or unavailable:", e);
+                    logDebug("Edge function reset-member-pin failed or unavailable:", e);
                     return this.showNote("Deploy 'reset-member-pin' Edge Function to reset Auth-linked PINs.", "error");
                 }
             }
-            this.members[idx].pin = '';
+            this.members[idx].auth_id = null;
             this.members = [...this.members];
             invalidateMemo();
-            this.upsertMemberCloud(this.members[idx]);
+            await this.upsertMemberCloud(this.members[idx]);
             this.showNote("User security reset", "success");
         }
     };

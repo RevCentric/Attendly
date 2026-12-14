@@ -2,13 +2,17 @@
 (function () {
     const baseFactory = window.attendanceApp;
     if (typeof baseFactory !== 'function') {
-        console.error('hr-extensions.js must be loaded after app.js');
         return;
     }
 
-    const genId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    const logDebug = (...args) => {
+        if (window.RCUtils?.logDebug) window.RCUtils.logDebug(...args);
+    };
+
+    const genId = () => (window.RCUtils?.generateId ? window.RCUtils.generateId() : (Date.now().toString(36) + Math.random().toString(36).slice(2, 7)));
 
     const parseTime12or24ToMins = (str) => {
+        if (window.RCUtils?.parseTimeToMins) return window.RCUtils.parseTimeToMins(str);
         if (!str) return -1;
         const m = String(str).match(/(\d+):(\d+)(?:\s*(AM|PM))?/i);
         if (!m) return -1;
@@ -330,9 +334,10 @@
                 };
                 this.auditLogs = [entry, ...this.auditLogs].slice(0, 300);
                 try {
-                    await this.supabase.from('audit_logs').insert(entry);
+                    const { error } = await this.supabase.from('audit_logs').insert(entry);
+                    if (error) throw error;
                 } catch (e) {
-                    console.warn('audit_logs table not ready yet:', e?.message);
+                    logDebug('audit_logs insert failed:', e?.message);
                 }
             },
 
@@ -434,13 +439,18 @@
                 this.punchCorrections = [rec, ...this.punchCorrections];
                 this.showCorrectionModal = false;
                 try {
-                    await this.supabase.from('punch_corrections').insert({
+                    const { error } = await this.supabase.from('punch_corrections').insert({
                         id: rec.id, member_id: rec.memberId, emp_id: rec.empId,
                         member_name: rec.memberName, dept: rec.dept, log_date: rec.logDate,
                         requested_in: rec.requestedIn, requested_out: rec.requestedOut,
                         reason: rec.reason, status: 'pending', requested_at: rec.requestedAt
                     });
-                } catch (e) { console.warn('punch_corrections insert skipped:', e?.message); }
+                    if (error) throw error;
+                } catch (e) {
+                    logDebug('punch_corrections insert failed:', e?.message);
+                    this.syncError = true;
+                    return this.showNote(`Failed to submit punch correction: ${e?.message || 'Sync error'}`, 'error');
+                }
 
                 if (this.webhookConfig?.enabled && this.webhookConfig?.notifyCorrections) {
                     this.sendWebhookAlert('Punch Correction Request', `${rec.memberName} requested ${rec.requestedIn}–${rec.requestedOut} for ${rec.logDate}. Reason: ${rec.reason}`);
@@ -487,11 +497,16 @@
                 this.punchCorrections = [...this.punchCorrections];
 
                 try {
-                    await this.supabase.from('punch_corrections').update({
+                    const { error } = await this.supabase.from('punch_corrections').update({
                         status: 'approved', reviewed_at: c.reviewedAt,
                         reviewed_by_name: reviewer.name, reviewed_by_role: reviewer.role
                     }).eq('id', c.id);
-                } catch (e) {}
+                    if (error) throw error;
+                } catch (e) {
+                    logDebug('approvePunchCorrection sync error:', e);
+                    this.syncError = true;
+                    this.showNote('Approved locally, but cloud sync failed', 'error');
+                }
 
                 await this.recordAuditLog('CORRECTION_APPROVED', { id: c.memberId, name: c.memberName }, 'punch_logs', oldStr, `${c.requestedIn} / ${c.requestedOut}`, c.logDate);
                 this.showNote(`Approved punch correction for ${c.memberName}`, 'success');
@@ -507,11 +522,16 @@
                 c.reviewedByName = reviewer.name;
                 this.punchCorrections = [...this.punchCorrections];
                 try {
-                    await this.supabase.from('punch_corrections').update({
+                    const { error } = await this.supabase.from('punch_corrections').update({
                         status: 'rejected', reviewed_at: c.reviewedAt,
                         reviewed_by_name: reviewer.name, reviewed_by_role: reviewer.role
                     }).eq('id', c.id);
-                } catch (e) {}
+                    if (error) throw error;
+                } catch (e) {
+                    logDebug('rejectPunchCorrection sync error:', e);
+                    this.syncError = true;
+                    this.showNote('Declined locally, but cloud sync failed', 'error');
+                }
                 await this.recordAuditLog('CORRECTION_REJECTED', { id: c.memberId, name: c.memberName }, 'punch_corrections', 'pending', 'rejected', c.logDate);
                 this.showNote(`Declined punch correction for ${c.memberName}`, 'error');
             },
@@ -553,13 +573,18 @@
                 this.compOffRequests = [rec, ...this.compOffRequests];
                 this.showCompOffModal = false;
                 try {
-                    await this.supabase.from('comp_off_requests').insert({
+                    const { error } = await this.supabase.from('comp_off_requests').insert({
                         id: rec.id, member_id: rec.memberId, emp_id: rec.empId,
                         member_name: rec.memberName, dept: rec.dept, work_date: rec.workDate,
                         request_kind: rec.requestKind, hours: rec.hours, reason: rec.reason,
                         status: 'pending', requested_at: rec.requestedAt
                     });
-                } catch (e) {}
+                    if (error) throw error;
+                } catch (e) {
+                    logDebug('submitCompOffRequest sync error:', e);
+                    this.syncError = true;
+                    return this.showNote(`Failed to submit claim: ${e?.message || 'Sync error'}`, 'error');
+                }
                 this.showNote(`${rec.requestKind === 'comp_off' ? 'Comp-Off' : 'Overtime'} claim submitted`, 'success');
             },
 
@@ -580,10 +605,15 @@
                     await this.markAttendance(r.memberId, 'co', r.workDate);
                 }
                 try {
-                    await this.supabase.from('comp_off_requests').update({
+                    const { error } = await this.supabase.from('comp_off_requests').update({
                         status: 'approved', reviewed_by_name: reviewer.name, reviewed_at: r.reviewedAt
                     }).eq('id', r.id);
-                } catch (e) {}
+                    if (error) throw error;
+                } catch (e) {
+                    logDebug('approveCompOffRequest sync error:', e);
+                    this.syncError = true;
+                    this.showNote('Approved locally, but cloud sync failed', 'error');
+                }
                 await this.recordAuditLog('COMPOFF_APPROVED', { id: r.memberId, name: r.memberName }, r.requestKind, 'pending', `approved (${r.hours}h)`, r.workDate);
                 this.showNote(`Approved ${r.requestKind === 'comp_off' ? 'Comp-Off' : 'Overtime'} for ${r.memberName}`, 'success');
             },
@@ -598,10 +628,15 @@
                 r.reviewedAt = new Date().toISOString();
                 this.compOffRequests = [...this.compOffRequests];
                 try {
-                    await this.supabase.from('comp_off_requests').update({
+                    const { error } = await this.supabase.from('comp_off_requests').update({
                         status: 'rejected', reviewed_by_name: reviewer.name, reviewed_at: r.reviewedAt
                     }).eq('id', r.id);
-                } catch (e) {}
+                    if (error) throw error;
+                } catch (e) {
+                    logDebug('rejectCompOffRequest sync error:', e);
+                    this.syncError = true;
+                    this.showNote('Declined locally, but cloud sync failed', 'error');
+                }
                 this.showNote(`Declined request for ${r.memberName}`, 'error');
             },
 
@@ -649,19 +684,31 @@
                 this.docForm = { title: '', category: 'Offer Letter', fileUrl: '', expiryDate: '' };
                 this.docFileToUpload = null;
                 try {
-                    await this.supabase.from('employee_documents').insert({
+                    const { error } = await this.supabase.from('employee_documents').insert({
                         id: doc.id, member_id: doc.memberId, member_name: doc.memberName,
                         title: doc.title, category: doc.category, file_url: doc.fileUrl,
                         expiry_date: doc.expiryDate || null, uploaded_by: doc.uploadedBy, created_at: doc.createdAt
                     });
-                } catch (e) {}
+                    if (error) throw error;
+                } catch (e) {
+                    logDebug('saveEmployeeDocument sync error:', e);
+                    this.syncError = true;
+                    return this.showNote(`Failed to save document metadata: ${e?.message || 'Sync error'}`, 'error');
+                }
                 this.showNote('Document saved to vault', 'success');
             },
 
             async deleteEmployeeDocument(docId) {
                 if (!this.hasWriteAccess('members')) return this.showNote('Write permission required', 'error');
                 this.employeeDocuments = this.employeeDocuments.filter(d => d.id !== docId);
-                try { await this.supabase.from('employee_documents').delete().eq('id', docId); } catch (e) {}
+                try {
+                    const { error } = await this.supabase.from('employee_documents').delete().eq('id', docId);
+                    if (error) throw error;
+                } catch (e) {
+                    logDebug('deleteEmployeeDocument sync error:', e);
+                    this.syncError = true;
+                    this.showNote('Document delete failed to sync', 'error');
+                }
                 this.showNote('Document removed', 'success');
             },
 
@@ -777,12 +824,17 @@
                 this.showKudosModal = false;
                 this.kudosForm = { targetId: '', badge: '🌟 Star Performer', message: '' };
                 try {
-                    await this.supabase.from('kudos_feed').insert({
+                    const { error } = await this.supabase.from('kudos_feed').insert({
                         id: rec.id, from_member_id: rec.fromMemberId, from_name: rec.fromName,
                         to_member_id: rec.toMemberId, to_name: rec.toName, badge: rec.badge,
                         message: rec.message, created_at: rec.createdAt
                     });
-                } catch (e) {}
+                    if (error) throw error;
+                } catch (e) {
+                    logDebug('sendKudos sync error:', e);
+                    this.syncError = true;
+                    this.showNote('Kudos posted locally, but cloud sync failed', 'error');
+                }
                 this.showNote(`Kudos sent to ${target.firstName}!`, 'success');
             },
 
@@ -805,11 +857,16 @@
                 };
                 this.policyAcknowledgements = [rec, ...this.policyAcknowledgements];
                 try {
-                    await this.supabase.from('policy_acknowledgements').upsert({
+                    const { error } = await this.supabase.from('policy_acknowledgements').upsert({
                         id: rec.id, member_id: rec.memberId, member_name: rec.memberName,
                         policy_version: rec.policyVersion, acknowledged_at: rec.acknowledgedAt
                     });
-                } catch (e) {}
+                    if (error) throw error;
+                } catch (e) {
+                    logDebug('acknowledgePolicy sync error:', e);
+                    this.syncError = true;
+                    this.showNote('Policy sign-off failed to sync', 'error');
+                }
                 this.showNote('Policy acknowledged — thank you!', 'success');
             },
 
@@ -836,7 +893,7 @@
                     if (error) throw error;
                     return true;
                 } catch (e) {
-                    console.warn('Webhook Edge Function unavailable:', e?.message);
+                    logDebug('Webhook Edge Function unavailable:', e?.message);
                     return false;
                 }
             },
@@ -918,10 +975,15 @@
         app.syncInitialConfig = async function () {
             await orig.syncInitialConfig.call(this);
             try {
-                const [{ data: cData }, { data: mData }] = await Promise.all([
-                    this.supabase.from('system_config').select('*'),
+                const [{ data: cData, error: cErr }, { data: mData, error: mErr }] = await Promise.all([
+                    this.supabase
+                        .from('system_config')
+                        .select('key, value')
+                        .in('key', ['locked_months', 'trusted_office_ips', 'webhook_config', 'policy_version', 'employee_checklists']),
                     this.supabase.from('members').select('id, manager_id')
                 ]);
+                if (cErr) throw cErr;
+                if (mErr) throw mErr;
                 if (cData) {
                     cData.forEach(row => {
                         if (row.key === 'locked_months' && Array.isArray(row.value)) this.lockedMonths = row.value;
@@ -937,7 +999,10 @@
                     const mgrMap = new Map(mData.map(x => [x.id, x.manager_id || '']));
                     this.members = this.members.map(m => ({ ...m, managerId: mgrMap.get(m.id) || '' }));
                 }
-            } catch (e) {}
+            } catch (e) {
+                logDebug('Extended config pull error:', e);
+                this.syncError = true;
+            }
         };
 
         app.syncUserData = async function (silent = false) {
@@ -957,8 +1022,12 @@
             await orig.upsertMemberCloud.call(this, m);
             if (m.managerId !== undefined) {
                 try {
-                    await this.supabase.from('members').update({ manager_id: m.managerId || null }).eq('id', m.id);
-                } catch (e) {}
+                    const { error } = await this.supabase.from('members').update({ manager_id: m.managerId || null }).eq('id', m.id);
+                    if (error) throw error;
+                } catch (e) {
+                    logDebug('Manager ID update failed:', e);
+                    this.syncError = true;
+                }
             }
         };
 
@@ -968,12 +1037,16 @@
             await orig.upsertPunchCloud.call(this, date, mId);
             if (log) {
                 try {
-                    await this.supabase.from('punch_logs').update({
+                    const { error } = await this.supabase.from('punch_logs').update({
                         in_at: istDateTimeToUTCISO(date, log.in),
                         out_at: istDateTimeToUTCISO(date, log.out),
                         work_mode: log.work_mode || null
                     }).match({ date, member_id: mId });
-                } catch (e) {}
+                    if (error) throw error;
+                } catch (e) {
+                    logDebug('Punch metadata sync failed:', e);
+                    this.syncError = true;
+                }
             }
         };
 
@@ -1047,7 +1120,7 @@
                     if (data) {
                         this.endBreak();
                         this.breakPinInput = '';
-                        try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {}); } catch (e) {}
+                        try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {}); } catch (e) { logDebug('Fullscreen exit skipped:', e); }
                     } else {
                         this.pinErrorShake = true;
                         setTimeout(() => this.pinErrorShake = false, 500);
@@ -1056,7 +1129,7 @@
                     }
                     return;
                 }
-            } catch (e) {}
+            } catch (e) { logDebug('verify_member_pin RPC fallback:', e); }
             return orig.handleBreakUnlock.call(this);
         };
 
