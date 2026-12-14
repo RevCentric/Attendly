@@ -961,6 +961,11 @@ window.attendanceApp = () => {
         showLeaveModal: false,
         showNotifications: false,
         showLogoutModal: false,
+        showPinResetModal: false,
+        pinResetTarget: null,
+        pinResetMode: 'set',
+        pinResetNewPin: '',
+        pinResetSubmitting: false,
         logoutTimePreview: '',
         logoutPenaltyWarning: null,
         editingLogId: null,
@@ -5430,32 +5435,72 @@ window.attendanceApp = () => {
             this.newMember = { empId: '', firstName: '', lastName: '', dept: 'General', role: 'Staff', shift: 'General Shift', allowedPL: 0, allowedSL: 0, allowedPerm: 0, doj: '', doe: '', dob: '', captchaEnabled: false };
         },
 
-        async resetUserPin(id) {
+        openPinResetModal(id) {
             if (!this.hasWriteAccess('members')) return this.showNote("Read-only access for Roster", "error");
-            const idx = this.members.findIndex(m => m.id === id);
-            if (idx === -1) return;
-            const member = this.members[idx];
-            if (member.auth_id) {
-                try {
-                    const { error } = await this.supabase.functions.invoke('reset-member-pin', {
-                        body: { memberId: member.id, authId: member.auth_id }
-                    });
-                    if (error) throw error;
-                    this.members[idx].auth_id = null;
+            const member = this.members.find(m => m.id === id);
+            if (!member) return;
+            this.pinResetTarget = JSON.parse(JSON.stringify(member));
+            this.pinResetMode = 'set';
+            this.pinResetNewPin = '';
+            this.pinResetSubmitting = false;
+            this.showPinResetModal = true;
+        },
+
+        closePinResetModal() {
+            this.showPinResetModal = false;
+            this.pinResetTarget = null;
+            this.pinResetNewPin = '';
+            this.pinResetSubmitting = false;
+        },
+
+        async submitMemberPinReset() {
+            if (!this.hasWriteAccess('members') || !this.pinResetTarget) return;
+            const member = this.pinResetTarget;
+            const mode = this.pinResetMode === 'clear' ? 'clear' : 'set';
+            const cleanPin = String(this.pinResetNewPin || '').replace(/\D/g, '');
+
+            if (mode === 'set' && cleanPin.length !== 6) {
+                return this.showNote("Enter a valid 6-digit PIN", "error");
+            }
+
+            this.pinResetSubmitting = true;
+            try {
+                const { data, error } = await this.supabase.functions.invoke('reset-member-pin', {
+                    body: {
+                        memberId: member.id,
+                        authId: member.auth_id || null,
+                        mode,
+                        newPin: mode === 'set' ? cleanPin : undefined
+                    }
+                });
+                if (error) throw error;
+                if (data?.error) throw new Error(data.error);
+
+                const idx = this.members.findIndex(m => m.id === member.id);
+                if (idx !== -1) {
+                    this.members[idx].auth_id = mode === 'set' ? (data?.authId || this.members[idx].auth_id || 'linked') : null;
+                    this.members[idx].current_session = null;
                     this.members = [...this.members];
                     invalidateMemo();
-                    this.showNote("User PIN & Auth reset successfully", "success");
-                    return;
-                } catch (e) {
-                    logDebug("Edge function reset-member-pin failed or unavailable:", e);
-                    return this.showNote("Deploy 'reset-member-pin' Edge Function to reset Auth-linked PINs.", "error");
                 }
+
+                this.showNote(
+                    mode === 'set'
+                        ? `New 6-digit PIN assigned for ${member.firstName}`
+                        : `Auth cleared for ${member.firstName} — employee can set a new PIN on next login`,
+                    "success"
+                );
+                this.closePinResetModal();
+            } catch (e) {
+                logDebug("Edge function reset-member-pin failed:", e);
+                this.showNote(e?.message || "Failed to update member PIN via Edge Function", "error");
+            } finally {
+                this.pinResetSubmitting = false;
             }
-            this.members[idx].auth_id = null;
-            this.members = [...this.members];
-            invalidateMemo();
-            await this.upsertMemberCloud(this.members[idx]);
-            this.showNote("User security reset", "success");
+        },
+
+        async resetUserPin(id) {
+            this.openPinResetModal(id);
         }
     };
 };
