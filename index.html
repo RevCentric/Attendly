@@ -38,18 +38,23 @@
     <!-- Non-blocking Deferred Core Scripts -->
     <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script defer src="app.js"></script>
-    <script defer src="hr-extensions.js"></script>
-    <script defer src="hr-suite-v2.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/@alpinejs/collapse@3.x.x/dist/cdn.min.js"></script>
     <script defer src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js"></script>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
     <style>
         [x-cloak] { display: none !important; }
-        html, body, input, select, textarea, button {
-            font-family: 'Outfit', ui-sans-serif, system-ui, sans-serif;
+        *, *::before, *::after, html, body, input, select, textarea, button, code, pre, kbd, samp {
+            font-family: 'Outfit', ui-sans-serif, system-ui, sans-serif !important;
+            text-transform: uppercase !important;
             -webkit-font-smoothing: antialiased;
             -moz-osx-font-smoothing: grayscale;
+        }
+        input::placeholder, textarea::placeholder {
+            text-transform: uppercase !important;
+        }
+        .font-mono {
+            font-variant-numeric: tabular-nums !important;
         }
         @keyframes shake {
             0%, 100% { transform: translateX(0); }
@@ -94,7 +99,7 @@
     <style id="cycle-summary-optimization">
         #cycle-summary-strip { align-items: stretch; }
         #cycle-summary-strip > div { min-width: 0; }
-        @media (min-width: 1280px) { #cycle-summary-strip { gap: 16px; } }
+        @media (min-width: 1280px) { #cycle-summary-strip { gap: 12px; } }
     </style>
 </head>
 
@@ -119,7 +124,7 @@
 
 <!-- Captcha Verification Check Modal -->
 <div x-show="showCaptchaModal" class="fixed inset-0 z-[6000] bg-slate-950/95 backdrop-blur-2xl flex flex-col items-center justify-center text-white p-6" x-transition x-cloak>
-    <div class="w-full max-w-md rounded-[2rem] border border-white/10 bg-zinc-900/90 p-8 shadow-2xl text-center relative overflow-hidden">
+    <div class="w-full max-w-md rounded-2xl border border-white/10 bg-zinc-900/90 p-8 shadow-2xl text-center relative overflow-hidden">
         <div class="h-1 w-full bg-gradient-to-r from-[#0f4c81] via-[#f26522] to-[#0f4c81] absolute top-0 left-0"></div>
         <div class="w-20 h-20 bg-gradient-to-br from-[#0f4c81] to-[#17639f] text-white rounded-2xl mx-auto shadow-[0_0_50px_-10px_rgba(15,76,129,0.6)] mb-5 flex items-center justify-center animate-pulse">
             <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
@@ -157,7 +162,7 @@
         <div class="absolute -bottom-40 -left-32 w-[26rem] h-[26rem] rounded-full bg-[#f26522]/20 blur-[110px]"></div>
     </div>
 
-    <section class="relative z-10 w-full max-w-4xl overflow-hidden rounded-[2rem] border border-white/10 bg-[#0f172a]/95 shadow-[0_32px_100px_-28px_rgba(0,0,0,0.85)] backdrop-blur-2xl">
+    <section class="relative z-10 w-full max-w-4xl overflow-hidden rounded-2xl border border-white/10 bg-[#0f172a]/95 shadow-[0_32px_100px_-28px_rgba(0,0,0,0.85)] backdrop-blur-2xl">
         <div class="h-1.5 w-full bg-gradient-to-r from-[#0f4c81] via-[#f26522] to-[#0f4c81]"></div>
         <div class="grid md:grid-cols-[1fr_1.05fr]">
             <div class="relative flex flex-col justify-between gap-7 border-b border-white/10 bg-white/[0.025] p-6 sm:p-8 md:border-b-0 md:border-r">
@@ -282,7 +287,7 @@
             <div class="max-w-[1600px] w-full mx-auto flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div class="flex flex-wrap items-center gap-3">
                     <span class="hidden sm:inline-flex h-8 w-1.5 rounded-full bg-[#f26522] shadow-[0_0_12px_rgba(242,101,34,0.75)]"></span>
-                    <h2 class="text-xl sm:text-2xl lg:text-3xl font-black text-white tracking-tight capitalize leading-none"
+                    <h2 class="text-xl sm:text-2xl lg:text-3xl font-black text-white tracking-tight  leading-none"
                         x-text="{'portal':'Personnel', 'hrsuite':'HR Hub', 'master':'Master Config', 'dashboard':'Stats', 'record':'Log', 'members':'Roster', 'summary':'Reports'}[view] || ''"></h2>
                     <span x-show="view !== 'hrsuite' && hasAccess(view) && !hasWriteAccess(view)" x-cloak
                           class="px-2.5 py-1 rounded-lg bg-amber-400/20 text-amber-200 border border-amber-300/30 text-[10px] font-extrabold uppercase tracking-wider">
@@ -321,14 +326,14 @@
         </header>
 
         <!-- Scrollable Workspace -->
-        <div class="flex-1 overflow-y-auto px-4 md:px-10 pt-4 pb-28 custom-scrollbar">
+        <div class="flex-1 overflow-y-auto px-3 sm:px-6 md:px-8 pt-3 pb-24 custom-scrollbar">
 
             <!-- ======================== VIEW: PORTAL ======================== -->
             <div x-show="view === 'portal'" class="w-full max-w-[1600px] mx-auto space-y-5">
 
                 <!-- LOGGED OUT: LOGIN EXPERIENCE -->
                 <div x-show="!userSession" class="login-experience w-full max-w-[1100px] mx-auto min-h-[calc(100dvh-7.5rem)] flex items-center justify-center py-2 md:py-6 px-1 sm:px-3">
-                    <div class="login-shell relative w-full grid lg:grid-cols-[1.08fr_0.92fr] overflow-hidden rounded-[2rem] border border-slate-200/90 dark:border-zinc-800/90 bg-white dark:bg-zinc-950 shadow-[0_32px_90px_-32px_rgba(15,76,129,0.28)] dark:shadow-[0_32px_90px_-24px_rgba(0,0,0,0.85)]">
+                    <div class="login-shell relative w-full grid lg:grid-cols-[1.08fr_0.92fr] overflow-hidden rounded-2xl border border-slate-200/90 dark:border-zinc-800/90 bg-white dark:bg-zinc-950 shadow-[0_32px_90px_-32px_rgba(15,76,129,0.28)] dark:shadow-[0_32px_90px_-24px_rgba(0,0,0,0.85)]">
 
                         <!-- LEFT: ARCHITECTURAL BRAND STAGE -->
                         <section class="login-visual relative isolate flex flex-col justify-between overflow-hidden p-6 sm:p-8 lg:p-11 text-white">
@@ -429,7 +434,7 @@
                                      x-transition:enter="transition ease-out duration-250"
                                      x-transition:enter-start="opacity-0 translate-y-2"
                                      x-transition:enter-end="opacity-100 translate-y-0"
-                                     class="space-y-6">
+                                     class="space-y-4">
                                     <div class="space-y-1.5">
                                         <h2 class="text-3xl font-black tracking-tight text-slate-900 dark:text-white">
                                             Welcome back<span class="text-[#f26522]">.</span>
@@ -458,7 +463,7 @@
                                                        autocapitalize="characters"
                                                        spellcheck="false"
                                                        enterkeyhint="go"
-                                                       class="w-full h-14 pl-12 pr-11 bg-slate-50/90 dark:bg-zinc-900/80 border border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 focus:border-[#0f4c81] dark:focus:border-blue-400 focus:bg-white dark:focus:bg-zinc-950 focus:ring-4 focus:ring-[#0f4c81]/10 rounded-2xl text-base font-bold uppercase tracking-wider text-slate-900 dark:text-white outline-none transition placeholder:normal-case placeholder:font-medium placeholder:tracking-normal placeholder:text-slate-400 dark:placeholder:text-zinc-600">
+                                                       class="w-full h-14 pl-12 pr-11 bg-slate-50/90 dark:bg-zinc-900/80 border border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 focus:border-[#0f4c81] dark:focus:border-blue-400 focus:bg-white dark:focus:bg-zinc-950 focus:ring-4 focus:ring-[#0f4c81]/10 rounded-2xl text-base font-bold uppercase tracking-wider text-slate-900 dark:text-white outline-none transition  placeholder:font-medium placeholder:tracking-normal placeholder:text-slate-400 dark:placeholder:text-zinc-600">
                                                 <button type="button"
                                                         x-show="(loginIdInput || '').length > 0"
                                                         @click="loginIdInput = ''; document.getElementById('login-id-input')?.focus()"
@@ -483,7 +488,7 @@
                                      x-transition:enter="transition ease-out duration-250"
                                      x-transition:enter-start="opacity-0 translate-y-2"
                                      x-transition:enter-end="opacity-100 translate-y-0"
-                                     class="space-y-6">
+                                     class="space-y-4">
                                     <div class="space-y-3">
                                         <!-- Verified Identity Pill with Inline Switch -->
                                         <div class="flex items-center justify-between gap-3 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/70 dark:bg-emerald-950/25 p-2.5 pr-3">
@@ -574,7 +579,7 @@
                                      x-transition:enter="transition ease-out duration-250"
                                      x-transition:enter-start="opacity-0 translate-y-2"
                                      x-transition:enter-end="opacity-100 translate-y-0"
-                                     class="space-y-6">
+                                     class="space-y-4">
                                     <div class="space-y-3">
                                         <div class="inline-flex items-center gap-2 rounded-full border border-orange-200/80 dark:border-orange-900/50 bg-orange-50/80 dark:bg-orange-950/25 px-3 py-1 text-[11px] font-bold text-[#d95318] dark:text-orange-300">
                                             <span class="h-1.5 w-1.5 rounded-full bg-[#f26522]"></span>
@@ -722,7 +727,7 @@
                 </style>
 
                 <!-- LOGGED IN: EMPLOYEE PORTAL -->
-                <div x-show="userSession" class="animate-in fade-in duration-500 space-y-4 pb-8">
+                <div x-show="userSession" class="animate-in fade-in duration-500 space-y-3 pb-6">
 
                     <!-- Impersonation Banner -->
                     <div x-show="isImpersonating" x-cloak
@@ -740,15 +745,15 @@
                     <template x-if="upcomingHolidays.length > 0">
                         <div class="space-y-2">
                             <template x-for="hol in upcomingHolidays" :key="hol.id">
-                                <div class="p-4 bg-gradient-to-r from-violet-600 to-fuchsia-600 rounded-2xl text-white flex flex-col md:flex-row items-center justify-between gap-3 shadow-lg">
-                                    <div class="flex items-center gap-3.5">
-                                        <div class="w-10 h-10 bg-white/20 rounded-xl flex items-center justify-center text-xl">🎇</div>
+                                <div class="px-4 py-3 bg-gradient-to-r from-violet-600 to-fuchsia-600 rounded-2xl text-white flex flex-col md:flex-row items-center justify-between gap-2.5 shadow-lg">
+                                    <div class="flex items-center gap-3">
+                                        <div class="w-9 h-9 bg-white/20 rounded-xl flex items-center justify-center text-lg shrink-0">🎇</div>
                                         <div>
-                                            <h3 class="text-base md:text-lg font-extrabold tracking-tight uppercase leading-none">Upcoming Holiday Tomorrow!</h3>
-                                            <p class="text-violet-100 font-semibold uppercase tracking-widest text-[10px] mt-1" x-text="hol.name + ' • ' + hol.dept"></p>
+                                            <h3 class="text-sm md:text-base font-extrabold tracking-tight uppercase leading-none">Upcoming Holiday Tomorrow!</h3>
+                                            <p class="text-violet-100 font-semibold uppercase tracking-widest text-[10px] mt-1" x-text="hol.name + ' • ' + hol.dept + (hol.date ? ' • ' + formatDate(hol.date) + ', ' + String(hol.date).slice(0, 4) : '')"></p>
                                         </div>
                                     </div>
-                                    <div class="px-4 py-1.5 bg-white/20 text-white border border-white/30 rounded-full font-bold uppercase text-[10px] tracking-wider shrink-0 backdrop-blur-sm">Festival Holiday</div>
+                                    <div class="px-3.5 py-1 bg-white/20 text-white border border-white/30 rounded-full font-bold uppercase text-[10px] tracking-wider shrink-0 backdrop-blur-sm">Festival Holiday</div>
                                 </div>
                             </template>
                         </div>
@@ -843,8 +848,8 @@
                     <!-- HERO WORKSPACE CARD -->
                     <section class="rc-card rounded-2xl relative z-50">
                         <div class="h-1 w-full rounded-t-3xl bg-gradient-to-r from-[#0f4c81] via-[#3b82f6] to-[#f26522]"></div>
-                        <div class="p-4 sm:p-5 md:p-6 space-y-4">
-                            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-200/70 dark:border-zinc-800/80">
+                        <div class="p-3.5 sm:p-4 md:p-5 space-y-3">
+                            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-200/70 dark:border-zinc-800/80">
                                 <div class="flex items-center gap-3.5">
                                     <div class="relative shrink-0">
                                         <img :src="`https://api.dicebear.com/7.x/adventurer/svg?seed=${userSession?.id}-${initialToday}`"
@@ -898,7 +903,7 @@
                             </div>
 
                             <!-- Shift Telemetry Strip -->
-                            <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 items-stretch">
+                            <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2.5 items-stretch">
                                 <!-- 1. IN PUNCH -->
                                 <div class="relative overflow-hidden bg-slate-50/80 dark:bg-zinc-900/90 border border-slate-200/80 dark:border-zinc-800 rounded-2xl p-3.5 flex flex-col justify-between min-h-[76px]">
                                     <div class="absolute inset-y-0 right-0 w-1/2 bg-gradient-to-l from-emerald-500/10 to-transparent pointer-events-none"></div>
@@ -1021,10 +1026,10 @@
                     </section>
 
                     <!-- CYCLE SUMMARY STRIP: CALENDAR + MTD + YTD -->
-<div id="cycle-summary-strip" class="grid grid-cols-1 lg:grid-cols-[1.08fr_0.92fr_1fr] gap-4 items-stretch">
+<div id="cycle-summary-strip" class="grid grid-cols-1 lg:grid-cols-[1.08fr_0.92fr_1fr] gap-3 items-stretch">
 
     <!-- 1. Interactive Calendar -->
-    <div class="rc-card rounded-2xl p-4 sm:p-5 flex flex-col h-full overflow-hidden">
+    <div class="rc-card rounded-2xl p-3.5 sm:p-4 flex flex-col h-full overflow-hidden">
         <div class="flex items-center justify-between gap-2 mb-4 -mx-4 -mt-4 sm:-mx-5 sm:-mt-5 px-4 sm:px-5 min-h-[68px] py-3 bg-gradient-to-r from-[#0f4c81] to-[#17639f]">
             <div class="flex items-center gap-3 min-w-0">
                 <div class="w-9 h-9 rounded-xl bg-white/15 text-white border border-white/25 flex items-center justify-center shrink-0">
@@ -1118,7 +1123,7 @@
     </div>
 
     <!-- 2. MTD Summary Card -->
-    <div class="rc-card rounded-2xl p-4 sm:p-5 flex flex-col h-full overflow-hidden">
+    <div class="rc-card rounded-2xl p-3.5 sm:p-4 flex flex-col h-full overflow-hidden">
         <div class="flex items-center gap-3 mb-4 -mx-4 -mt-4 sm:-mx-5 sm:-mt-5 px-4 sm:px-5 min-h-[68px] py-3 bg-gradient-to-r from-emerald-600 to-teal-600">
             <div class="w-9 h-9 rounded-xl bg-white/15 text-white border border-white/25 flex items-center justify-center shrink-0">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
@@ -1129,9 +1134,9 @@
             </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-3 flex-1 content-stretch">
+        <div class="grid grid-cols-2 gap-2.5 flex-1 content-stretch">
             <!-- Total Present -->
-            <div class="bg-slate-50/90 dark:bg-zinc-950/60 p-4 rounded-2xl border border-slate-200/80 dark:border-zinc-800 flex flex-col justify-between">
+            <div class="bg-slate-50/90 dark:bg-zinc-950/60 p-3 rounded-xl border border-slate-200/80 dark:border-zinc-800 flex flex-col justify-between">
                 <div class="flex items-center justify-between gap-2">
                     <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">Total Present</span>
                     <span class="w-7 h-7 rounded-lg bg-emerald-100/80 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
@@ -1145,7 +1150,7 @@
             </div>
 
             <!-- Total LOP -->
-            <div class="bg-rose-50/60 dark:bg-rose-950/20 p-4 rounded-2xl border border-rose-200/70 dark:border-rose-900/40 flex flex-col justify-between">
+            <div class="bg-rose-50/60 dark:bg-rose-950/20 p-3 rounded-xl border border-rose-200/70 dark:border-rose-900/40 flex flex-col justify-between">
                 <div class="flex items-center justify-between gap-2">
                     <span class="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">Total LOP</span>
                     <span class="w-7 h-7 rounded-lg bg-rose-100/80 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
@@ -1159,7 +1164,7 @@
             </div>
 
             <!-- Comp Off (Fixed calendar-check icon) -->
-            <div class="bg-teal-50/60 dark:bg-teal-950/20 p-4 rounded-2xl border border-teal-200/70 dark:border-teal-900/40 flex flex-col justify-between">
+            <div class="bg-teal-50/60 dark:bg-teal-950/20 p-3 rounded-xl border border-teal-200/70 dark:border-teal-900/40 flex flex-col justify-between">
                 <div class="flex items-center justify-between gap-2">
                     <span class="text-[10px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400">Comp Off</span>
                     <span class="w-7 h-7 rounded-lg bg-teal-100/80 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
@@ -1173,7 +1178,7 @@
             </div>
 
             <!-- Leave Availed (Fixed calendar-x icon) -->
-            <div class="bg-emerald-50/60 dark:bg-emerald-950/20 p-4 rounded-2xl border border-emerald-200/70 dark:border-emerald-900/40 flex flex-col justify-between">
+            <div class="bg-emerald-50/60 dark:bg-emerald-950/20 p-3 rounded-xl border border-emerald-200/70 dark:border-emerald-900/40 flex flex-col justify-between">
                 <div class="flex items-center justify-between gap-2">
                     <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Leave Availed</span>
                     <span class="w-7 h-7 rounded-lg bg-emerald-100/80 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
@@ -1187,7 +1192,7 @@
             </div>
 
             <!-- Perm Availed -->
-            <div class="bg-amber-50/70 dark:bg-amber-950/20 p-4 rounded-2xl border border-amber-200/80 dark:border-amber-900/40 flex flex-col justify-between">
+            <div class="bg-amber-50/70 dark:bg-amber-950/20 p-3 rounded-xl border border-amber-200/80 dark:border-amber-900/40 flex flex-col justify-between">
                 <div class="flex items-center justify-between gap-2">
                     <span class="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">Perm Availed</span>
                     <span class="w-7 h-7 rounded-lg bg-amber-100/80 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
@@ -1201,7 +1206,7 @@
             </div>
 
             <!-- Avg Net Hrs -->
-            <div class="bg-blue-50/70 dark:bg-blue-950/20 p-4 rounded-2xl border border-blue-200/70 dark:border-blue-900/40 flex flex-col justify-between">
+            <div class="bg-blue-50/70 dark:bg-blue-950/20 p-3 rounded-xl border border-blue-200/70 dark:border-blue-900/40 flex flex-col justify-between">
                 <div class="flex items-center justify-between gap-2">
                     <span class="text-[10px] font-bold uppercase tracking-wider text-[#0f4c81] dark:text-blue-400">Avg Net Hrs</span>
                     <span class="w-7 h-7 rounded-lg bg-blue-100/80 dark:bg-blue-950/60 text-[#0f4c81] dark:text-blue-400 flex items-center justify-center shrink-0">
@@ -1223,7 +1228,7 @@
             permExceeded() { return (individualStats?.metrics?.prmAvailYTD ?? 0) < 0 || this.permPct() > 100; },
             leaveExceeded() { return (individualStats?.metrics?.remainingLeavesYTD ?? 0) < 0 || this.leavePct() > 100; }
         }"
-         class="rc-card rounded-2xl p-4 sm:p-5 flex flex-col h-full overflow-hidden">
+         class="rc-card rounded-2xl p-3.5 sm:p-4 flex flex-col h-full overflow-hidden">
         <div class="flex items-center gap-3 mb-4 -mx-4 -mt-4 sm:-mx-5 sm:-mt-5 px-4 sm:px-5 min-h-[68px] py-3 bg-gradient-to-r from-[#0f4c81] to-indigo-700">
             <div class="w-9 h-9 rounded-xl bg-white/15 text-white border border-white/25 flex items-center justify-center shrink-0">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M3 12a9 9 0 0 1 15.36-6.36L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.36 6.36L3 16"/><path d="M3 21v-5h5"/></svg>
@@ -1338,42 +1343,42 @@
 </div>
 
                     <!-- BRANDED VISUAL CHARTS ROW -->
-                    <section x-show="showPortalCharts" x-transition class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <div class="rc-card rounded-2xl p-5 panel-glow flex flex-col">
-                            <div class="flex items-center justify-between mb-3">
+                    <section x-show="showPortalCharts" x-transition class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <div class="rc-card rounded-2xl p-4 panel-glow flex flex-col">
+                            <div class="flex items-center justify-between mb-2">
                                 <div>
-                                    <h5 class="text-sm font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Attendance Mix</h5>
-                                    <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-400" x-text="monthName + ' Distribution'"></p>
+                                    <h5 class="text-xs font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Attendance Mix</h5>
+                                    <p class="text-[9px] font-semibold uppercase tracking-wider text-slate-400" x-text="monthName + ' Distribution'"></p>
                                 </div>
-                                <span class="px-2.5 py-1 rounded-lg bg-[#0f4c81]/10 text-[#0f4c81] dark:text-blue-400 text-[9px] font-extrabold uppercase tracking-wider">Monthly</span>
+                                <span class="px-2 py-0.5 rounded-lg bg-[#0f4c81]/10 text-[#0f4c81] dark:text-blue-400 text-[9px] font-extrabold uppercase tracking-wider">Monthly</span>
                             </div>
-                            <div class="relative h-[190px] w-full flex-1">
+                            <div class="relative h-[175px] w-full flex-1">
                                 <canvas id="polarChart"></canvas>
                             </div>
                         </div>
 
-<div class="rc-card rounded-2xl p-5 panel-glow flex flex-col">
-                            <div class="flex items-center justify-between mb-3">
+                        <div class="rc-card rounded-2xl p-4 panel-glow flex flex-col">
+                            <div class="flex items-center justify-between mb-2">
                                 <div>
-                                    <h5 class="text-sm font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Active Shift Pace</h5>
-                                    <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Last 30 Days • 480m Target</p>
+                                    <h5 class="text-xs font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Active Shift Pace</h5>
+                                    <p class="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Last 30 Days • 480m Target</p>
                                 </div>
-                                <span class="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[9px] font-extrabold uppercase tracking-wider">30D Trend</span>
+                                <span class="px-2 py-0.5 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[9px] font-extrabold uppercase tracking-wider">30D Trend</span>
                             </div>
-                            <div class="relative h-[220px] w-full flex-1">
+                            <div class="relative h-[195px] w-full flex-1">
                                 <canvas id="barChart"></canvas>
                             </div>
                         </div>
 
-                        <div class="rc-card rounded-2xl p-5 panel-glow flex flex-col">
-                            <div class="flex items-center justify-between mb-3">
+                        <div class="rc-card rounded-2xl p-4 panel-glow flex flex-col">
+                            <div class="flex items-center justify-between mb-2">
                                 <div>
-                                    <h5 class="text-sm font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Break Budget</h5>
-                                    <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Last 30 Days • 60m Limit</p>
+                                    <h5 class="text-xs font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Break Budget</h5>
+                                    <p class="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Last 30 Days • 60m Limit</p>
                                 </div>
-                                <span class="px-2.5 py-1 rounded-lg bg-[#f26522]/10 text-[#f26522] text-[9px] font-extrabold uppercase tracking-wider">30D Trend</span>
+                                <span class="px-2 py-0.5 rounded-lg bg-[#f26522]/10 text-[#f26522] text-[9px] font-extrabold uppercase tracking-wider">30D Trend</span>
                             </div>
-                            <div class="relative h-[220px] w-full flex-1">
+                            <div class="relative h-[195px] w-full flex-1">
                                 <canvas id="radialChart"></canvas>
                             </div>
                         </div>
@@ -1384,7 +1389,7 @@
                         scroll(dir) {
                             const slider = $refs.cardSlider;
                             const firstCard = slider.querySelector('.snap-start');
-                            const scrollAmount = (firstCard ? firstCard.offsetWidth : 320) + 16;
+                            const scrollAmount = (firstCard ? firstCard.offsetWidth : 320) + 12;
                             slider.scrollBy({ left: dir * scrollAmount, behavior: 'smooth' });
                         }
                     }">
@@ -1392,10 +1397,10 @@
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8"><polyline points="15 18 9 12 15 6"/></svg>
                         </button>
 
-                        <div x-ref="cardSlider" class="flex overflow-x-auto gap-4 pb-4 pt-1 snap-x snap-mandatory scroll-smooth w-full no-scrollbar">
+                        <div x-ref="cardSlider" class="flex overflow-x-auto gap-3 pb-3 pt-1 snap-x snap-mandatory scroll-smooth w-full no-scrollbar">
 
                             <!-- Break Log -->
-                            <div class="rc-card p-5 rounded-2xl flex flex-col shrink-0 w-[86vw] sm:w-[340px] lg:w-[calc(25%-0.75rem)] snap-start h-[400px] panel-glow">
+                            <div class="rc-card p-4 rounded-2xl flex flex-col shrink-0 w-[86vw] sm:w-[330px] lg:w-[calc(25%-0.5625rem)] snap-start h-[310px] panel-glow">
                                 <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-200/70 dark:border-zinc-800 shrink-0">
                                     <h5 class="text-base font-extrabold tracking-tight uppercase text-slate-800 dark:text-white">Break Log</h5>
                                     <span class="px-2.5 py-1 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 rounded-lg text-[10px] font-extrabold tracking-wider uppercase border border-amber-200 dark:border-amber-800" x-text="formatBreakDisplay(liveTotalBreakMins) + ' Total'"></span>
@@ -1442,7 +1447,7 @@
                             </div>
 
                             <!-- Exception Log -->
-                            <div class="rc-card p-5 rounded-2xl flex flex-col shrink-0 w-[86vw] sm:w-[340px] lg:w-[calc(25%-0.75rem)] snap-start h-[400px] panel-glow">
+                            <div class="rc-card p-4 rounded-2xl flex flex-col shrink-0 w-[86vw] sm:w-[330px] lg:w-[calc(25%-0.5625rem)] snap-start h-[310px] panel-glow">
                                 <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-200/70 dark:border-zinc-800 shrink-0">
                                     <h5 class="text-base font-extrabold tracking-tight uppercase text-slate-800 dark:text-white">Exception Log</h5>
                                 </div>
@@ -1468,7 +1473,7 @@
 
                             <!-- Verification Log -->
                             <template x-if="userSession?.captchaEnabled">
-                                <div class="rc-card p-5 rounded-2xl flex flex-col shrink-0 w-[86vw] sm:w-[340px] lg:w-[calc(25%-0.75rem)] snap-start h-[400px] panel-glow">
+                                <div class="rc-card p-4 rounded-2xl flex flex-col shrink-0 w-[86vw] sm:w-[330px] lg:w-[calc(25%-0.5625rem)] snap-start h-[310px] panel-glow">
                                     <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-200/70 dark:border-zinc-800 shrink-0">
                                         <h5 class="text-base font-extrabold tracking-tight uppercase text-slate-800 dark:text-white">Verification Log</h5>
                                         <div class="flex gap-1.5">
@@ -1503,7 +1508,7 @@
                             </template>
 
                             <!-- My Requests (Time-off, Punch Corrections & Comp-Off/OT) -->
-                            <div x-data="{ reqFilter: 'all' }" class="rc-card p-5 rounded-2xl flex flex-col shrink-0 w-[86vw] sm:w-[340px] lg:w-[calc(25%-0.75rem)] snap-start h-[400px] panel-glow">
+                            <div x-data="{ reqFilter: 'all' }" class="rc-card p-4 rounded-2xl flex flex-col shrink-0 w-[86vw] sm:w-[330px] lg:w-[calc(25%-0.5625rem)] snap-start h-[310px] panel-glow">
                                 <div class="flex items-center justify-between mb-3 pb-3 border-b border-slate-200/70 dark:border-zinc-800 shrink-0">
                                     <h5 class="text-base font-extrabold tracking-tight uppercase text-slate-800 dark:text-white">My Requests</h5>
                                 </div>
@@ -1583,7 +1588,7 @@
                             </div>
 
                             <!-- Team Kudos & Recognition Wall -->
-                            <div class="rc-card p-5 rounded-2xl flex flex-col shrink-0 w-[86vw] sm:w-[340px] lg:w-[calc(25%-0.75rem)] snap-start h-[400px] panel-glow">
+                            <div class="rc-card p-4 rounded-2xl flex flex-col shrink-0 w-[86vw] sm:w-[330px] lg:w-[calc(25%-0.5625rem)] snap-start h-[310px] panel-glow">
                                 <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-200/70 dark:border-zinc-800 shrink-0">
                                     <h5 class="text-base font-extrabold tracking-tight uppercase text-slate-800 dark:text-white">🏆 Team Kudos</h5>
                                     <span class="px-2.5 py-1 bg-orange-50 dark:bg-orange-950/40 text-[#f26522] rounded-lg text-[10px] font-extrabold tracking-wider uppercase" x-text="kudosFeed.length + ' Wall'"></span>
@@ -1609,31 +1614,113 @@
                                 </div>
                             </div>
 
-                            <!-- Holiday List -->
-                            <div class="rc-card p-5 rounded-2xl flex flex-col shrink-0 w-[86vw] sm:w-[340px] lg:w-[calc(25%-0.75rem)] snap-start h-[400px] panel-glow">
-                                <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-200/70 dark:border-zinc-800 shrink-0">
-                                    <h5 class="text-base font-extrabold tracking-tight uppercase text-slate-800 dark:text-white">Holiday List</h5>
-                                    <span class="text-[10px] font-extrabold uppercase tracking-wider text-[#0f4c81] dark:text-blue-400" x-text="userSession?.dept || 'General'"></span>
+                            <!-- Holiday List (Upcoming + By Year with Full Year Display) -->
+                            <div x-data="{
+                                    holMode: 'upcoming',
+                                    holYear: 'all',
+                                    get scopedHolidays() {
+                                        const dept = this.userSession?.dept || 'General';
+                                        return (this.holidayList || [])
+                                            .filter(h => h.dept === 'All' || h.dept === dept)
+                                            .slice()
+                                            .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+                                    },
+                                    get availableYears() {
+                                        const years = new Set(
+                                            this.scopedHolidays
+                                                .map(h => String(h.date || '').slice(0, 4))
+                                                .filter(y => /^\d{4}$/.test(y))
+                                        );
+                                        return Array.from(years).sort((a, b) => b.localeCompare(a));
+                                    },
+                                    get displayedHolidays() {
+                                        const today = this.initialToday || new Date().toISOString().slice(0, 10);
+                                        if (this.holMode === 'upcoming') {
+                                            return this.scopedHolidays.filter(h => String(h.date || '') >= today);
+                                        }
+                                        if (this.holYear === 'all') return this.scopedHolidays;
+                                        return this.scopedHolidays.filter(h => String(h.date || '').startsWith(this.holYear + '-'));
+                                    },
+                                    formatDateWithYear(d) {
+                                        if (!d) return '—';
+                                        const [y, m, day] = String(d).split('-').map(Number);
+                                        if (!y || !m || !day) return d;
+                                        return new Date(Date.UTC(y, m - 1, day)).toLocaleDateString('en-US', {
+                                            month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC'
+                                        });
+                                    },
+                                    dayOfWeekShort(d) {
+                                        if (!d) return '';
+                                        const [y, m, day] = String(d).split('-').map(Number);
+                                        if (!y || !m || !day) return '';
+                                        return new Date(Date.UTC(y, m - 1, day)).toLocaleDateString('en-US', {
+                                            weekday: 'short', timeZone: 'UTC'
+                                        });
+                                    }
+                                 }"
+                                 class="rc-card p-4 rounded-2xl flex flex-col shrink-0 w-[86vw] sm:w-[330px] lg:w-[calc(25%-0.5625rem)] snap-start h-[310px] panel-glow">
+
+                                <div class="flex items-center justify-between gap-2 mb-2.5 pb-2 border-b border-slate-200/70 dark:border-zinc-800 shrink-0">
+                                    <div class="min-w-0">
+                                        <h5 class="text-sm font-extrabold tracking-tight uppercase text-slate-800 dark:text-white leading-none">Holiday List</h5>
+                                        <p class="text-[9px] font-semibold uppercase tracking-wider text-slate-400 mt-1 truncate"
+                                           x-text="(userSession?.dept || 'General') + ' · ' + displayedHolidays.length + ' shown'"></p>
+                                    </div>
+                                    <div class="flex items-center gap-0.5 shrink-0 bg-slate-100 dark:bg-zinc-900 p-0.5 rounded-lg border border-slate-200/70 dark:border-zinc-800">
+                                        <button type="button" @click="holMode = 'upcoming'"
+                                                :class="holMode === 'upcoming' ? 'bg-[#0f4c81] text-white shadow-xs' : 'text-slate-500 hover:text-slate-800 dark:hover:text-zinc-200'"
+                                                class="px-2 py-1 rounded-md text-[9px] font-extrabold uppercase tracking-wider transition">
+                                            Upcoming
+                                        </button>
+                                        <button type="button" @click="holMode = 'year'; if (holYear === 'all' && availableYears.length) holYear = availableYears[0]"
+                                                :class="holMode === 'year' ? 'bg-[#f26522] text-white shadow-xs' : 'text-slate-500 hover:text-slate-800 dark:hover:text-zinc-200'"
+                                                class="px-2 py-1 rounded-md text-[9px] font-extrabold uppercase tracking-wider transition">
+                                            By Year
+                                        </button>
+                                    </div>
                                 </div>
-                                <div class="flex-1 min-h-0 overflow-y-auto custom-scrollbar pr-1 space-y-2">
-                                    <template x-for="hol in holidayList.filter(h => h.dept === 'All' || h.dept === (userSession?.dept || 'General')).slice().sort((a,b) => String(a.date).localeCompare(String(b.date)))" :key="hol.id">
-                                        <div class="p-3 rounded-xl border border-slate-200/70 dark:border-zinc-800 bg-slate-50/80 dark:bg-zinc-950/60 flex items-center justify-between gap-3">
+
+                                <!-- Year Filter Strip in By Year Mode -->
+                                <div x-show="holMode === 'year'" x-cloak class="flex items-center justify-between gap-2 mb-2 shrink-0">
+                                    <span class="text-[9px] font-bold uppercase tracking-wider text-slate-400">Year</span>
+                                    <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                                        <button type="button" @click="holYear = 'all'"
+                                                :class="holYear === 'all' ? 'bg-slate-800 dark:bg-white text-white dark:text-zinc-900' : 'bg-slate-100 dark:bg-zinc-900 text-slate-500 hover:text-slate-800'"
+                                                class="px-2 py-0.5 rounded-md text-[9px] font-extrabold uppercase transition shrink-0">All</button>
+                                        <template x-for="yr in availableYears" :key="yr">
+                                            <button type="button" @click="holYear = yr"
+                                                    :class="holYear === yr ? 'bg-[#0f4c81] text-white' : 'bg-slate-100 dark:bg-zinc-900 text-slate-500 hover:text-slate-800'"
+                                                    class="px-2 py-0.5 rounded-md text-[9px] font-extrabold tabular-nums transition shrink-0"
+                                                    x-text="yr"></button>
+                                        </template>
+                                    </div>
+                                </div>
+
+                                <div class="flex-1 min-h-0 overflow-y-auto custom-scrollbar pr-1 space-y-1.5">
+                                    <template x-for="hol in displayedHolidays" :key="hol.id">
+                                        <div class="px-3 py-2 rounded-xl border border-slate-200/70 dark:border-zinc-800 bg-slate-50/80 dark:bg-zinc-950/60 flex items-center justify-between gap-2.5">
                                             <div class="min-w-0">
-                                                <p class="text-xs font-extrabold uppercase text-slate-800 dark:text-zinc-100 truncate" x-text="hol.name"></p>
-                                                <p class="text-[9px] font-semibold text-slate-400 uppercase mt-0.5" x-text="hol.dept === 'All' ? 'All Departments' : hol.dept"></p>
+                                                <p class="text-xs font-extrabold uppercase text-slate-800 dark:text-zinc-100 truncate leading-tight" x-text="hol.name"></p>
+                                                <p class="text-[9px] font-semibold text-slate-400 uppercase mt-0.5 truncate"
+                                                   x-text="(hol.dept === 'All' ? 'All Departments' : hol.dept) + ' · ' + dayOfWeekShort(hol.date)"></p>
                                             </div>
-                                            <span class="shrink-0 text-[10px] font-extrabold text-[#0f4c81] dark:text-blue-400" x-text="formatDate(hol.date)"></span>
+                                            <div class="text-right shrink-0">
+                                                <span class="block text-[10px] font-extrabold text-[#0f4c81] dark:text-blue-400 tabular-nums"
+                                                      x-text="formatDateWithYear(hol.date)"></span>
+                                                <span x-show="hol.date === initialToday"
+                                                      class="inline-block text-[8px] font-extrabold uppercase px-1.5 py-0.2 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">Today</span>
+                                            </div>
                                         </div>
                                     </template>
-                                    <template x-if="holidayList.filter(h => h.dept === 'All' || h.dept === (userSession?.dept || 'General')).length === 0">
-                                        <div class="p-8 text-center text-slate-400 font-bold uppercase tracking-widest text-[10px]">No department leave dates published.</div>
-                                    </template>
+
+                                    <div x-show="displayedHolidays.length === 0" class="py-8 text-center text-slate-400 font-bold uppercase tracking-widest text-[10px]"
+                                         x-text="holMode === 'upcoming' ? 'No upcoming holidays scheduled.' : 'No holidays found for selected year.'"></div>
                                 </div>
                             </div>
 
                             <!-- Recently Reviewed (Manager Only) -->
                             <template x-if="isManagerOrLead">
-                                <div class="rc-card p-5 rounded-2xl flex flex-col shrink-0 w-[86vw] sm:w-[340px] lg:w-[calc(25%-0.75rem)] snap-start h-[400px] panel-glow">
+                                <div class="rc-card p-4 rounded-2xl flex flex-col shrink-0 w-[86vw] sm:w-[330px] lg:w-[calc(25%-0.5625rem)] snap-start h-[310px] panel-glow">
                                     <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-200/70 dark:border-zinc-800 shrink-0">
                                         <h5 class="text-base font-extrabold tracking-tight uppercase text-slate-800 dark:text-white">Recently Reviewed</h5>
                                         <span class="px-2.5 py-1 bg-[#0f4c81]/10 text-[#0f4c81] dark:text-blue-400 rounded-lg text-[10px] font-extrabold tracking-wider uppercase" x-text="reviewedLeaveRequests.length + ' Logs'"></span>
@@ -1672,7 +1759,7 @@
 
 <!-- ==================== VIEW: HR HUB (ALL NEW HRIS MODULES) ==================== -->
     <div x-show="view === 'hrsuite' && (userSession || isAdminAuthenticated)" x-cloak
-         class="w-full max-w-[1600px] mx-auto pb-8 animate-in fade-in duration-500 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+         class="w-full max-w-[1600px] mx-auto pb-8 animate-in fade-in duration-500 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
 
         <!-- Left Module Navigation -->
         <aside class="lg:col-span-3 rc-card rounded-2xl p-3 space-y-1.5 lg:sticky lg:top-4">
@@ -1741,11 +1828,11 @@
         </aside>
 
         <!-- Right Module Workspace -->
-        <div class="lg:col-span-9 space-y-6">
+        <div class="lg:col-span-9 space-y-4">
 
             <!-- 1. ESS PROFILE, EMERGENCY CONTACTS & JOB HISTORY -->
-            <div x-show="hrTab === 'myprofile'" class="space-y-6">
-                <section class="rc-card rounded-2xl p-6 space-y-5">
+            <div x-show="hrTab === 'myprofile'" class="space-y-4">
+                <section class="rc-card rounded-2xl p-4 space-y-5">
                     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                         <div>
                             <div class="flex items-center gap-2">
@@ -1780,7 +1867,7 @@
                     </form>
                 </section>
 
-                <section class="rc-card rounded-2xl p-6 space-y-5">
+                <section class="rc-card rounded-2xl p-4 space-y-5">
                     <div class="border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                         <h3 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Job &amp; Role History</h3>
                         <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Promotions, transfers, and role milestones</p>
@@ -1810,7 +1897,7 @@
             </div>
 
             <!-- 2. PAYSLIPS & PAYROLL RUN (MASTER CTC SYNCED FROM PROFILE) -->
-            <div x-show="hrTab === 'payslips'" class="space-y-6">
+            <div x-show="hrTab === 'payslips'" class="space-y-4">
 
                 <!-- Month-Based Payroll Lock / Unlock Control -->
                 <section x-show="hasHRWriteAccess('summary') || hasWriteAccess('master')"
@@ -1860,7 +1947,7 @@
                 </section>
 
                 <!-- Streamlined Payroll Run & Payslip Generator (Master CTC lives in Profile) -->
-                <section x-show="hasHRWriteAccess('summary') || hasWriteAccess('master')" class="rc-card rounded-2xl p-6 space-y-5">
+                <section x-show="hasHRWriteAccess('summary') || hasWriteAccess('master')" class="rc-card rounded-2xl p-4 space-y-5">
                     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                         <div>
                             <h3 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Payroll Run &amp; Payslip Generator</h3>
@@ -2008,7 +2095,7 @@
                 </section>
 
                 <!-- Generated Payslips Registry with Month Selection Filter -->
-                <section x-data="{ payslipMonthFilter: '' }" class="rc-card rounded-2xl p-6 space-y-4">
+                <section x-data="{ payslipMonthFilter: '' }" class="rc-card rounded-2xl p-4 space-y-4">
                     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                         <div>
                             <h3 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Generated Payslips</h3>
@@ -2089,8 +2176,8 @@
             </div>
 
             <!-- 3. PERFORMANCE: OKRs & REVIEWS -->
-            <div x-show="hrTab === 'performance'" class="space-y-6">
-                <section class="rc-card rounded-2xl p-6 space-y-5">
+            <div x-show="hrTab === 'performance'" class="space-y-4">
+                <section class="rc-card rounded-2xl p-4 space-y-5">
                     <div class="border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                         <h3 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Goals &amp; OKRs</h3>
                         <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Track quarterly objectives and key result completion</p>
@@ -2117,7 +2204,7 @@
                     </div>
                 </section>
 
-                <section class="rc-card rounded-2xl p-6 space-y-5">
+                <section class="rc-card rounded-2xl p-4 space-y-5">
                     <div class="border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                         <h3 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Performance Review Cycles</h3>
                         <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Self-assessments and manager performance evaluations</p>
@@ -2150,7 +2237,7 @@
             </div>
 
             <!-- 4. EXPENSE CLAIMS -->
-            <section x-show="hrTab === 'expenses'" class="rc-card rounded-2xl p-6 space-y-5">
+            <section x-show="hrTab === 'expenses'" class="rc-card rounded-2xl p-4 space-y-5">
                 <div class="border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                     <h3 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Expense &amp; Reimbursement Claims</h3>
                     <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Submit receipts and track reimbursement approval status</p>
@@ -2187,7 +2274,7 @@
             </section>
 
             <!-- 5. IT ASSETS & EQUIPMENT -->
-            <section x-show="hrTab === 'assets'" class="rc-card rounded-2xl p-6 space-y-5">
+            <section x-show="hrTab === 'assets'" class="rc-card rounded-2xl p-4 space-y-5">
                 <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                     <div>
                         <h3 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">IT Assets &amp; Equipment Inventory</h3>
@@ -2218,7 +2305,7 @@
             </section>
 
             <!-- 6. TRAINING & COMPLIANCE (LMS) -->
-            <section x-show="hrTab === 'training'" class="rc-card rounded-2xl p-6 space-y-5">
+            <section x-show="hrTab === 'training'" class="rc-card rounded-2xl p-4 space-y-5">
                 <div class="border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                     <h3 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Training &amp; Compliance Courses</h3>
                     <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Mandatory learning assignments, due dates, and completion logs</p>
@@ -2252,7 +2339,7 @@
             </section>
 
             <!-- 7. SHIFT SWAPS -->
-            <section x-show="hrTab === 'swaps'" class="rc-card rounded-2xl p-6 space-y-5">
+            <section x-show="hrTab === 'swaps'" class="rc-card rounded-2xl p-4 space-y-5">
                 <div class="border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                     <h3 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Shift Swap Requests</h3>
                     <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Request schedule exchanges with teammates for manager approval</p>
@@ -2284,8 +2371,8 @@
             </section>
 
             <!-- 8. PULSE SURVEYS & HR HELPDESK -->
-            <div x-show="hrTab === 'engage'" class="space-y-6">
-                <section class="rc-card rounded-2xl p-6 space-y-5">
+            <div x-show="hrTab === 'engage'" class="space-y-4">
+                <section class="rc-card rounded-2xl p-4 space-y-5">
                     <div class="border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                         <h3 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Employee Pulse Surveys</h3>
                         <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Quick sentiment check-ins across teams</p>
@@ -2314,7 +2401,7 @@
                     </div>
                 </section>
 
-                <section class="rc-card rounded-2xl p-6 space-y-5">
+                <section class="rc-card rounded-2xl p-4 space-y-5">
                     <div class="border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                         <h3 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">HR Helpdesk &amp; Confidential Grievances</h3>
                         <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Open support tickets or submit confidential feedback to HR</p>
@@ -2352,8 +2439,8 @@
             </div>
 
             <!-- 9. RECRUITING / ATS -->
-            <div x-show="hrTab === 'recruiting' && hasHRHubAdminAccess()" class="space-y-6">
-                <section class="rc-card rounded-2xl p-6 space-y-5">
+            <div x-show="hrTab === 'recruiting' && hasHRHubAdminAccess()" class="space-y-4">
+                <section class="rc-card rounded-2xl p-4 space-y-5">
                     <div class="border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                         <h3 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Open Job Requisitions</h3>
                         <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Manage approved headcount openings by department</p>
@@ -2372,7 +2459,7 @@
                     </div>
                 </section>
 
-                <section class="rc-card rounded-2xl p-6 space-y-5">
+                <section class="rc-card rounded-2xl p-4 space-y-5">
                     <div class="border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                         <h3 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Candidate Pipeline</h3>
                         <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Track applicants from screening through offer and onboarding conversion</p>
@@ -2407,11 +2494,11 @@
 
             <!-- ======================== ADMIN / LEAD VIEWS ======================== -->
             <template x-if="menuItems.find(i => i.id === view)?.admin && isManagerOrLead">
-                <div class="max-w-[1600px] mx-auto space-y-6 pb-8">
+                <div class="max-w-[1600px] mx-auto space-y-4 pb-8">
 
                     <!-- VAULT LOCK SCREEN -->
                     <div x-show="!hasAccess(view)" class="max-w-md mx-auto py-12 px-4 relative group animate-in fade-in duration-500">
-                        <div class="relative bg-zinc-950 border border-zinc-800 p-8 md:p-10 rounded-[2rem] shadow-2xl text-center space-y-7 overflow-hidden">
+                        <div class="relative bg-zinc-950 border border-zinc-800 p-8 md:p-10 rounded-2xl shadow-2xl text-center space-y-7 overflow-hidden">
                             <div class="relative z-10 inline-flex items-center gap-2 px-3 py-1 bg-zinc-900 border border-zinc-800 rounded-full">
                                 <span class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse"></span>
                                 <span class="text-[9px] font-extrabold text-rose-400 uppercase tracking-[0.22em]">Restricted Vault Access</span>
@@ -2439,10 +2526,10 @@
                     </div>
 
                     <!-- AUTHENTICATED ADMIN CONTENT -->
-                    <div x-show="hasAccess(view)" class="space-y-6 animate-in fade-in duration-500">
+                    <div x-show="hasAccess(view)" class="space-y-4 animate-in fade-in duration-500">
 
                         <!-- ==================== VIEW: DASHBOARD (STATS) ==================== -->
-                        <div x-show="view === 'dashboard'" class="flex flex-col gap-6 animate-in fade-in duration-500">
+                        <div x-show="view === 'dashboard'" class="flex flex-col gap-4 animate-in fade-in duration-500">
                             <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
                                 <div class="flex items-center gap-3">
                                     <div class="w-3 h-3 rounded-full bg-[#f26522] animate-pulse"></div>
@@ -2464,7 +2551,7 @@
 
                             <!-- 4-Pillar KPI Grid -->
                             <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                                <div class="exec-kpi-hero p-6 rounded-2xl text-white flex flex-col justify-between min-h-[175px] relative overflow-hidden">
+                                <div class="exec-kpi-hero p-4 sm:p-5 rounded-2xl text-white flex flex-col justify-between min-h-[132px] relative overflow-hidden">
                                     <div class="absolute -right-8 -bottom-8 w-32 h-32 bg-[#f26522]/25 rounded-full blur-2xl"></div>
                                     <div class="flex justify-between items-start relative z-10">
                                         <span class="text-[10px] font-bold uppercase tracking-[0.18em] text-blue-200">Total Record Load</span>
@@ -2476,7 +2563,7 @@
                                     </div>
                                 </div>
 
-                                <div class="rc-card p-6 rounded-2xl flex flex-col justify-between min-h-[175px]">
+                                <div class="rc-card p-4 rounded-2xl flex flex-col justify-between min-h-[132px]">
                                     <div class="flex justify-between items-start">
                                         <span class="text-[10px] font-bold uppercase tracking-[0.18em] text-emerald-600 dark:text-emerald-400">Confirmed Present</span>
                                         <span class="px-2.5 py-1 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 rounded-full text-[9px] font-extrabold uppercase border border-emerald-200 dark:border-emerald-800/40">Active</span>
@@ -2487,7 +2574,7 @@
                                     </div>
                                 </div>
 
-                                <div class="rc-card p-6 rounded-2xl flex flex-col justify-between min-h-[175px]">
+                                <div class="rc-card p-4 rounded-2xl flex flex-col justify-between min-h-[132px]">
                                     <div class="flex justify-between items-start">
                                         <span class="text-[10px] font-bold uppercase tracking-[0.18em] text-sky-600 dark:text-sky-400">On Leave / Time-Off</span>
                                         <span class="px-2.5 py-1 bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400 rounded-full text-[9px] font-extrabold uppercase border border-sky-200 dark:border-sky-800/40">Planned</span>
@@ -2498,7 +2585,7 @@
                                     </div>
                                 </div>
 
-                                <div class="rc-card p-6 rounded-2xl flex flex-col justify-between min-h-[175px]">
+                                <div class="rc-card p-4 rounded-2xl flex flex-col justify-between min-h-[132px]">
                                     <div class="flex justify-between items-start">
                                         <span class="text-[10px] font-bold uppercase tracking-[0.18em] text-rose-600 dark:text-rose-400">Absents &amp; LOP</span>
                                         <span class="px-2.5 py-1 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 rounded-full text-[9px] font-extrabold uppercase border border-rose-200 dark:border-rose-800/40">Unplanned</span>
@@ -2511,7 +2598,7 @@
                             </div>
 
                             <!-- User Patterns & Adherence Insights -->
-                            <div x-data="{ patternTab: 'all' }" class="rc-card p-6 sm:p-8 rounded-2xl space-y-5">
+                            <div x-data="{ patternTab: 'all' }" class="rc-card p-3.5 sm:p-4 rounded-2xl space-y-5">
                                 <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                                     <div>
                                         <h5 class="text-xl font-extrabold tracking-tight uppercase text-slate-900 dark:text-white">User Attendance Patterns</h5>
@@ -2585,8 +2672,8 @@
                             </div>
 
                             <!-- Analytical Command Center -->
-                            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                                <div class="lg:col-span-2 rc-card p-6 sm:p-8 rounded-2xl flex flex-col gap-6">
+                            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                                <div class="lg:col-span-2 rc-card p-3.5 sm:p-4 rounded-2xl flex flex-col gap-4">
                                     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                                         <div>
                                             <h5 class="text-xl font-extrabold tracking-tight uppercase text-slate-900 dark:text-white">Status Distribution</h5>
@@ -2621,7 +2708,7 @@
                                     </div>
                                 </div>
 
-                                <div class="bg-gradient-to-b from-zinc-900 to-zinc-950 text-white p-6 sm:p-8 rounded-2xl border border-zinc-800 shadow-xl flex flex-col justify-between relative overflow-hidden">
+                                <div class="bg-gradient-to-b from-zinc-900 to-zinc-950 text-white p-4 sm:p-5 rounded-2xl border border-zinc-800 shadow-xl flex flex-col justify-between relative overflow-hidden">
                                     <div class="absolute top-0 right-0 w-56 h-56 bg-[#f26522]/15 rounded-full blur-3xl pointer-events-none"></div>
                                     <div>
                                         <div class="flex items-center justify-between border-b border-zinc-800 pb-4 mb-6 relative z-10">
@@ -3355,251 +3442,301 @@
                                 </div>
                             </div>
 
-                            <!-- Unified Roster & Employee Profile Workspace (Merged) -->
-                            <div x-show="isAddingMember" class="rc-card p-6 md:p-8 rounded-2xl space-y-6" x-cloak>
-                                <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/70 dark:border-zinc-800 pb-4">
-                                    <div class="flex items-center gap-3.5">
-                                        <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#0f4c81] to-[#f26522] text-white flex items-center justify-center font-black text-base shadow-md shrink-0"
-                                             x-text="isEditing ? rInit(newMember.firstName + ' ' + newMember.lastName) : '+'"></div>
-                                        <div>
-                                            <div class="flex flex-wrap items-center gap-2">
-                                                <h4 class="text-xl md:text-2xl font-extrabold uppercase tracking-tight text-slate-900 dark:text-white"
-                                                    x-text="isEditing ? ((newMember.firstName || '') + ' ' + (newMember.lastName || '')).trim() || 'Employee Master Profile' : 'New Personnel Registration'"></h4>
-                                                <span x-show="isEditing && newMember.empId" class="px-2.5 py-0.5 rounded-lg bg-slate-100 dark:bg-zinc-800 font-mono text-xs font-extrabold text-[#0f4c81] dark:text-blue-400" x-text="newMember.empId"></span>
-                                                <span x-show="!hasWriteAccess('members')" class="px-2.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[10px] font-extrabold uppercase tracking-wider">Read-Only</span>
-                                            </div>
-                                            <p class="text-[11px] font-bold text-slate-500 uppercase tracking-wider mt-1">Unified Roster Identity, Personal &amp; Emergency Details, Effective-Dated CTC &amp; Career History</p>
-                                        </div>
-                                    </div>
-                                    <div class="flex items-center gap-2">
-                                        <button x-show="isEditing && newMember.id" type="button" @click="openDocModal(newMember.id)"
-                                                class="h-10 px-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-[#0f4c81] dark:text-blue-300 hover:bg-[#0f4c81] hover:text-white text-[10px] font-extrabold uppercase tracking-wider transition">
-                                            📄 Docs (<span x-text="getDocumentsForMember(newMember.id).length"></span>)
-                                        </button>
-                                        <button x-show="isEditing && newMember.id" type="button" @click="openChecklistModal(newMember.id)"
-                                                class="h-10 px-3.5 rounded-xl bg-orange-50 dark:bg-orange-950/50 text-[#f26522] hover:bg-[#f26522] hover:text-white text-[10px] font-extrabold uppercase tracking-wider transition">
-                                            ☑ Checklist (<span x-text="getChecklistProgress(newMember.id).pct"></span>%)
-                                        </button>
-                                        <button @click="resetMemberForm(); rosterProfileSection = 'identity'" class="w-10 h-10 flex items-center justify-center bg-slate-100 dark:bg-zinc-800 rounded-xl text-slate-400 hover:text-rose-500 transition" title="Back to Roster">
-                                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6L6 18M6 6l12 12"/></svg>
-                                        </button>
-                                    </div>
-                                </div>
+                            <!-- Compact Slide-Over Drawer for New Personnel Registration & Profile -->
+                            <div x-show="isAddingMember"
+                                 @keydown.escape.window="if(isAddingMember){ resetMemberForm(); rosterProfileSection = 'identity'; }"
+                                 class="fixed inset-0 z-[5200] flex justify-end overflow-hidden"
+                                 x-cloak>
+                                <!-- Backdrop -->
+                                <div x-show="isAddingMember"
+                                     x-transition:enter="transition-opacity ease-out duration-200"
+                                     x-transition:enter-start="opacity-0"
+                                     x-transition:enter-end="opacity-100"
+                                     x-transition:leave="transition-opacity ease-in duration-150"
+                                     x-transition:leave-start="opacity-100"
+                                     x-transition:leave-end="opacity-0"
+                                     @click="resetMemberForm(); rosterProfileSection = 'identity'"
+                                     class="fixed inset-0 bg-slate-950/65 backdrop-blur-sm"></div>
 
-                                <!-- Merged Profile Sub-Navigation Tabs -->
-                                <div class="flex flex-wrap gap-1.5 bg-slate-100 dark:bg-zinc-950 p-1.5 rounded-2xl border border-slate-200/80 dark:border-zinc-800">
-                                    <button type="button" @click="rosterProfileSection = 'identity'"
-                                            :class="rosterProfileSection === 'identity' ? 'bg-white dark:bg-zinc-800 text-[#0f4c81] dark:text-white shadow-sm' : 'text-slate-500 hover:text-slate-900 dark:hover:text-zinc-200'"
-                                            class="px-4 py-2 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition">
-                                        1. Roster, Shift &amp; Leave Quotas
-                                    </button>
-                                    <button type="button" @click="rosterProfileSection = 'personal'; if (newMember.id) loadProfileForm(newMember.id)"
-                                            :disabled="!isEditing"
-                                            :class="rosterProfileSection === 'personal' ? 'bg-white dark:bg-zinc-800 text-[#0f4c81] dark:text-white shadow-sm' : 'text-slate-500 hover:text-slate-900 dark:hover:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed'"
-                                            class="px-4 py-2 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition">
-                                        2. Personal, Emergency &amp; Bank KYC
-                                    </button>
-                                    <button type="button" @click="rosterProfileSection = 'ctc'; if (newMember.id) loadProfileForm(newMember.id)"
-                                            :disabled="!isEditing"
-                                            :class="rosterProfileSection === 'ctc' ? 'bg-white dark:bg-zinc-800 text-[#f26522] shadow-sm' : 'text-slate-500 hover:text-slate-900 dark:hover:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed'"
-                                            class="px-4 py-2 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition">
-                                        3. CTC &amp; Statutory Feeder
-                                    </button>
-                                    <button type="button" @click="rosterProfileSection = 'history'; if (newMember.id) loadProfileForm(newMember.id)"
-                                            :disabled="!isEditing"
-                                            :class="rosterProfileSection === 'history' ? 'bg-white dark:bg-zinc-800 text-emerald-600 dark:text-emerald-400 shadow-sm' : 'text-slate-500 hover:text-slate-900 dark:hover:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed'"
-                                            class="px-4 py-2 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition">
-                                        4. Job &amp; Increment History
-                                    </button>
-                                </div>
+                                <!-- Slide-Over Panel -->
+                                <aside x-show="isAddingMember"
+                                       x-transition:enter="transform transition ease-out duration-250"
+                                       x-transition:enter-start="translate-x-full"
+                                       x-transition:enter-end="translate-x-0"
+                                       x-transition:leave="transform transition ease-in duration-200"
+                                       x-transition:leave-start="translate-x-0"
+                                       x-transition:leave-end="translate-x-full"
+                                       class="relative z-10 w-full max-w-2xl h-full bg-white dark:bg-[#0e1525] border-l border-slate-200 dark:border-[#24324d] shadow-2xl flex flex-col">
 
-                                <!-- TAB 1: ROSTER IDENTITY, SHIFT & LEAVE QUOTAS -->
-                                <div x-show="rosterProfileSection === 'identity'" class="space-y-6">
-                                    <div class="space-y-2.5">
-                                        <span class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#0f4c81] dark:text-blue-400 block">Identity &amp; Organizational Hierarchy</span>
-                                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 bg-slate-50/80 dark:bg-zinc-950/40 p-5 rounded-2xl border border-slate-200/70 dark:border-zinc-800">
-                                            <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 pl-1">Employee ID</label><input type="text" x-model="newMember.empId" :disabled="isEditing || !hasWriteAccess('members')" placeholder="E.G. EMP-001" class="w-full px-4 py-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl font-bold outline-none text-xs focus:border-[#0f4c81] text-slate-900 dark:text-white disabled:opacity-50 uppercase"></div>
-                                            <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 pl-1">First Name</label><input type="text" :disabled="!hasWriteAccess('members')" x-model="newMember.firstName" placeholder="FIRST NAME" class="w-full px-4 py-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl font-bold outline-none text-xs focus:border-[#0f4c81] text-slate-900 dark:text-white disabled:opacity-60 uppercase"></div>
-                                            <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 pl-1">Last Name</label><input type="text" :disabled="!hasWriteAccess('members')" x-model="newMember.lastName" placeholder="LAST NAME" class="w-full px-4 py-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl font-bold outline-none text-xs focus:border-[#0f4c81] text-slate-900 dark:text-white disabled:opacity-60 uppercase"></div>
-                                            <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 pl-1">Department</label><select :disabled="!hasWriteAccess('members')" x-model="newMember.dept" class="w-full px-4 py-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl font-bold text-xs focus:border-[#0f4c81] text-slate-900 dark:text-white disabled:opacity-60 cursor-pointer uppercase"><option value="">SELECT DEPT...</option><template x-for="d in departments" :key="d"><option :value="d" x-text="d"></option></template></select></div>
-                                            <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 pl-1">Designated Role</label><select :disabled="!hasWriteAccess('members')" x-model="newMember.role" class="w-full px-4 py-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl font-bold text-xs focus:border-[#0f4c81] text-slate-900 dark:text-white disabled:opacity-60 cursor-pointer uppercase"><option value="">SELECT ROLE...</option><template x-for="r in roles" :key="r"><option :value="r" x-text="r"></option></template></select></div>
-                                            <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 pl-1">Reporting Manager</label><select :disabled="!hasWriteAccess('members')" x-model="newMember.managerId" class="w-full px-4 py-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl font-bold text-xs focus:border-[#0f4c81] text-slate-900 dark:text-white disabled:opacity-60 cursor-pointer uppercase"><option value="">TOP LEVEL / NONE</option><template x-for="mgr in members.filter(x => x.id !== newMember.id && (!x.doe || x.doe >= initialToday))" :key="'mgr-' + mgr.id"><option :value="mgr.id" x-text="mgr.name + ' (' + mgr.role + ')'"></option></template></select></div>
-                                            <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 pl-1">Shift Schedule</label><select :disabled="!hasWriteAccess('members')" x-model="newMember.shift" class="w-full px-4 py-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl font-bold text-xs focus:border-[#0f4c81] text-slate-900 dark:text-white disabled:opacity-60 cursor-pointer uppercase"><option value="">SELECT SHIFT...</option><template x-for="s in shifts" :key="s.name"><option :value="s.name" x-text="s.name + ' (' + formatTimeDisplay(s.inTime) + ' - ' + formatTimeDisplay(s.outTime) + ')'"></option></template></select></div>
-                                        </div>
-                                    </div>
-
-                                    <div class="space-y-2.5">
-                                        <span class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-600 dark:text-emerald-400 block">Annual Leave &amp; Permission Tiers</span>
-                                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-emerald-50/40 dark:bg-emerald-950/15 p-5 rounded-2xl border border-emerald-200/60 dark:border-emerald-900/40">
-                                            <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 pl-1">Paid Leave (Annual Days)</label><input type="number" :disabled="!hasWriteAccess('members')" x-model.number="newMember.allowedPL" placeholder="12" class="w-full px-4 py-3 bg-white dark:bg-zinc-900 border border-emerald-200 dark:border-emerald-800/60 rounded-xl font-extrabold text-xs outline-none focus:border-emerald-500 text-emerald-900 dark:text-emerald-100 disabled:opacity-60"></div>
-                                            <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400 pl-1">Sick Leave (Annual Days)</label><input type="number" :disabled="!hasWriteAccess('members')" x-model.number="newMember.allowedSL" placeholder="6" class="w-full px-4 py-3 bg-white dark:bg-zinc-900 border border-sky-200 dark:border-sky-800/60 rounded-xl font-extrabold text-xs outline-none focus:border-sky-500 text-sky-900 dark:text-sky-100 disabled:opacity-60"></div>
-                                            <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 pl-1">Monthly Permission (Hours)</label><input type="number" :disabled="!hasWriteAccess('members')" x-model.number="newMember.allowedPerm" placeholder="2" class="w-full px-4 py-3 bg-white dark:bg-zinc-900 border border-amber-200 dark:border-amber-800/60 rounded-xl font-extrabold text-xs outline-none focus:border-amber-500 text-amber-900 dark:text-amber-100 disabled:opacity-60"></div>
-                                        </div>
-                                    </div>
-
-                                    <div class="space-y-2.5">
-                                        <span class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-indigo-600 dark:text-indigo-400 block">Lifecycle Dates &amp; Security Enforcement</span>
-                                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-slate-50/80 dark:bg-zinc-950/40 p-5 rounded-2xl border border-slate-200/70 dark:border-zinc-800">
-                                            <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 pl-1">Date of Birth</label><input type="date" :disabled="!hasWriteAccess('members')" x-model="newMember.dob" class="w-full px-4 py-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl font-bold text-xs outline-none focus:border-indigo-500 text-slate-900 dark:text-white disabled:opacity-60 cursor-pointer"></div>
-                                            <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 pl-1">Joining Date</label><input type="date" :disabled="!hasWriteAccess('members')" x-model="newMember.doj" class="w-full px-4 py-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl font-bold text-xs outline-none focus:border-indigo-500 text-slate-900 dark:text-white disabled:opacity-60 cursor-pointer"></div>
-                                            <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 pl-1">Exit Date (If Applicable)</label><input type="date" :disabled="!hasWriteAccess('members')" x-model="newMember.doe" class="w-full px-4 py-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl font-bold text-xs outline-none focus:border-indigo-500 text-slate-900 dark:text-white disabled:opacity-60 cursor-pointer"></div>
-
-                                            <div class="col-span-1 sm:col-span-3 mt-1 p-4 bg-indigo-50/60 dark:bg-indigo-950/20 rounded-xl border border-indigo-200/70 dark:border-indigo-800/40 flex items-center justify-between cursor-pointer" @click="if(hasWriteAccess('members')) newMember.captchaEnabled = !newMember.captchaEnabled">
-                                                <div>
-                                                    <h5 class="text-xs font-extrabold uppercase text-indigo-950 dark:text-indigo-200 flex items-center gap-2">
-                                                        <svg class="w-4 h-4 text-indigo-600 dark:text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                                                        Mandatory Security Verification (Captcha)
-                                                    </h5>
-                                                    <p class="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider mt-0.5 pl-6">Require periodic numeric verification challenges during active shifts</p>
+                                    <!-- Compact Sticky Header -->
+                                    <div class="shrink-0 px-4 py-3 bg-gradient-to-r from-[#0f4c81] to-[#17639f] text-white flex items-center justify-between gap-3 border-b border-white/15">
+                                        <div class="flex items-center gap-2.5 min-w-0">
+                                            <div class="w-9 h-9 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center font-black text-xs shrink-0"
+                                                 x-text="isEditing ? rInit(newMember.firstName + ' ' + newMember.lastName) : '+'"></div>
+                                            <div class="min-w-0">
+                                                <div class="flex items-center gap-2">
+                                                    <h4 class="text-sm sm:text-base font-extrabold tracking-tight truncate"
+                                                        x-text="isEditing ? ((newMember.firstName || '') + ' ' + (newMember.lastName || '')).trim() || 'EMPLOYEE MASTER PROFILE' : 'NEW PERSONNEL REGISTRATION'"></h4>
+                                                    <span x-show="isEditing && newMember.empId" class="px-2 py-0.5 rounded bg-white/15 text-[10px] font-extrabold tabular-nums shrink-0" x-text="newMember.empId"></span>
+                                                    <span x-show="!hasWriteAccess('members')" class="px-2 py-0.5 rounded bg-amber-400/20 text-amber-200 border border-amber-300/30 text-[9px] font-extrabold shrink-0">READ-ONLY</span>
                                                 </div>
-                                                <div class="relative shrink-0">
-                                                    <div class="w-12 h-6 bg-slate-300 dark:bg-zinc-700 rounded-full transition-colors" :class="newMember.captchaEnabled ? '!bg-indigo-600' : ''"></div>
-                                                    <div class="absolute left-1 top-1 w-4 h-4 bg-white rounded-full transition-transform shadow-sm" :class="newMember.captchaEnabled ? 'translate-x-6' : ''"></div>
-                                                </div>
+                                                <p class="text-[9px] font-bold text-blue-100/80 tracking-wider truncate"
+                                                   x-text="isEditing ? 'ROSTER IDENTITY · KYC · CTC · HISTORY' : 'COMPACT ONBOARDING & SHIFT ALLOCATION'"></p>
                                             </div>
+                                        </div>
+                                        <div class="flex items-center gap-1.5 shrink-0">
+                                            <button x-show="isEditing && newMember.id" type="button" @click="openDocModal(newMember.id)"
+                                                    class="h-8 px-2.5 rounded-lg bg-white/12 hover:bg-white/20 border border-white/20 text-[9px] font-extrabold tracking-wider transition">
+                                                DOCS (<span x-text="getDocumentsForMember(newMember.id).length"></span>)
+                                            </button>
+                                            <button x-show="isEditing && newMember.id" type="button" @click="openChecklistModal(newMember.id)"
+                                                    class="h-8 px-2.5 rounded-lg bg-[#f26522] hover:brightness-110 text-[9px] font-extrabold tracking-wider transition">
+                                                TASKS (<span x-text="getChecklistProgress(newMember.id).pct"></span>%)
+                                            </button>
+                                            <button type="button" @click="resetMemberForm(); rosterProfileSection = 'identity'"
+                                                    class="w-8 h-8 flex items-center justify-center rounded-lg bg-white/12 hover:bg-rose-500 text-white transition" title="CLOSE DRAWER">
+                                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                                            </button>
                                         </div>
                                     </div>
 
-                                    <div class="flex flex-col sm:flex-row justify-end gap-3 pt-4 border-t border-slate-200/70 dark:border-zinc-800">
-                                        <button type="button" @click="resetMemberForm(); rosterProfileSection = 'identity'" class="px-6 py-3 bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-200 rounded-xl font-extrabold text-xs uppercase tracking-wider transition">Back to Roster</button>
-                                        <button x-show="hasWriteAccess('members')" type="button" @click="addMember()" class="px-8 py-3 bg-gradient-to-r from-[#f26522] to-[#e05212] hover:brightness-110 text-white rounded-xl font-extrabold text-xs uppercase tracking-wider shadow-md active:scale-95 transition flex items-center justify-center gap-2">
-                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-                                            <span>Save Identity Profile</span>
+                                    <!-- Compact Sub-Navigation Tabs (Shown when Editing Existing Profile) -->
+                                    <div x-show="isEditing" class="shrink-0 px-4 py-2 bg-slate-50 dark:bg-zinc-950/80 border-b border-slate-200/80 dark:border-zinc-800 flex items-center gap-1 overflow-x-auto no-scrollbar">
+                                        <button type="button" @click="rosterProfileSection = 'identity'"
+                                                :class="rosterProfileSection === 'identity' ? 'bg-[#0f4c81] text-white shadow-xs' : 'text-slate-500 hover:bg-slate-200/60 dark:hover:bg-zinc-800 dark:text-zinc-400'"
+                                                class="px-3 py-1.5 rounded-lg text-[9px] font-extrabold tracking-wider transition whitespace-nowrap">
+                                            1. IDENTITY &amp; QUOTAS
+                                        </button>
+                                        <button type="button" @click="rosterProfileSection = 'personal'; if (newMember.id) loadProfileForm(newMember.id)"
+                                                :class="rosterProfileSection === 'personal' ? 'bg-[#0f4c81] text-white shadow-xs' : 'text-slate-500 hover:bg-slate-200/60 dark:hover:bg-zinc-800 dark:text-zinc-400'"
+                                                class="px-3 py-1.5 rounded-lg text-[9px] font-extrabold tracking-wider transition whitespace-nowrap">
+                                            2. PERSONAL &amp; KYC
+                                        </button>
+                                        <button type="button" @click="rosterProfileSection = 'ctc'; if (newMember.id) loadProfileForm(newMember.id)"
+                                                :class="rosterProfileSection === 'ctc' ? 'bg-[#f26522] text-white shadow-xs' : 'text-slate-500 hover:bg-slate-200/60 dark:hover:bg-zinc-800 dark:text-zinc-400'"
+                                                class="px-3 py-1.5 rounded-lg text-[9px] font-extrabold tracking-wider transition whitespace-nowrap">
+                                            3. CTC &amp; STATUTORY
+                                        </button>
+                                        <button type="button" @click="rosterProfileSection = 'history'; if (newMember.id) loadProfileForm(newMember.id)"
+                                                :class="rosterProfileSection === 'history' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-500 hover:bg-slate-200/60 dark:hover:bg-zinc-800 dark:text-zinc-400'"
+                                                class="px-3 py-1.5 rounded-lg text-[9px] font-extrabold tracking-wider transition whitespace-nowrap">
+                                            4. JOB HISTORY
                                         </button>
                                     </div>
-                                </div>
 
-                                <!-- TAB 2: PERSONAL, EMERGENCY & BANKING / STATUTORY KYC -->
-                                <form x-show="rosterProfileSection === 'personal' && isEditing" @submit.prevent="saveMemberProfile()" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                                    <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 pl-1 block">Work / Personal Email</label><input type="email" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.email" class="w-full h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
-                                    <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 pl-1 block">Phone</label><input type="text" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.phone" class="w-full h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
-                                    <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 pl-1 block">Home Address</label><input type="text" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.address" class="w-full h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
-                                    <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 pl-1 block">Emergency Contact Name</label><input type="text" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.emergencyName" class="w-full h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
-                                    <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 pl-1 block">Relationship</label><input type="text" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.emergencyRelation" placeholder="Spouse / Parent" class="w-full h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
-                                    <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 pl-1 block">Emergency Phone</label><input type="text" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.emergencyPhone" class="w-full h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
-                                    <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 pl-1 block">Bank Name</label><input type="text" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.bankName" class="w-full h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
-                                    <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 pl-1 block">Account Last 4 Digits</label><input type="text" maxlength="4" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.bankAccountLast4" placeholder="1234" class="w-full h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold font-mono text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
-                                    <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 pl-1 block">IFSC Code</label><input type="text" maxlength="11" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.bankIfsc" placeholder="HDFC0001234" class="w-full h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold font-mono uppercase text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
-                                    <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 pl-1 block">PAN Number</label><input type="text" maxlength="10" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.taxId" placeholder="ABCDE1234F" class="w-full h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold font-mono uppercase text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
-                                    <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 pl-1 block">UAN (EPF Number)</label><input type="text" maxlength="12" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.uanNumber" placeholder="100123456789" class="w-full h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold font-mono text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
-                                    <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 pl-1 block">Employment Type</label><select :disabled="!hasHRWriteAccess('members')" x-model="profileForm.employmentType" class="w-full h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"><option>Full-Time</option><option>Part-Time</option><option>Contractor</option><option>Intern</option></select></div>
-                                    <div class="space-y-1.5"><label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 pl-1 block">Probation End Date</label><input type="date" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.probationEnd" class="w-full h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
-                                    <div x-show="hasHRWriteAccess('members')" class="sm:col-span-2 lg:col-span-3 flex justify-end pt-2 border-t border-slate-200/70 dark:border-zinc-800">
-                                        <button type="submit" class="px-6 py-3 rounded-xl bg-gradient-to-r from-[#f26522] to-[#e05212] hover:brightness-110 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-md transition active:scale-95">Save Personal &amp; KYC Details</button>
-                                    </div>
-                                </form>
+                                    <!-- Scrollable Drawer Body -->
+                                    <div class="flex-1 min-h-0 overflow-y-auto p-4 space-y-3.5 custom-scrollbar">
 
-                                <!-- TAB 3: EFFECTIVE-DATED CTC & STATUTORY FEEDER -->
-                                <form x-show="rosterProfileSection === 'ctc' && isEditing" @submit.prevent="saveMemberProfile()" class="space-y-4">
-                                    <div class="grid sm:grid-cols-3 gap-4">
-                                        <div class="space-y-1.5">
-                                            <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 pl-1 block">Monthly Gross Salary</label>
-                                            <div class="flex gap-2">
-                                                <select :disabled="!hasHRWriteAccess('members')" x-model="profileForm.currency" class="h-11 px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none disabled:opacity-60"><option value="INR">₹ INR</option><option value="USD">$ USD</option><option value="EUR">€ EUR</option><option value="GBP">£ GBP</option></select>
-                                                <input type="number" min="0" step="500" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.baseSalary" placeholder="50000" class="flex-1 h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-extrabold font-mono text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60">
-                                            </div>
-                                        </div>
-                                        <div class="space-y-1.5">
-                                            <label class="text-[10px] font-extrabold uppercase tracking-wider text-[#0f4c81] dark:text-blue-400 pl-1 block">Effective Date (Eff. From) *</label>
-                                            <input type="date" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.effectiveFrom" class="w-full h-11 px-3.5 rounded-xl border border-blue-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-extrabold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60">
-                                        </div>
-                                        <div class="space-y-1.5">
-                                            <label class="text-[10px] font-extrabold uppercase tracking-wider text-rose-600 dark:text-rose-400 pl-1 block">Termination Date (Blank = Ongoing)</label>
-                                            <input type="date" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.effectiveTo" class="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-extrabold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60">
-                                        </div>
-                                    </div>
-
-                                    <div class="rounded-2xl border border-blue-200/70 dark:border-zinc-800 bg-blue-50/45 dark:bg-zinc-950/70 p-4 space-y-3.5">
-                                        <div class="flex flex-wrap items-center justify-between gap-2">
-                                            <div class="flex items-center gap-2">
-                                                <span class="px-2 py-0.5 rounded-md bg-[#0f4c81] text-white text-[9px] font-extrabold uppercase tracking-wider">Effective-Dated CTC Feeder</span>
-                                                <input type="text" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.revisionLabel" placeholder="Revision Label (e.g. FY26 Increment)" class="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-[11px] font-bold text-slate-800 dark:text-zinc-200 outline-none">
-                                                <span x-show="editingCtcScheduleId" class="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[9px] font-extrabold uppercase">Editing Historical Slab</span>
-                                            </div>
-                                            <div class="flex flex-wrap items-center gap-2">
-                                                <button x-show="hasHRWriteAccess('members')" type="button" @click="prepareNewIncrementInProfile()" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[9px] font-extrabold uppercase tracking-wider transition">+ New Increment</button>
-                                                <button x-show="hasHRWriteAccess('members')" type="button" @click="autoFillProfileBreakdown()" class="px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-[9px] font-extrabold uppercase tracking-wider text-[#0f4c81] dark:text-blue-400 hover:bg-[#0f4c81] hover:text-white transition">Auto-Fill 50/20/30</button>
-                                                <span class="font-mono text-xs font-black text-[#0f4c81] dark:text-blue-400 tabular-nums"
-                                                      x-text="'Annual CTC: ' + formatMoney((Math.max(Number(profileForm.baseSalary || 0), Number(profileForm.basicPay || 0) + Number(profileForm.hraPay || 0) + Number(profileForm.specialAllowance || 0) + Number(profileForm.otherAllowance || 0)) + Number(profileForm.employerContribution || 0)) * 12, profileForm.currency || 'INR')"></span>
-                                            </div>
-                                        </div>
-
-                                        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                                            <div class="space-y-1"><label class="text-[9px] font-extrabold uppercase tracking-wider text-slate-500 pl-1 block">Basic Pay</label><input type="number" min="0" step="100" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.basicPay" class="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-slate-900 dark:text-white outline-none disabled:opacity-60"></div>
-                                            <div class="space-y-1"><label class="text-[9px] font-extrabold uppercase tracking-wider text-slate-500 pl-1 block">HRA</label><input type="number" min="0" step="100" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.hraPay" class="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-slate-900 dark:text-white outline-none disabled:opacity-60"></div>
-                                            <div class="space-y-1"><label class="text-[9px] font-extrabold uppercase tracking-wider text-slate-500 pl-1 block">Special Allowance</label><input type="number" min="0" step="100" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.specialAllowance" class="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-slate-900 dark:text-white outline-none disabled:opacity-60"></div>
-                                            <div class="space-y-1"><label class="text-[9px] font-extrabold uppercase tracking-wider text-slate-500 pl-1 block">Other Allowance</label><input type="number" min="0" step="100" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.otherAllowance" class="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-slate-900 dark:text-white outline-none disabled:opacity-60"></div>
-                                            <div class="space-y-1"><label class="text-[9px] font-extrabold uppercase tracking-wider text-[#0f4c81] dark:text-blue-400 pl-1 block">Employer CTC Contrib.</label><input type="number" min="0" step="100" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.employerContribution" class="w-full h-10 px-3 rounded-xl border border-blue-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-slate-900 dark:text-white outline-none disabled:opacity-60"></div>
-                                        </div>
-
-                                        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                                            <div class="space-y-1"><label class="text-[9px] font-extrabold uppercase tracking-wider text-rose-500 pl-1 block">EPF Deduction</label><input type="number" min="0" step="50" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.pfDeduction" class="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-rose-600 dark:text-rose-400 outline-none disabled:opacity-60"></div>
-                                            <div class="space-y-1"><label class="text-[9px] font-extrabold uppercase tracking-wider text-rose-500 pl-1 block">ESI Deduction</label><input type="number" min="0" step="10" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.esiDeduction" class="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-rose-600 dark:text-rose-400 outline-none disabled:opacity-60"></div>
-                                            <div class="space-y-1"><label class="text-[9px] font-extrabold uppercase tracking-wider text-rose-500 pl-1 block">Prof. Tax (PT)</label><input type="number" min="0" step="50" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.ptDeduction" class="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-rose-600 dark:text-rose-400 outline-none disabled:opacity-60"></div>
-                                            <div class="space-y-1"><label class="text-[9px] font-extrabold uppercase tracking-wider text-amber-600 pl-1 block">TDS / Tax</label><input type="number" min="0" step="100" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.tdsDeduction" class="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-amber-600 dark:text-amber-400 outline-none disabled:opacity-60"></div>
-                                            <div class="space-y-1"><label class="text-[9px] font-extrabold uppercase tracking-wider text-rose-500 pl-1 block">Other Deduction</label><input type="number" min="0" step="50" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.otherDeduction" class="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-rose-600 dark:text-rose-400 outline-none disabled:opacity-60"></div>
-                                        </div>
-
-                                        <div x-show="visibleCtcSchedules.length > 0" class="pt-2 border-t border-blue-200/70 dark:border-zinc-800 space-y-2">
-                                            <div class="flex items-center justify-between">
-                                                <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-zinc-300">Preserved CTC &amp; Statutory Schedule Ledger</span>
-                                                <span class="text-[10px] font-bold text-slate-400" x-text="visibleCtcSchedules.length + ' Schedule(s)'"></span>
-                                            </div>
-                                            <div class="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900">
-                                                <table class="w-full text-left text-[11px]">
-                                                    <thead class="bg-slate-100/90 dark:bg-zinc-950 text-[9px] font-extrabold uppercase tracking-wider text-slate-500 border-b border-slate-200 dark:border-zinc-800">
-                                                        <tr><th class="px-3 py-2">Eff. Date</th><th class="px-3 py-2">Term Date</th><th class="px-3 py-2">Revision</th><th class="px-3 py-2 text-right">Monthly Gross</th><th class="px-3 py-2 text-right">Annual CTC</th><th class="px-3 py-2 text-right">Statutory Ded.</th><th x-show="hasHRWriteAccess('members')" class="px-3 py-2 text-right">Actions</th></tr>
-                                                    </thead>
-                                                    <tbody class="divide-y divide-slate-100 dark:divide-zinc-800 font-bold tabular-nums">
-                                                        <template x-for="sc in visibleCtcSchedules" :key="sc.id">
-                                                            <tr class="hover:bg-slate-50 dark:hover:bg-zinc-800/40">
-                                                                <td class="px-3 py-2 font-mono text-[#0f4c81] dark:text-blue-400" x-text="sc.effectiveFrom || '—'"></td>
-                                                                <td class="px-3 py-2 font-mono"><span x-show="sc.effectiveTo" class="text-rose-600 dark:text-rose-400" x-text="sc.effectiveTo"></span><span x-show="!sc.effectiveTo" class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 text-[9px] font-extrabold uppercase">Active / Ongoing</span></td>
-                                                                <td class="px-3 py-2 uppercase text-slate-700 dark:text-zinc-200" x-text="sc.revisionLabel"></td>
-                                                                <td class="px-3 py-2 text-right" x-text="formatMoney(sc.baseSalary, sc.currency)"></td>
-                                                                <td class="px-3 py-2 text-right text-slate-500" x-text="formatMoney((Math.max(sc.baseSalary, (sc.basicPay||0)+(sc.hraPay||0)+(sc.specialAllowance||0)+(sc.otherAllowance||0)) + (sc.employerContribution||0)) * 12, sc.currency)"></td>
-                                                                <td class="px-3 py-2 text-right text-rose-600" x-text="'-' + formatMoney((sc.pfDeduction||0)+(sc.esiDeduction||0)+(sc.ptDeduction||0)+(sc.tdsDeduction||0)+(sc.otherDeduction||0), sc.currency)"></td>
-                                                                <td x-show="hasHRWriteAccess('members')" class="px-3 py-2 text-right whitespace-nowrap space-x-1">
-                                                                    <button type="button" @click="editCtcScheduleInProfile(sc)" class="px-2 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-[#0f4c81] dark:text-blue-300 text-[9px] font-extrabold uppercase hover:bg-[#0f4c81] hover:text-white transition">Edit</button>
-                                                                    <button x-show="!String(sc.id).startsWith('legacy_')" type="button" @click="deleteCtcSchedule(sc.id)" class="px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 text-[9px] font-extrabold uppercase hover:bg-rose-600 hover:text-white transition">Del</button>
-                                                                </td>
-                                                            </tr>
-                                                        </template>
-                                                    </tbody>
-                                                </table>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    <div x-show="hasHRWriteAccess('members')" class="flex justify-end pt-2 border-t border-slate-200/70 dark:border-zinc-800">
-                                        <button type="submit" class="px-6 py-3 rounded-xl bg-gradient-to-r from-[#f26522] to-[#e05212] hover:brightness-110 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-md transition active:scale-95">Save CTC Schedule</button>
-                                    </div>
-                                </form>
-
-                                <!-- TAB 4: JOB & COMPENSATION HISTORY -->
-                                <div x-show="rosterProfileSection === 'history' && isEditing" class="space-y-4">
-                                    <form x-show="hasHRWriteAccess('members')" @submit.prevent="addJobHistoryEntry()" class="grid sm:grid-cols-3 gap-3 pb-4 border-b border-slate-200/70 dark:border-zinc-800">
-                                        <select x-model="jobHistoryForm.changeType" class="h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]"><option>Hire</option><option>Promotion</option><option>Appraisal</option><option>Transfer</option><option>Confirmation</option></select>
-                                        <input type="date" x-model="jobHistoryForm.effectiveDate" required class="h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]">
-                                        <input type="number" x-model.number="jobHistoryForm.baseSalary" placeholder="New Monthly Gross (₹)" class="h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:border-[#0f4c81]">
-                                        <select x-model="jobHistoryForm.role" class="h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]"><option value="">Role...</option><template x-for="r in roles" :key="'jh-'+r"><option :value="r" x-text="r"></option></template></select>
-                                        <select x-model="jobHistoryForm.dept" class="h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]"><option value="">Department...</option><template x-for="d in departments" :key="'jhd-'+d"><option :value="d" x-text="d"></option></template></select>
-                                        <button type="submit" class="h-11 px-5 rounded-xl bg-[#0f4c81] hover:bg-[#0a365c] text-white text-[10px] font-extrabold uppercase tracking-wider shadow-sm transition active:scale-95">+ Record Milestone</button>
-                                    </form>
-                                    <div class="space-y-2.5">
-                                        <template x-for="h in visibleJobHistory" :key="h.id">
-                                            <div class="p-4 rounded-2xl bg-slate-50/90 dark:bg-zinc-950/60 border border-slate-200/80 dark:border-zinc-800 flex items-center justify-between gap-3">
-                                                <div>
-                                                    <span class="px-2.5 py-0.5 rounded-lg bg-orange-50 dark:bg-orange-950/40 text-[#f26522] font-extrabold text-[10px] uppercase tracking-wider" x-text="h.changeType"></span>
-                                                    <strong class="ml-2 text-xs font-extrabold uppercase text-slate-900 dark:text-white" x-text="(h.role || '') + ' · ' + (h.dept || '')"></strong>
-                                                    <p class="text-[11px] font-semibold text-slate-500 dark:text-zinc-400 mt-1" x-text="'Effective ' + formatDate(h.effectiveDate) + (h.notes ? ' — ' + h.notes : '')"></p>
+                                        <!-- TAB 1: ROSTER IDENTITY, SHIFT & LEAVE QUOTAS (COMPACT GRID) -->
+                                        <div x-show="rosterProfileSection === 'identity'" class="space-y-3.5">
+                                            <div class="space-y-1.5">
+                                                <span class="text-[9px] font-extrabold tracking-[0.16em] text-[#0f4c81] dark:text-blue-400 block">IDENTITY &amp; ORGANIZATIONAL HIERARCHY</span>
+                                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-slate-50/90 dark:bg-zinc-950/50 p-3 rounded-xl border border-slate-200/80 dark:border-zinc-800">
+                                                    <div class="space-y-1">
+                                                        <label class="text-[9px] font-bold tracking-wider text-slate-500 pl-0.5 block">EMPLOYEE ID *</label>
+                                                        <input type="text" x-model="newMember.empId" :disabled="isEditing || !hasWriteAccess('members')" placeholder="E.G. EMP-001" class="w-full h-9 px-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-lg font-bold outline-none text-xs focus:border-[#0f4c81] text-slate-900 dark:text-white disabled:opacity-50">
+                                                    </div>
+                                                    <div class="space-y-1">
+                                                        <label class="text-[9px] font-bold tracking-wider text-slate-500 pl-0.5 block">DEPARTMENT *</label>
+                                                        <select :disabled="!hasWriteAccess('members')" x-model="newMember.dept" class="w-full h-9 px-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-lg font-bold text-xs focus:border-[#0f4c81] text-slate-900 dark:text-white disabled:opacity-60 cursor-pointer"><option value="">SELECT DEPT...</option><template x-for="d in departments" :key="d"><option :value="d" x-text="d"></option></template></select>
+                                                    </div>
+                                                    <div class="space-y-1">
+                                                        <label class="text-[9px] font-bold tracking-wider text-slate-500 pl-0.5 block">FIRST NAME *</label>
+                                                        <input type="text" :disabled="!hasWriteAccess('members')" x-model="newMember.firstName" placeholder="FIRST NAME" class="w-full h-9 px-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-lg font-bold outline-none text-xs focus:border-[#0f4c81] text-slate-900 dark:text-white disabled:opacity-60">
+                                                    </div>
+                                                    <div class="space-y-1">
+                                                        <label class="text-[9px] font-bold tracking-wider text-slate-500 pl-0.5 block">LAST NAME *</label>
+                                                        <input type="text" :disabled="!hasWriteAccess('members')" x-model="newMember.lastName" placeholder="LAST NAME" class="w-full h-9 px-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-lg font-bold outline-none text-xs focus:border-[#0f4c81] text-slate-900 dark:text-white disabled:opacity-60">
+                                                    </div>
+                                                    <div class="space-y-1">
+                                                        <label class="text-[9px] font-bold tracking-wider text-slate-500 pl-0.5 block">DESIGNATED ROLE *</label>
+                                                        <select :disabled="!hasWriteAccess('members')" x-model="newMember.role" class="w-full h-9 px-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-lg font-bold text-xs focus:border-[#0f4c81] text-slate-900 dark:text-white disabled:opacity-60 cursor-pointer"><option value="">SELECT ROLE...</option><template x-for="r in roles" :key="r"><option :value="r" x-text="r"></option></template></select>
+                                                    </div>
+                                                    <div class="space-y-1">
+                                                        <label class="text-[9px] font-bold tracking-wider text-slate-500 pl-0.5 block">REPORTING MANAGER</label>
+                                                        <select :disabled="!hasWriteAccess('members')" x-model="newMember.managerId" class="w-full h-9 px-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-lg font-bold text-xs focus:border-[#0f4c81] text-slate-900 dark:text-white disabled:opacity-60 cursor-pointer"><option value="">TOP LEVEL / NONE</option><template x-for="mgr in members.filter(x => x.id !== newMember.id && (!x.doe || x.doe >= initialToday))" :key="'mgr-' + mgr.id"><option :value="mgr.id" x-text="mgr.name + ' (' + mgr.role + ')'"></option></template></select>
+                                                    </div>
+                                                    <div class="sm:col-span-2 space-y-1">
+                                                        <label class="text-[9px] font-bold tracking-wider text-slate-500 pl-0.5 block">SHIFT SCHEDULE *</label>
+                                                        <select :disabled="!hasWriteAccess('members')" x-model="newMember.shift" class="w-full h-9 px-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-lg font-bold text-xs focus:border-[#0f4c81] text-slate-900 dark:text-white disabled:opacity-60 cursor-pointer"><option value="">SELECT SHIFT...</option><template x-for="s in shifts" :key="s.name"><option :value="s.name" x-text="s.name + ' (' + formatTimeDisplay(s.inTime) + ' - ' + formatTimeDisplay(s.outTime) + ')'"></option></template></select>
+                                                    </div>
                                                 </div>
-                                                <strong class="font-mono text-sm font-black text-[#0f4c81] dark:text-blue-400 tabular-nums" x-text="h.baseSalary ? formatMoney(h.baseSalary, profileForm.currency || 'INR') + '/mo' : '—'"></strong>
                                             </div>
-                                        </template>
-                                        <p x-show="visibleJobHistory.length === 0" class="py-8 text-center text-slate-400 text-[10px] font-extrabold uppercase tracking-widest">No job history milestones recorded yet.</p>
+
+                                            <div class="space-y-1.5">
+                                                <span class="text-[9px] font-extrabold tracking-[0.16em] text-emerald-600 dark:text-emerald-400 block">ANNUAL LEAVE &amp; PERMISSION QUOTAS</span>
+                                                <div class="grid grid-cols-3 gap-2.5 bg-emerald-50/40 dark:bg-emerald-950/15 p-3 rounded-xl border border-emerald-200/60 dark:border-emerald-900/40">
+                                                    <div class="space-y-1"><label class="text-[9px] font-bold tracking-wider text-emerald-700 dark:text-emerald-400 block">PAID LEAVE (DAYS)</label><input type="number" :disabled="!hasWriteAccess('members')" x-model.number="newMember.allowedPL" placeholder="12" class="w-full h-9 px-2.5 bg-white dark:bg-zinc-900 border border-emerald-200 dark:border-emerald-800/60 rounded-lg font-extrabold text-xs outline-none focus:border-emerald-500 text-emerald-900 dark:text-emerald-100 disabled:opacity-60"></div>
+                                                    <div class="space-y-1"><label class="text-[9px] font-bold tracking-wider text-sky-700 dark:text-sky-400 block">SICK LEAVE (DAYS)</label><input type="number" :disabled="!hasWriteAccess('members')" x-model.number="newMember.allowedSL" placeholder="6" class="w-full h-9 px-2.5 bg-white dark:bg-zinc-900 border border-sky-200 dark:border-sky-800/60 rounded-lg font-extrabold text-xs outline-none focus:border-sky-500 text-sky-900 dark:text-sky-100 disabled:opacity-60"></div>
+                                                    <div class="space-y-1"><label class="text-[9px] font-bold tracking-wider text-amber-700 dark:text-amber-400 block">PERM (HRS/MO)</label><input type="number" :disabled="!hasWriteAccess('members')" x-model.number="newMember.allowedPerm" placeholder="2" class="w-full h-9 px-2.5 bg-white dark:bg-zinc-900 border border-amber-200 dark:border-amber-800/60 rounded-lg font-extrabold text-xs outline-none focus:border-amber-500 text-amber-900 dark:text-amber-100 disabled:opacity-60"></div>
+                                                </div>
+                                            </div>
+
+                                            <div class="space-y-1.5">
+                                                <span class="text-[9px] font-extrabold tracking-[0.16em] text-indigo-600 dark:text-indigo-400 block">LIFECYCLE DATES &amp; SECURITY</span>
+                                                <div class="grid grid-cols-3 gap-2.5 bg-slate-50/90 dark:bg-zinc-950/50 p-3 rounded-xl border border-slate-200/80 dark:border-zinc-800">
+                                                    <div class="space-y-1"><label class="text-[9px] font-bold tracking-wider text-slate-500 block">DATE OF BIRTH</label><input type="date" :disabled="!hasWriteAccess('members')" x-model="newMember.dob" class="w-full h-9 px-2.5 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-lg font-bold text-xs outline-none focus:border-indigo-500 text-slate-900 dark:text-white disabled:opacity-60 cursor-pointer"></div>
+                                                    <div class="space-y-1"><label class="text-[9px] font-bold tracking-wider text-slate-500 block">JOINING DATE</label><input type="date" :disabled="!hasWriteAccess('members')" x-model="newMember.doj" class="w-full h-9 px-2.5 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-lg font-bold text-xs outline-none focus:border-indigo-500 text-slate-900 dark:text-white disabled:opacity-60 cursor-pointer"></div>
+                                                    <div class="space-y-1"><label class="text-[9px] font-bold tracking-wider text-slate-500 block">EXIT DATE</label><input type="date" :disabled="!hasWriteAccess('members')" x-model="newMember.doe" class="w-full h-9 px-2.5 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-lg font-bold text-xs outline-none focus:border-indigo-500 text-slate-900 dark:text-white disabled:opacity-60 cursor-pointer"></div>
+
+                                                    <div class="col-span-3 p-2.5 bg-indigo-50/70 dark:bg-indigo-950/25 rounded-lg border border-indigo-200/70 dark:border-indigo-800/40 flex items-center justify-between gap-3 cursor-pointer" @click="if(hasWriteAccess('members')) newMember.captchaEnabled = !newMember.captchaEnabled">
+                                                        <div class="min-w-0">
+                                                            <h5 class="text-[11px] font-extrabold text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
+                                                                <svg class="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                                                                MANDATORY SECURITY CAPTCHA
+                                                            </h5>
+                                                            <p class="text-[9px] font-semibold text-slate-500 dark:text-zinc-400 tracking-wider truncate">PERIODIC NUMERIC VERIFICATION DURING ACTIVE SHIFTS</p>
+                                                        </div>
+                                                        <div class="relative shrink-0">
+                                                            <div class="w-10 h-5 bg-slate-300 dark:bg-zinc-700 rounded-full transition-colors" :class="newMember.captchaEnabled ? '!bg-indigo-600' : ''"></div>
+                                                            <div class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform shadow-sm" :class="newMember.captchaEnabled ? 'translate-x-5' : ''"></div>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <!-- TAB 2: PERSONAL, EMERGENCY & BANKING / STATUTORY KYC -->
+                                        <form id="drawer-personal-form" x-show="rosterProfileSection === 'personal' && isEditing" @submit.prevent="saveMemberProfile()" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                            <div class="space-y-1"><label class="text-[9px] font-bold tracking-wider text-slate-500 block">WORK / PERSONAL EMAIL</label><input type="email" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.email" class="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
+                                            <div class="space-y-1"><label class="text-[9px] font-bold tracking-wider text-slate-500 block">PHONE</label><input type="text" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.phone" class="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
+                                            <div class="sm:col-span-2 space-y-1"><label class="text-[9px] font-bold tracking-wider text-slate-500 block">HOME ADDRESS</label><input type="text" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.address" class="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
+                                            <div class="space-y-1"><label class="text-[9px] font-bold tracking-wider text-slate-500 block">EMERGENCY CONTACT</label><input type="text" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.emergencyName" class="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
+                                            <div class="space-y-1"><label class="text-[9px] font-bold tracking-wider text-slate-500 block">RELATIONSHIP</label><input type="text" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.emergencyRelation" placeholder="SPOUSE / PARENT" class="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
+                                            <div class="space-y-1"><label class="text-[9px] font-bold tracking-wider text-slate-500 block">EMERGENCY PHONE</label><input type="text" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.emergencyPhone" class="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
+                                            <div class="space-y-1"><label class="text-[9px] font-bold tracking-wider text-slate-500 block">BANK NAME</label><input type="text" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.bankName" class="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
+                                            <div class="space-y-1"><label class="text-[9px] font-bold tracking-wider text-slate-500 block">ACCOUNT LAST 4</label><input type="text" maxlength="4" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.bankAccountLast4" placeholder="1234" class="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold font-mono text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
+                                            <div class="space-y-1"><label class="text-[9px] font-bold tracking-wider text-slate-500 block">IFSC CODE</label><input type="text" maxlength="11" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.bankIfsc" placeholder="HDFC0001234" class="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold font-mono text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
+                                            <div class="space-y-1"><label class="text-[9px] font-bold tracking-wider text-slate-500 block">PAN NUMBER</label><input type="text" maxlength="10" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.taxId" placeholder="ABCDE1234F" class="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold font-mono text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
+                                            <div class="space-y-1"><label class="text-[9px] font-bold tracking-wider text-slate-500 block">UAN (EPF NUMBER)</label><input type="text" maxlength="12" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.uanNumber" placeholder="100123456789" class="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold font-mono text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
+                                            <div class="space-y-1"><label class="text-[9px] font-bold tracking-wider text-slate-500 block">EMPLOYMENT TYPE</label><select :disabled="!hasHRWriteAccess('members')" x-model="profileForm.employmentType" class="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"><option>FULL-TIME</option><option>PART-TIME</option><option>CONTRACTOR</option><option>INTERN</option></select></div>
+                                            <div class="space-y-1"><label class="text-[9px] font-bold tracking-wider text-slate-500 block">PROBATION END DATE</label><input type="date" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.probationEnd" class="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60"></div>
+                                        </form>
+
+                                        <!-- TAB 3: EFFECTIVE-DATED CTC & STATUTORY FEEDER -->
+                                        <form id="drawer-ctc-form" x-show="rosterProfileSection === 'ctc' && isEditing" @submit.prevent="saveMemberProfile()" class="space-y-3">
+                                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                                <div class="space-y-1">
+                                                    <label class="text-[9px] font-bold tracking-wider text-slate-500 block">MONTHLY GROSS</label>
+                                                    <div class="flex gap-1.5">
+                                                        <select :disabled="!hasHRWriteAccess('members')" x-model="profileForm.currency" class="h-9 px-2 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none disabled:opacity-60"><option value="INR">₹ INR</option><option value="USD">$ USD</option><option value="EUR">€ EUR</option><option value="GBP">£ GBP</option></select>
+                                                        <input type="number" min="0" step="500" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.baseSalary" placeholder="50000" class="flex-1 min-w-0 h-9 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-extrabold font-mono text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60">
+                                                    </div>
+                                                </div>
+                                                <div class="space-y-1">
+                                                    <label class="text-[9px] font-extrabold tracking-wider text-[#0f4c81] dark:text-blue-400 block">EFF. FROM *</label>
+                                                    <input type="date" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.effectiveFrom" class="w-full h-9 px-2.5 rounded-lg border border-blue-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-extrabold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60">
+                                                </div>
+                                                <div class="space-y-1">
+                                                    <label class="text-[9px] font-extrabold tracking-wider text-rose-600 dark:text-rose-400 block">TERM. DATE</label>
+                                                    <input type="date" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.effectiveTo" class="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-extrabold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60">
+                                                </div>
+                                            </div>
+
+                                            <div class="rounded-xl border border-blue-200/70 dark:border-zinc-800 bg-blue-50/45 dark:bg-zinc-950/70 p-3 space-y-2.5">
+                                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                                    <div class="flex items-center gap-1.5">
+                                                        <input type="text" :disabled="!hasHRWriteAccess('members')" x-model="profileForm.revisionLabel" placeholder="REVISION LABEL" class="h-7 px-2 rounded-md border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-[10px] font-bold text-slate-800 dark:text-zinc-200 outline-none">
+                                                        <span x-show="editingCtcScheduleId" class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[8px] font-extrabold">EDITING SLAB</span>
+                                                    </div>
+                                                    <div class="flex flex-wrap items-center gap-1.5">
+                                                        <button x-show="hasHRWriteAccess('members')" type="button" @click="prepareNewIncrementInProfile()" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[9px] font-extrabold tracking-wider transition">+ INCREMENT</button>
+                                                        <button x-show="hasHRWriteAccess('members')" type="button" @click="autoFillProfileBreakdown()" class="px-2 py-1 rounded bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-[9px] font-extrabold tracking-wider text-[#0f4c81] dark:text-blue-400 hover:bg-[#0f4c81] hover:text-white transition">50/20/30</button>
+                                                        <span class="font-mono text-[11px] font-black text-[#0f4c81] dark:text-blue-400 tabular-nums"
+                                                              x-text="'CTC: ' + formatMoney((Math.max(Number(profileForm.baseSalary || 0), Number(profileForm.basicPay || 0) + Number(profileForm.hraPay || 0) + Number(profileForm.specialAllowance || 0) + Number(profileForm.otherAllowance || 0)) + Number(profileForm.employerContribution || 0)) * 12, profileForm.currency || 'INR')"></span>
+                                                    </div>
+                                                </div>
+
+                                                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                                                    <div class="space-y-0.5"><label class="text-[8px] font-extrabold tracking-wider text-slate-500 block">BASIC PAY</label><input type="number" min="0" step="100" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.basicPay" class="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-slate-900 dark:text-white outline-none disabled:opacity-60"></div>
+                                                    <div class="space-y-0.5"><label class="text-[8px] font-extrabold tracking-wider text-slate-500 block">HRA</label><input type="number" min="0" step="100" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.hraPay" class="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-slate-900 dark:text-white outline-none disabled:opacity-60"></div>
+                                                    <div class="space-y-0.5"><label class="text-[8px] font-extrabold tracking-wider text-slate-500 block">SPECIAL ALLOW.</label><input type="number" min="0" step="100" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.specialAllowance" class="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-slate-900 dark:text-white outline-none disabled:opacity-60"></div>
+                                                    <div class="space-y-0.5"><label class="text-[8px] font-extrabold tracking-wider text-slate-500 block">OTHER ALLOW.</label><input type="number" min="0" step="100" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.otherAllowance" class="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-slate-900 dark:text-white outline-none disabled:opacity-60"></div>
+                                                    <div class="space-y-0.5"><label class="text-[8px] font-extrabold tracking-wider text-[#0f4c81] dark:text-blue-400 block">EMPLOYER CTC</label><input type="number" min="0" step="100" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.employerContribution" class="w-full h-8 px-2.5 rounded-lg border border-blue-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-slate-900 dark:text-white outline-none disabled:opacity-60"></div>
+                                                    <div class="space-y-0.5"><label class="text-[8px] font-extrabold tracking-wider text-rose-500 block">EPF DED.</label><input type="number" min="0" step="50" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.pfDeduction" class="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-rose-600 dark:text-rose-400 outline-none disabled:opacity-60"></div>
+                                                    <div class="space-y-0.5"><label class="text-[8px] font-extrabold tracking-wider text-rose-500 block">ESI DED.</label><input type="number" min="0" step="10" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.esiDeduction" class="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-rose-600 dark:text-rose-400 outline-none disabled:opacity-60"></div>
+                                                    <div class="space-y-0.5"><label class="text-[8px] font-extrabold tracking-wider text-rose-500 block">PROF. TAX</label><input type="number" min="0" step="50" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.ptDeduction" class="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-rose-600 dark:text-rose-400 outline-none disabled:opacity-60"></div>
+                                                    <div class="space-y-0.5"><label class="text-[8px] font-extrabold tracking-wider text-amber-600 block">TDS / TAX</label><input type="number" min="0" step="100" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.tdsDeduction" class="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-amber-600 dark:text-amber-400 outline-none disabled:opacity-60"></div>
+                                                    <div class="space-y-0.5"><label class="text-[8px] font-extrabold tracking-wider text-rose-500 block">OTHER DED.</label><input type="number" min="0" step="50" :disabled="!hasHRWriteAccess('members')" x-model.number="profileForm.otherDeduction" class="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-extrabold font-mono text-rose-600 dark:text-rose-400 outline-none disabled:opacity-60"></div>
+                                                </div>
+
+                                                <div x-show="visibleCtcSchedules.length > 0" class="pt-2 border-t border-blue-200/70 dark:border-zinc-800 space-y-1.5">
+                                                    <span class="text-[9px] font-extrabold tracking-wider text-slate-600 dark:text-zinc-300 block">CTC SCHEDULE LEDGER (<span x-text="visibleCtcSchedules.length"></span>)</span>
+                                                    <div class="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+                                                        <table class="w-full text-left text-[10px]">
+                                                            <thead class="bg-slate-100/90 dark:bg-zinc-950 text-[8px] font-extrabold tracking-wider text-slate-500 border-b border-slate-200 dark:border-zinc-800">
+                                                                <tr><th class="px-2.5 py-1.5">EFF.</th><th class="px-2.5 py-1.5">TERM</th><th class="px-2.5 py-1.5">LABEL</th><th class="px-2.5 py-1.5 text-right">GROSS</th><th x-show="hasHRWriteAccess('members')" class="px-2.5 py-1.5 text-right">ACT</th></tr>
+                                                            </thead>
+                                                            <tbody class="divide-y divide-slate-100 dark:divide-zinc-800 font-bold tabular-nums">
+                                                                <template x-for="sc in visibleCtcSchedules" :key="sc.id">
+                                                                    <tr>
+                                                                        <td class="px-2.5 py-1.5 text-[#0f4c81] dark:text-blue-400" x-text="sc.effectiveFrom || '—'"></td>
+                                                                        <td class="px-2.5 py-1.5"><span x-show="sc.effectiveTo" class="text-rose-600" x-text="sc.effectiveTo"></span><span x-show="!sc.effectiveTo" class="text-emerald-600">ACTIVE</span></td>
+                                                                        <td class="px-2.5 py-1.5" x-text="sc.revisionLabel"></td>
+                                                                        <td class="px-2.5 py-1.5 text-right" x-text="formatMoney(sc.baseSalary, sc.currency)"></td>
+                                                                        <td x-show="hasHRWriteAccess('members')" class="px-2.5 py-1.5 text-right space-x-1">
+                                                                            <button type="button" @click="editCtcScheduleInProfile(sc)" class="px-1.5 py-0.5 rounded bg-blue-50 text-[#0f4c81] text-[8px] font-extrabold">EDIT</button>
+                                                                            <button x-show="!String(sc.id).startsWith('legacy_')" type="button" @click="deleteCtcSchedule(sc.id)" class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 text-[8px] font-extrabold">DEL</button>
+                                                                        </td>
+                                                                    </tr>
+                                                                </template>
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </form>
+
+                                        <!-- TAB 4: JOB & COMPENSATION HISTORY -->
+                                        <div x-show="rosterProfileSection === 'history' && isEditing" class="space-y-3">
+                                            <form x-show="hasHRWriteAccess('members')" @submit.prevent="addJobHistoryEntry()" class="grid grid-cols-2 gap-2 pb-3 border-b border-slate-200/70 dark:border-zinc-800">
+                                                <select x-model="jobHistoryForm.changeType" class="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none"><option>HIRE</option><option>PROMOTION</option><option>APPRAISAL</option><option>TRANSFER</option><option>CONFIRMATION</option></select>
+                                                <input type="date" x-model="jobHistoryForm.effectiveDate" required class="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none">
+                                                <select x-model="jobHistoryForm.role" class="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none"><option value="">ROLE...</option><template x-for="r in roles" :key="'jh-'+r"><option :value="r" x-text="r"></option></template></select>
+                                                <select x-model="jobHistoryForm.dept" class="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none"><option value="">DEPT...</option><template x-for="d in departments" :key="'jhd-'+d"><option :value="d" x-text="d"></option></template></select>
+                                                <input type="number" x-model.number="jobHistoryForm.baseSalary" placeholder="MONTHLY GROSS" class="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none">
+                                                <button type="submit" class="h-9 px-3 rounded-lg bg-[#0f4c81] hover:bg-[#0a365c] text-white text-[10px] font-extrabold tracking-wider transition">+ RECORD MILESTONE</button>
+                                            </form>
+                                            <div class="space-y-2">
+                                                <template x-for="h in visibleJobHistory" :key="h.id">
+                                                    <div class="p-3 rounded-xl bg-slate-50/90 dark:bg-zinc-950/60 border border-slate-200/80 dark:border-zinc-800 flex items-center justify-between gap-2">
+                                                        <div>
+                                                            <span class="px-2 py-0.5 rounded bg-orange-50 dark:bg-orange-950/40 text-[#f26522] font-extrabold text-[9px]" x-text="h.changeType"></span>
+                                                            <strong class="ml-1.5 text-xs font-extrabold text-slate-900 dark:text-white" x-text="(h.role || '') + ' · ' + (h.dept || '')"></strong>
+                                                            <p class="text-[10px] font-semibold text-slate-500 mt-0.5" x-text="'EFF. ' + formatDate(h.effectiveDate) + (h.notes ? ' — ' + h.notes : '')"></p>
+                                                        </div>
+                                                        <strong class="text-xs font-black text-[#0f4c81] dark:text-blue-400 tabular-nums" x-text="h.baseSalary ? formatMoney(h.baseSalary, profileForm.currency || 'INR') + '/MO' : '—'"></strong>
+                                                    </div>
+                                                </template>
+                                                <p x-show="visibleJobHistory.length === 0" class="py-6 text-center text-slate-400 text-[10px] font-extrabold tracking-widest">NO JOB HISTORY MILESTONES RECORDED.</p>
+                                            </div>
+                                        </div>
                                     </div>
-                                </div>
+
+                                    <!-- Sticky Drawer Footer -->
+                                    <div class="shrink-0 px-4 py-3 bg-slate-50 dark:bg-zinc-950/90 border-t border-slate-200/80 dark:border-zinc-800 flex items-center justify-between gap-2">
+                                        <button type="button" @click="resetMemberForm(); rosterProfileSection = 'identity'"
+                                                class="h-9 px-4 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:bg-slate-100 rounded-xl font-extrabold text-[10px] tracking-wider transition">
+                                            CANCEL
+                                        </button>
+
+                                        <button x-show="rosterProfileSection === 'identity' && hasWriteAccess('members')" type="button" @click="addMember()"
+                                                class="h-9 px-5 bg-gradient-to-r from-[#f26522] to-[#e05212] hover:brightness-110 text-white rounded-xl font-extrabold text-[10px] tracking-wider shadow-md active:scale-95 transition flex items-center gap-1.5">
+                                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
+                                            <span x-text="isEditing ? 'SAVE IDENTITY' : 'COMPLETE REGISTRATION'"></span>
+                                        </button>
+
+                                        <button x-show="rosterProfileSection === 'personal' && isEditing && hasHRWriteAccess('members')" type="submit" form="drawer-personal-form"
+                                                class="h-9 px-5 bg-gradient-to-r from-[#f26522] to-[#e05212] hover:brightness-110 text-white rounded-xl font-extrabold text-[10px] tracking-wider shadow-md active:scale-95 transition">
+                                            SAVE PERSONAL &amp; KYC
+                                        </button>
+
+                                        <button x-show="rosterProfileSection === 'ctc' && isEditing && hasHRWriteAccess('members')" type="submit" form="drawer-ctc-form"
+                                                class="h-9 px-5 bg-gradient-to-r from-[#f26522] to-[#e05212] hover:brightness-110 text-white rounded-xl font-extrabold text-[10px] tracking-wider shadow-md active:scale-95 transition">
+                                            SAVE CTC SCHEDULE
+                                        </button>
+                                    </div>
+                                </aside>
                             </div>
 
                             <!-- Card View -->
@@ -3609,7 +3746,7 @@
                                         <div class="flex items-center gap-3">
                                             <div class="w-12 h-12 shrink-0 rounded-2xl flex items-center justify-center text-sm font-extrabold text-white" :style="`background:${rHue(m.name)}`" x-text="rInit(m.name)"></div>
                                             <div class="min-w-0 flex-1">
-                                                <h4 class="truncate text-[15px] font-extrabold capitalize text-slate-950 dark:text-white" x-text="m.name"></h4>
+                                                <h4 class="truncate text-[15px] font-extrabold  text-slate-950 dark:text-white" x-text="m.name"></h4>
                                                 <p class="truncate text-xs text-slate-500 dark:text-zinc-400"><span class="font-bold text-[#f26522]" x-text="m.role || 'Staff'"></span> · <span class="font-mono" x-text="m.empId"></span></p>
                                             </div>
                                             <span class="shrink-0 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold" :class="rExit(m) ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'">
@@ -3659,7 +3796,7 @@
                                                 <td class="px-4 py-3">
                                                     <div class="flex items-center gap-3">
                                                         <div class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center text-xs font-extrabold text-white" :style="`background:${rHue(m.name)}`" x-text="rInit(m.name)"></div>
-                                                        <div class="min-w-0"><p class="truncate font-bold capitalize text-slate-950 dark:text-white" x-text="m.name"></p><p class="truncate text-xs text-slate-500"><span x-text="m.role || 'Staff'"></span> · <span class="font-mono" x-text="m.empId"></span></p></div>
+                                                        <div class="min-w-0"><p class="truncate font-bold  text-slate-950 dark:text-white" x-text="m.name"></p><p class="truncate text-xs text-slate-500"><span x-text="m.role || 'Staff'"></span> · <span class="font-mono" x-text="m.empId"></span></p></div>
                                                     </div>
                                                 </td>
                                                 <td class="px-3 py-3 text-xs font-semibold text-slate-700 dark:text-zinc-300"><span x-text="m.dept || 'General'"></span><p class="text-[10px] text-slate-400 font-medium" x-text="'Mgr: ' + getManagerName(m.managerId)"></p></td>
@@ -3687,7 +3824,7 @@
                             </div>
 
                             <!-- Org Chart View -->
-                            <div x-show="!isAddingMember && rosterView === 'org'" class="rc-card rounded-2xl p-6 space-y-5">
+                            <div x-show="!isAddingMember && rosterView === 'org'" class="rc-card rounded-2xl p-4 space-y-5">
                                 <div class="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                                     <div>
                                         <h4 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Reporting Hierarchy (Org Chart)</h4>
@@ -3702,7 +3839,7 @@
                                                 <div class="flex items-center gap-3">
                                                     <div class="w-10 h-10 rounded-xl flex items-center justify-center text-xs font-extrabold text-white" :style="`background:${rHue(root.name)}`" x-text="rInit(root.name)"></div>
                                                     <div>
-                                                        <p class="text-sm font-extrabold text-slate-900 dark:text-white capitalize" x-text="root.name"></p>
+                                                        <p class="text-sm font-extrabold text-slate-900 dark:text-white " x-text="root.name"></p>
                                                         <p class="text-[11px] font-semibold text-slate-500" x-text="(root.role || 'Staff') + ' · ' + (root.dept || 'General')"></p>
                                                     </div>
                                                 </div>
@@ -3712,7 +3849,7 @@
                                                 <template x-for="rep in getDirectReports(root.id)" :key="'rep-' + rep.id">
                                                     <div class="p-3 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-2">
                                                         <div class="flex items-center justify-between text-xs">
-                                                            <div><strong class="capitalize" x-text="rep.name"></strong> <span class="text-slate-400" x-text="'· ' + (rep.role || 'Staff')"></span></div>
+                                                            <div><strong class="" x-text="rep.name"></strong> <span class="text-slate-400" x-text="'· ' + (rep.role || 'Staff')"></span></div>
                                                             <span class="text-[10px] font-bold uppercase text-slate-400" x-text="rep.dept"></span>
                                                         </div>
                                                         <div x-show="getDirectReports(rep.id).length > 0" class="pl-3 border-l-2 border-[#0f4c81]/40 flex flex-wrap gap-1.5">
@@ -3898,7 +4035,7 @@
                         </div>
 
 <!-- ==================== VIEW: MASTER CONFIG ==================== -->
-<div x-show="view === 'master'" class="space-y-6 animate-in fade-in duration-500">
+<div x-show="view === 'master'" class="space-y-4 animate-in fade-in duration-500">
     <div class="bg-gradient-to-r from-[#09233d] via-[#0f4c81] to-[#0a2d4e] text-white p-6 md:p-7 rounded-2xl shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-5 relative overflow-hidden">
         <div class="absolute -right-10 -bottom-10 w-44 h-44 bg-[#f26522]/25 rounded-full blur-3xl pointer-events-none"></div>
         <div class="space-y-1 relative z-10">
@@ -3917,9 +4054,9 @@
         </div>
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <!-- Departments -->
-        <div class="rc-card p-6 rounded-2xl flex flex-col">
+        <div class="rc-card p-4 rounded-2xl flex flex-col">
             <div class="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-800 pb-4 mb-5">
                 <div>
                     <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Departments</h5>
@@ -3963,7 +4100,7 @@
         </div>
 
         <!-- Designated Roles & Privileges (Read / Write per Role) -->
-        <div class="rc-card p-6 rounded-2xl flex flex-col">
+        <div class="rc-card p-4 rounded-2xl flex flex-col">
             <div class="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-800 pb-4 mb-5">
                 <div>
                     <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Designated Roles &amp; Privileges</h5>
@@ -4045,7 +4182,7 @@
     </div>
 
     <!-- Shift Schedules & Week-Offs -->
-    <div class="rc-card p-6 rounded-2xl space-y-5">
+    <div class="rc-card p-4 rounded-2xl space-y-5">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/70 dark:border-zinc-800 pb-4">
             <div>
                 <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Shift Schedules &amp; Week-Offs</h5>
@@ -4129,7 +4266,7 @@
     </div>
 
     <!-- Department Leave List (Holidays) -->
-    <div class="rc-card p-6 rounded-2xl space-y-5">
+    <div class="rc-card p-4 rounded-2xl space-y-5">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/70 dark:border-zinc-800 pb-4">
             <div>
                 <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Department Leave List</h5>
@@ -4166,7 +4303,7 @@
                                 <input x-show="editingHolidayId === holiday.id" type="text" x-model="editHolidayForm.name" @keyup.enter="saveEditHoliday()" @keyup.escape="cancelEditHoliday()" class="w-full px-3 py-1.5 bg-white dark:bg-zinc-900 border border-violet-500 rounded-lg font-bold text-xs text-slate-900 dark:text-white outline-none uppercase">
                             </td>
                             <td class="p-3.5">
-                                <span x-show="editingHolidayId !== holiday.id" class="font-mono text-slate-500 dark:text-zinc-400" x-text="formatDate(holiday.date)"></span>
+                                <span x-show="editingHolidayId !== holiday.id" class="font-mono text-slate-500 dark:text-zinc-400" x-text="holiday.date ? (formatDate(holiday.date) + ', ' + String(holiday.date).slice(0, 4)) : '—'"></span>
                                 <input x-show="editingHolidayId === holiday.id" type="date" x-model="editHolidayForm.date" class="px-3 py-1.5 bg-white dark:bg-zinc-900 border border-violet-500 rounded-lg font-bold text-xs text-slate-900 dark:text-white outline-none cursor-pointer">
                             </td>
                             <td class="p-3.5">
@@ -4205,8 +4342,8 @@
     </div>
 
     <!-- Policies & Broadcast -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <section class="rc-card p-6 rounded-2xl space-y-4">
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <section class="rc-card p-4 rounded-2xl space-y-4">
             <div class="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                 <div>
                     <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Company Address (Payslip Letterhead)</h5>
@@ -4219,7 +4356,7 @@
             </div>
         </section>
 
-        <section class="rc-card p-6 rounded-2xl space-y-4">
+        <section class="rc-card p-4 rounded-2xl space-y-4">
             <div class="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                 <div>
                     <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Policies Information</h5>
@@ -4242,7 +4379,7 @@
             </div>
         </section>
 
-        <section class="rc-card p-6 rounded-2xl space-y-4">
+        <section class="rc-card p-4 rounded-2xl space-y-4">
             <div class="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                 <div>
                     <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Broadcast Notice</h5>
@@ -4270,8 +4407,8 @@
     </div>
 
     <!-- Office IPs & Slack/Teams Webhooks -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <section class="rc-card p-6 rounded-2xl space-y-4">
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <section class="rc-card p-4 rounded-2xl space-y-4">
             <div class="border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                 <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Trusted Office IPs</h5>
                 <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Auto-tag employee punches as In-Office or WFH using exact IPs or prefixes</p>
@@ -4291,7 +4428,7 @@
             </div>
         </section>
 
-        <section class="rc-card p-6 rounded-2xl space-y-4">
+        <section class="rc-card p-4 rounded-2xl space-y-4">
             <div class="border-b border-slate-200/70 dark:border-zinc-800 pb-4">
                 <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Slack / Teams Webhook</h5>
                 <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Send automated HR alerts and daily Who's Out summaries</p>
@@ -4316,7 +4453,7 @@
     </div>
 
     <!-- Immutable Admin Audit Trail -->
-    <section class="rc-card p-6 rounded-2xl space-y-4">
+    <section class="rc-card p-4 rounded-2xl space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/70 dark:border-zinc-800 pb-4">
             <div>
                 <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Immutable Admin Audit Trail</h5>
@@ -4558,9 +4695,9 @@
 <!-- Shift Termination (Punch Out) Modal -->
 <div x-show="showLogoutModal" class="fixed inset-0 z-[5000] flex items-center justify-center p-4 md:p-6" x-transition.opacity.duration.300ms x-cloak>
     <div class="absolute inset-0 bg-slate-950/85 backdrop-blur-xl" @click="showLogoutModal = false"></div>
-    <div class="relative bg-zinc-950 border border-zinc-800 rounded-[2rem] w-full max-w-md p-6 md:p-8 shadow-2xl overflow-hidden">
+    <div class="relative bg-zinc-950 border border-zinc-800 rounded-2xl w-full max-w-md p-6 md:p-8 shadow-2xl overflow-hidden">
         <div class="h-1 w-full bg-gradient-to-r from-[#0f4c81] via-[#f26522] to-[#0f4c81] absolute top-0 left-0"></div>
-        <div class="space-y-6 relative z-10">
+        <div class="space-y-4 relative z-10">
             <div class="flex flex-col items-center text-center mt-2">
                 <div class="w-16 h-16 bg-zinc-900 border border-zinc-700 rounded-2xl flex items-center justify-center mb-4" :class="logoutPenaltyWarning ? 'text-rose-500' : 'text-[#f26522]'">
                     <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
@@ -5229,7 +5366,7 @@
 
 <!-- Admin Set / Reset Member PIN Modal -->
 <div x-show="showPinResetModal" x-transition.opacity class="fixed inset-0 z-[7000] bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-4 no-print" x-cloak>
-    <div @click.away="closePinResetModal()" class="w-full max-w-md rounded-3xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl overflow-hidden">
+    <div @click.away="closePinResetModal()" class="w-full max-w-md rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl overflow-hidden">
         <div class="h-1.5 w-full bg-gradient-to-r from-[#0f4c81] to-[#f26522]"></div>
         <div class="p-6 space-y-5">
             <div class="flex items-start justify-between gap-3">
