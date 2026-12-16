@@ -264,6 +264,34 @@ window.attendanceApp = () => {
         originalAdminSession: null,
         isImpersonating: false,
         roleAccess: {},
+        roleHierarchy: {},
+
+        getRoleRank(roleName) {
+            if (!roleName) return 999;
+            const map = this.roleHierarchy || {};
+            const explicit = Number(map[roleName]);
+            if (!Number.isNaN(explicit) && explicit > 0) return explicit;
+            const idx = (this.roles || []).findIndex(r => String(r).toLowerCase() === String(roleName).toLowerCase());
+            return idx >= 0 ? idx + 1 : 999;
+        },
+
+        setRoleRank(roleName, rankVal) {
+            if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
+            const parsed = Math.max(1, parseInt(rankVal, 10) || 1);
+            this.roleHierarchy = {
+                ...(this.roleHierarchy || {}),
+                [roleName]: parsed
+            };
+            invalidateMemo();
+            this.upsertConfigCloud('role_hierarchy', this.roleHierarchy);
+        },
+
+        get rankedRoles() {
+            return [...(this.roles || [])].sort((a, b) => {
+                const diff = this.getRoleRank(a) - this.getRoleRank(b);
+                return diff !== 0 ? diff : String(a).localeCompare(String(b));
+            });
+        },
         splitShiftEmps: [],
         weekOffDays: [0, 6],
         receivedWishes: [],
@@ -974,7 +1002,7 @@ window.attendanceApp = () => {
         tempPunches: { in: '', out: '', breaks: [] },
         notification: null,
 
-        newMember: { empId: '', firstName: '', lastName: '', dept: 'General', role: 'Staff', shift: 'General Shift', allowedPL: 0, allowedSL: 0, allowedPerm: 0, doj: '', doe: '', dob: '', captchaEnabled: false },
+        newMember: { empId: '', firstName: '', lastName: '', dept: 'General', role: 'Staff', shift: 'General Shift', managerId: '', managerIds: [], allowedPL: 0, allowedSL: 0, allowedPerm: 0, doj: '', doe: '', dob: '', captchaEnabled: false },
         newLeave: { type: 'a', startDate: '', endDate: '', startTime: '', endTime: '', reason: '' },
 
         statusOptions: [
@@ -1837,6 +1865,7 @@ window.attendanceApp = () => {
                             'split_shift_emps',
                             'week_off_days',
                             'role_access',
+                            'role_hierarchy',
                             'policies_note',
                             'active_broadcast'
                         ]),
@@ -1856,6 +1885,7 @@ window.attendanceApp = () => {
                         if (row.key === 'split_shift_emps') this.splitShiftEmps = row.value || [];
                         if (row.key === 'week_off_days' && Array.isArray(row.value)) this.weekOffDays = row.value;
                         if (row.key === 'role_access') this.roleAccess = row.value || {};
+                        if (row.key === 'role_hierarchy' && row.value && typeof row.value === 'object') this.roleHierarchy = row.value;
                         if (row.key === 'policies_note') { this.policiesNote = row.value || ''; this.policyNoteDraft = this.policiesNote; }
                         if (row.key === 'active_broadcast' && row.value) {
                             this.activeBroadcast = (Date.now() - row.value.timestamp < 86400000) ? row.value : null;
@@ -4415,7 +4445,12 @@ window.attendanceApp = () => {
         startEdit(m) {
             if (!this.hasWriteAccess('members')) return this.showNote("Read-only access for Roster", "error");
             this.isEditing = true;
-            this.newMember = JSON.parse(JSON.stringify(m));
+            const cloned = JSON.parse(JSON.stringify(m));
+            cloned.managerIds = Array.isArray(cloned.managerIds)
+                ? [...new Set(cloned.managerIds.filter(Boolean))]
+                : (cloned.managerId ? [cloned.managerId] : []);
+            cloned.managerId = cloned.managerIds[0] || '';
+            this.newMember = cloned;
             this.isAddingMember = true;
         },
         resetMemberForm() { this.isAddingMember = false; this.isEditing = false; this.newMember = { empId: '', firstName: '', lastName: '', dept: 'General', role: 'Staff', shift: 'General Shift', allowedPL: 0, allowedSL: 0, allowedPerm: 0, doj: '', doe: '', dob: '', captchaEnabled: false }; },
@@ -4833,6 +4868,12 @@ window.attendanceApp = () => {
                 this.roleAccess = { ...this.roleAccess };
                 await this.upsertConfigCloud('role_access', this.roleAccess);
             }
+            if (this.roleHierarchy && this.roleHierarchy[oldName] !== undefined) {
+                this.roleHierarchy[newName] = this.roleHierarchy[oldName];
+                delete this.roleHierarchy[oldName];
+                this.roleHierarchy = { ...this.roleHierarchy };
+                await this.upsertConfigCloud('role_hierarchy', this.roleHierarchy);
+            }
             await this.upsertConfigCloud('roles', this.roles);
 
             const affectedMembers = this.members.filter(m => m.role === oldName);
@@ -4859,6 +4900,12 @@ window.attendanceApp = () => {
                 delete this.roleAccess[role];
                 this.roleAccess = { ...this.roleAccess };
                 this.upsertConfigCloud('role_access', this.roleAccess);
+            }
+            if (this.roleHierarchy && this.roleHierarchy[role] !== undefined) {
+                const nextRanks = { ...this.roleHierarchy };
+                delete nextRanks[role];
+                this.roleHierarchy = nextRanks;
+                this.upsertConfigCloud('role_hierarchy', this.roleHierarchy);
             }
             if (this.editingRole === role) this.cancelEditRole();
             invalidateMemo();
@@ -5373,7 +5420,7 @@ window.attendanceApp = () => {
 
         hasAccess(menuId) {
             if (this.isAdminAuthenticated) return true;
-            if (menuId === 'portal') return true;
+            if (menuId === 'portal' || menuId === 'hrsuite') return true;
             const actor = this.activeAuthSession;
             if (!actor) return false;
 
@@ -5699,19 +5746,51 @@ window.attendanceApp = () => {
             },
 
             // ================= 1. DIRECT MANAGER & ORG CHART =================
-            getManagerName(managerId) {
-                if (!managerId) return 'Top Level';
-                return this.members.find(m => m.id === managerId || m.empId === managerId)?.name || 'Unassigned';
+            normalizeManagerIds(memberOrId) {
+                if (!memberOrId) return [];
+                if (Array.isArray(memberOrId)) return [...new Set(memberOrId.filter(Boolean))];
+                if (typeof memberOrId === 'object') {
+                    if (Array.isArray(memberOrId.managerIds) && memberOrId.managerIds.length) {
+                        return [...new Set(memberOrId.managerIds.filter(Boolean))];
+                    }
+                    return memberOrId.managerId ? [memberOrId.managerId] : [];
+                }
+                return [memberOrId];
+            },
+
+            getManagerNames(memberOrIds) {
+                const ids = this.normalizeManagerIds(memberOrIds);
+                if (!ids.length) return ['Top Level'];
+                return ids.map(id =>
+                    this.members.find(m => m.id === id || m.empId === id)?.name || 'Unassigned'
+                );
+            },
+
+            getManagerName(memberOrIds) {
+                return this.getManagerNames(memberOrIds).join(', ');
             },
 
             getDirectReports(memberId) {
-                return this.members.filter(m => m.managerId === memberId && (!m.doe || m.doe >= this.initialToday));
+                return this.members
+                    .filter(m => (!m.doe || m.doe >= this.initialToday) && this.normalizeManagerIds(m).includes(memberId))
+                    .sort((a, b) => {
+                        const rankDiff = this.getRoleRank(a.role) - this.getRoleRank(b.role);
+                        return rankDiff !== 0 ? rankDiff : String(a.name || '').localeCompare(String(b.name || ''));
+                    });
             },
 
             get orgChartRoots() {
                 const active = this.filteredMembers.filter(m => !m.doe || m.doe >= this.initialToday);
                 const ids = new Set(active.map(m => m.id));
-                return active.filter(m => !m.managerId || !ids.has(m.managerId));
+                return active
+                    .filter(m => {
+                        const mgrs = this.normalizeManagerIds(m);
+                        return mgrs.length === 0 || !mgrs.some(id => ids.has(id));
+                    })
+                    .sort((a, b) => {
+                        const rankDiff = this.getRoleRank(a.role) - this.getRoleRank(b.role);
+                        return rankDiff !== 0 ? rankDiff : String(a.name || '').localeCompare(String(b.name || ''));
+                    });
             },
 
             canReviewMemberRequest(targetMember) {
@@ -5719,7 +5798,11 @@ window.attendanceApp = () => {
                 if (!this.isManagerOrLead) return false;
                 const actor = this.activeAuthSession;
                 if (!actor || !targetMember) return false;
-                if (targetMember.managerId) return targetMember.managerId === actor.id;
+                const actorRank = this.getRoleRank(actor.role);
+                const targetRank = this.getRoleRank(targetMember.role);
+                if (actorRank > targetRank) return false;
+                const mgrs = this.normalizeManagerIds(targetMember);
+                if (mgrs.length > 0) return mgrs.includes(actor.id);
                 return targetMember.dept === actor.dept;
             },
 
@@ -6513,8 +6596,16 @@ window.attendanceApp = () => {
                     });
                 }
                 if (mData) {
-                    const mgrMap = new Map(mData.map(x => [x.id, x.manager_id || '']));
-                    this.members = this.members.map(m => ({ ...m, managerId: mgrMap.get(m.id) || '' }));
+                    const mgrMap = new Map(mData.map(x => {
+                        const parsed = Array.isArray(x.manager_ids)
+                            ? x.manager_ids.filter(Boolean)
+                            : (x.manager_id ? [x.manager_id] : []);
+                        return [x.id, [...new Set(parsed)]];
+                    }));
+                    this.members = this.members.map(m => {
+                        const list = mgrMap.get(m.id) || [];
+                        return { ...m, managerIds: list, managerId: list[0] || '' };
+                    });
                 }
             } catch (e) {
                 logDebug('Extended config pull error:', e);
@@ -6536,15 +6627,27 @@ window.attendanceApp = () => {
         };
 
         app.upsertMemberCloud = async function (m) {
+            const list = this.normalizeManagerIds(m);
+            m.managerIds = list;
+            m.managerId = list[0] || '';
             await orig.upsertMemberCloud.call(this, m);
-            if (m.managerId !== undefined) {
-                try {
-                    const { error } = await this.supabase.from('members').update({ manager_id: m.managerId || null }).eq('id', m.id);
-                    if (error) throw error;
-                } catch (e) {
-                    logDebug('Manager ID update failed:', e);
-                    this.syncError = true;
+            try {
+                const { error } = await this.supabase
+                    .from('members')
+                    .update({ manager_id: list[0] || null, manager_ids: list })
+                    .eq('id', m.id);
+                if (error && error.code === 'PGRST204') {
+                    const { error: fbErr } = await this.supabase
+                        .from('members')
+                        .update({ manager_id: list[0] || null })
+                        .eq('id', m.id);
+                    if (fbErr) throw fbErr;
+                } else if (error) {
+                    throw error;
                 }
+            } catch (e) {
+                logDebug('Manager IDs update failed:', e);
+                this.syncError = true;
             }
         };
 
@@ -6680,11 +6783,13 @@ window.attendanceApp = () => {
 
         app.openNewMemberForm = function () {
             orig.openNewMemberForm.call(this);
+            this.newMember.managerIds = [];
             this.newMember.managerId = '';
         };
 
         app.resetMemberForm = function () {
             orig.resetMemberForm.call(this);
+            this.newMember.managerIds = [];
             this.newMember.managerId = '';
         };
 
@@ -6908,7 +7013,10 @@ window.attendanceApp = () => {
                 } else {
                     this.isAddingMember = true;
                     this.isEditing = true;
-                    this.newMember = { ...m };
+                    const cloned = { ...m };
+                    cloned.managerIds = this.normalizeManagerIds(cloned);
+                    cloned.managerId = cloned.managerIds[0] || '';
+                    this.newMember = cloned;
                 }
                 this.loadProfileForm(m.id);
             },
