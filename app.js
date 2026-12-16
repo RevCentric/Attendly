@@ -6579,11 +6579,12 @@ window.attendanceApp = () => {
                     this.supabase
                         .from('system_config')
                         .select('key, value')
-                        .in('key', ['locked_months', 'trusted_office_ips', 'webhook_config', 'policy_version', 'employee_checklists']),
+                        .in('key', ['locked_months', 'trusted_office_ips', 'webhook_config', 'policy_version', 'employee_checklists', 'member_managers']),
                     this.supabase.from('members').select('id, manager_id')
                 ]);
                 if (cErr) throw cErr;
                 if (mErr) throw mErr;
+                let savedMemberManagers = {};
                 if (cData) {
                     cData.forEach(row => {
                         if (row.key === 'locked_months' && Array.isArray(row.value)) this.lockedMonths = row.value;
@@ -6593,19 +6594,30 @@ window.attendanceApp = () => {
                         if (row.key === 'employee_checklists' && row.value && Object.keys(this.employeeChecklists).length === 0) {
                             this.employeeChecklists = row.value;
                         }
+                        if (row.key === 'member_managers' && row.value && typeof row.value === 'object') {
+                            savedMemberManagers = row.value;
+                        }
                     });
                 }
                 if (mData) {
                     const mgrMap = new Map(mData.map(x => {
-                        const parsed = Array.isArray(x.manager_ids)
-                            ? x.manager_ids.filter(Boolean)
-                            : (x.manager_id ? [x.manager_id] : []);
+                        const fromCfg = Array.isArray(savedMemberManagers[x.id]) ? savedMemberManagers[x.id].filter(Boolean) : [];
+                        const parsed = fromCfg.length > 0
+                            ? fromCfg
+                            : (Array.isArray(x.manager_ids)
+                                ? x.manager_ids.filter(Boolean)
+                                : (x.manager_id ? [x.manager_id] : []));
                         return [x.id, [...new Set(parsed)]];
                     }));
                     this.members = this.members.map(m => {
                         const list = mgrMap.get(m.id) || [];
                         return { ...m, managerIds: list, managerId: list[0] || '' };
                     });
+                    if (this.newMember && this.newMember.id && mgrMap.has(this.newMember.id)) {
+                        const curList = mgrMap.get(this.newMember.id) || [];
+                        this.newMember.managerIds = curList;
+                        this.newMember.managerId = curList[0] || '';
+                    }
                 }
             } catch (e) {
                 logDebug('Extended config pull error:', e);
@@ -6634,17 +6646,24 @@ window.attendanceApp = () => {
             try {
                 const { error } = await this.supabase
                     .from('members')
-                    .update({ manager_id: list[0] || null, manager_ids: list })
+                    .update({ manager_id: list[0] || null })
                     .eq('id', m.id);
-                if (error && error.code === 'PGRST204') {
-                    const { error: fbErr } = await this.supabase
-                        .from('members')
-                        .update({ manager_id: list[0] || null })
-                        .eq('id', m.id);
-                    if (fbErr) throw fbErr;
-                } else if (error) {
-                    throw error;
-                }
+                if (error) throw error;
+
+                // Persist full multi-manager list in system_config (`member_managers`) since `public.members` uses single `manager_id`
+                const { data: existingCfg } = await this.supabase
+                    .from('system_config')
+                    .select('value')
+                    .eq('key', 'member_managers')
+                    .maybeSingle();
+                const currentMap = (existingCfg?.value && typeof existingCfg.value === 'object') ? { ...existingCfg.value } : {};
+                currentMap[m.id] = list;
+                await this.supabase
+                    .from('system_config')
+                    .upsert({ key: 'member_managers', value: currentMap }, { onConflict: 'key' });
+                this.members = this.members.map(item =>
+                    item.id === m.id ? { ...item, managerIds: [...list], managerId: list[0] || '' } : item
+                );
             } catch (e) {
                 logDebug('Manager IDs update failed:', e);
                 this.syncError = true;
