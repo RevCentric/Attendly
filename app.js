@@ -1,3 +1,23 @@
+// Tailwind CSS Runtime Configuration (moved from index.html)
+tailwind.config = {
+    darkMode: 'class',
+    theme: {
+        extend: {
+            fontFamily: {
+                sans: ['Outfit', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+            },
+            colors: {
+                brand: {
+                    navy: '#0f4c81',
+                    navyDark: '#0a365c',
+                    orange: '#f26522',
+                    orangeDark: '#d95318',
+                }
+            }
+        }
+    }
+};
+
 window.attendanceApp = () => {
     let timeDrift = 0;
 
@@ -294,6 +314,38 @@ window.attendanceApp = () => {
         },
         splitShiftEmps: [],
         weekOffDays: [0, 6],
+        leaveExpiryMode: 'year', // 'month' | 'year' (DOJ prorated)
+        permExpiryMode: 'year',  // 'month' | 'year' (DOJ prorated)
+
+        setLeaveExpiryMode(mode) {
+            if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
+            this.leaveExpiryMode = mode === 'month' ? 'month' : 'year';
+            invalidateMemo();
+            this.upsertConfigCloud('leave_expiry_mode', this.leaveExpiryMode);
+            this.showNote(`Leave expiry set to ${this.leaveExpiryMode === 'month' ? 'Monthly' : 'Yearly'} (DOJ prorated)`, 'success');
+        },
+
+        setPermExpiryMode(mode) {
+            if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
+            this.permExpiryMode = mode === 'month' ? 'month' : 'year';
+            invalidateMemo();
+            this.upsertConfigCloud('perm_expiry_mode', this.permExpiryMode);
+            this.showNote(`Permission expiry set to ${this.permExpiryMode === 'month' ? 'Monthly' : 'Yearly'} (DOJ prorated)`, 'success');
+        },
+
+        getMonthsActiveInYear(doj, targetYear, targetMonth1to12) {
+            let monthsActiveThisYear = targetMonth1to12;
+            if (doj) {
+                const dojParts = String(doj).split('-');
+                if (dojParts.length === 3) {
+                    const dojY = parseInt(dojParts[0], 10);
+                    const dojM = parseInt(dojParts[1], 10);
+                    if (dojY === targetYear) monthsActiveThisYear = Math.max(1, targetMonth1to12 - dojM + 1);
+                    else if (dojY > targetYear) monthsActiveThisYear = 0;
+                }
+            }
+            return monthsActiveThisYear;
+        },
         receivedWishes: [],
         systemBroadcastChannel: null,
 
@@ -1867,7 +1919,9 @@ window.attendanceApp = () => {
                             'role_access',
                             'role_hierarchy',
                             'policies_note',
-                            'active_broadcast'
+                            'active_broadcast',
+                            'leave_expiry_mode',
+                            'perm_expiry_mode'
                         ]),
                     this.supabase
                         .from('members')
@@ -1884,6 +1938,8 @@ window.attendanceApp = () => {
                         if (row.key === 'shifts') this.shifts = row.value;
                         if (row.key === 'split_shift_emps') this.splitShiftEmps = row.value || [];
                         if (row.key === 'week_off_days' && Array.isArray(row.value)) this.weekOffDays = row.value;
+                        if (row.key === 'leave_expiry_mode' && (row.value === 'month' || row.value === 'year')) this.leaveExpiryMode = row.value;
+                        if (row.key === 'perm_expiry_mode' && (row.value === 'month' || row.value === 'year')) this.permExpiryMode = row.value;
                         if (row.key === 'role_access') this.roleAccess = row.value || {};
                         if (row.key === 'role_hierarchy' && row.value && typeof row.value === 'object') this.roleHierarchy = row.value;
                         if (row.key === 'policies_note') { this.policiesNote = row.value || ''; this.policyNoteDraft = this.policiesNote; }
@@ -3401,7 +3457,8 @@ window.attendanceApp = () => {
             return memoizeFrame('individualStats', [
                 this.userSession?.id, this.members, this.calYear, this.calMonth,
                 this.shifts, this.attendanceData, this.punchLogs,
-                this.userExceptionHistory, this.holidayList
+                this.userExceptionHistory, this.holidayList,
+                this.leaveExpiryMode, this.permExpiryMode
             ], () => {
                 const user = this.members.find(m => m.id === this.userSession.id) || this.userSession;
 
@@ -3539,35 +3596,33 @@ window.attendanceApp = () => {
                     }
                 }
 
-                let monthsActiveThisYear = calM;
-                if (user.doj) {
-                    const dojParts = user.doj.split('-');
-                    if (dojParts.length === 3) {
-                        const dojY = parseInt(dojParts[0], 10);
-                        const dojM = parseInt(dojParts[1], 10);
-                        if (dojY === calY) monthsActiveThisYear = Math.max(1, calM - dojM + 1);
-                        else if (dojY > calY) monthsActiveThisYear = 0;
-                    }
-                }
+                const monthsActiveThisYear = this.getMonthsActiveInYear(user.doj, calY, calM);
 
                 const totalYearlyLeaves = (user.allowedPL || 0) + (user.allowedSL || 0);
                 const limitPerMonth = totalYearlyLeaves / 12;
                 const proratedLimitYTD = limitPerMonth * monthsActiveThisYear;
-                const remainingYTD = proratedLimitYTD + ytd.co - ytd.lv;
+                const isMonthlyLeave = this.leaveExpiryMode === 'month';
+                const leaveQuota = isMonthlyLeave ? limitPerMonth : proratedLimitYTD;
+                const leaveUsed = isMonthlyLeave ? mtd.lv : ytd.lv;
+                const leaveCo = isMonthlyLeave ? mtd.co : ytd.co;
+                const remainingYTD = leaveQuota + leaveCo - leaveUsed;
 
-                const netUsedLeaves = Math.max(0, ytd.lv - ytd.co);
+                const netUsedLeaves = Math.max(0, leaveUsed - leaveCo);
                 let leaveMonthUtilizedNum = limitPerMonth > 0 ? Math.ceil(netUsedLeaves / limitPerMonth) : 0;
                 if (leaveMonthUtilizedNum > 12) leaveMonthUtilizedNum = 12;
                 const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
                 const leaveMonthStr = leaveMonthUtilizedNum > 0 ? monthNames[leaveMonthUtilizedNum - 1] : "N/A";
-                const potentialLeaveLOP = Math.max(0, netUsedLeaves - proratedLimitYTD);
+                const potentialLeaveLOP = Math.max(0, netUsedLeaves - leaveQuota);
 
                 const permLimitPerMonth = user.allowedPerm || 0;
                 const proratedPermLimitYTD = permLimitPerMonth * monthsActiveThisYear;
-                let permMonthUtilizedNum = permLimitPerMonth > 0 ? Math.ceil(ytd.prm / permLimitPerMonth) : 0;
+                const isMonthlyPerm = this.permExpiryMode === 'month';
+                const permQuota = isMonthlyPerm ? permLimitPerMonth : proratedPermLimitYTD;
+                const permUsed = isMonthlyPerm ? mtd.prmHrs : ytd.prm;
+                let permMonthUtilizedNum = permLimitPerMonth > 0 ? Math.ceil(permUsed / permLimitPerMonth) : 0;
                 if (permMonthUtilizedNum > 12) permMonthUtilizedNum = 12;
                 const permMonthStr = permMonthUtilizedNum > 0 ? monthNames[permMonthUtilizedNum - 1] : "N/A";
-                const potentialPermLOP = Math.max(0, ytd.prm - proratedPermLimitYTD);
+                const potentialPermLOP = Math.max(0, permUsed - permQuota);
 
                 return {
                     ...stats,
@@ -3585,16 +3640,16 @@ window.attendanceApp = () => {
                         slAllowed: user.allowedSL || 0,
                         coEarned: ytd.co,
                         monthlyLeaveLimit: Number(limitPerMonth.toFixed(2)),
-                        proratedLeaveLimitYTD: Number(proratedLimitYTD.toFixed(2)),
-                        leaveQuotaYTD: Number(proratedLimitYTD.toFixed(2)),
-                        permQuotaYTD: proratedPermLimitYTD,
+                        proratedLeaveLimitYTD: Number(leaveQuota.toFixed(2)),
+                        leaveQuotaYTD: Number(leaveQuota.toFixed(2)),
+                        permQuotaYTD: permQuota,
 
                         usedLeavesMTD: mtd.lv,
-                        usedLeavesYTD: ytd.lv,
+                        usedLeavesYTD: leaveUsed,
                         remainingLeavesYTD: Number(remainingYTD.toFixed(2)),
 
-                        prmAvailYTD: proratedPermLimitYTD - ytd.prm,
-                        prmUsedYTD: ytd.prm,
+                        prmAvailYTD: permQuota - permUsed,
+                        prmUsedYTD: permUsed,
                         lopYTD: ytd.lop,
 
                         leaveMonthUtilized: leaveMonthStr,
@@ -8727,12 +8782,22 @@ window.attendanceApp = () => {
                 }, 'insert');
 
                 this.swapForm = { targetId: '', swapDate: '', reason: '' };
-                if (saved) this.showNote('Shift swap request sent for manager approval', 'success');
+                if (saved) {
+                    if (this.webhookConfig?.enabled && this.webhookConfig?.notifyLeaves) {
+                        this.sendWebhookAlert('Shift Swap Request', `${rec.requesterName} requested to swap shifts with ${rec.targetName} on ${rec.swapDate}. Reason: ${rec.reason}`);
+                    }
+                    this.showNote('Shift swap request sent to teammate & manager', 'success');
+                }
             },
 
             get pendingShiftSwaps() {
                 if (!this.hasHRHubAdminAccess() && !this.hasWriteAccess('record') && !this.hasWriteAccess('members')) return [];
                 return this.shiftSwaps.filter(s => s.status === 'pending' && this.canReviewMemberRequest(this.resolveMember(s.requesterId)));
+            },
+
+            get pendingIncomingShiftSwaps() {
+                if (!this.userSession) return [];
+                return (this.shiftSwaps || []).filter(s => s.status === 'pending' && s.targetId === this.userSession.id);
             },
 
             async reviewShiftSwap(id, newStatus) {
@@ -8802,7 +8867,7 @@ window.attendanceApp = () => {
                     : '';
 
                 return `
-                    <div style="width: 720px; margin: 0 auto; border: 1.5px solid #cbd5e1; border-radius: 14px; overflow: hidden; background: #ffffff; color: #0f172a; font-family: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;">
+                    <div style="width: 100%; max-width: 720px; margin: 0 auto; border: 1.5px solid #cbd5e1; border-radius: 14px; overflow: hidden; background: #ffffff; color: #0f172a; font-family: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;">
                         <div style="height: 6px; background: linear-gradient(90deg, #0f4c81 0%, #f26522 100%);"></div>
 
                         <div style="padding: 20px 24px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; background: #f8fafc;">
@@ -9293,6 +9358,7 @@ ${markup}
                 if (this.hasHRHubAdminAccess() || this.hasWriteAccess('members')) {
                     extra += (this.unreturnedExitedAssets || []).length;
                 }
+                extra += (this.pendingIncomingShiftSwaps || []).length;
                 return baseCount + extra;
             }
         });

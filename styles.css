@@ -453,12 +453,96 @@ table tbody tr:hover {
 }
 
 @media print {
+    @page { size: A4 portrait; margin: 10mm; }
     .no-print { display: none !important; }
     .rip-card, .rc-card { box-shadow: none !important; border-color: #cbd5e1 !important; }
+    table, tr, section { break-inside: avoid; page-break-inside: avoid; }
 }
 
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+    }
+}
+
+/* ==================== INDEX BASE & LAYOUT STYLES ==================== */
+[x-cloak] { display: none !important; }
+*, *::before, *::after, html, body, input, select, textarea, button, code, pre, kbd, samp {
+    font-family: 'Outfit', ui-sans-serif, system-ui, sans-serif !important;
+    text-transform: uppercase !important;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+input::placeholder, textarea::placeholder {
+    text-transform: uppercase !important;
+}
+.font-mono {
+    font-variant-numeric: tabular-nums !important;
+}
+@keyframes shake {
+    0%, 100% { transform: translateX(0); }
+    25% { transform: translateX(-5px); }
+    75% { transform: translateX(5px); }
+}
+.animate-shake { animation: shake 0.2s ease-in-out 0s 2; }
+.app-surface {
+    background-image:
+        radial-gradient(at 0% 0%, rgba(15, 76, 129, 0.07) 0px, transparent 48%),
+        radial-gradient(at 100% 0%, rgba(242, 101, 34, 0.06) 0px, transparent 45%);
+}
+.dark .app-surface {
+    background-image:
+        radial-gradient(at 0% 0%, rgba(15, 76, 129, 0.16) 0px, transparent 50%),
+        radial-gradient(at 100% 0%, rgba(242, 101, 34, 0.10) 0px, transparent 45%);
+}
+.custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
+.custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+.custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 9999px; }
+.custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 0.55); }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+.rc-card {
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 2px 6px rgba(9, 15, 29, 0.08), 0 1px 2px rgba(9, 15, 29, 0.05);
+}
+.dark .rc-card {
+    background: #0e1525;
+    border-color: #24324d;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+}
+.panel-glow { transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease; }
+.panel-glow:hover { transform: translateY(-2px); border-color: #94a3b8; box-shadow: 0 12px 26px -8px rgba(10, 46, 87, 0.20); }
+.anniversary-glow { box-shadow: 0 16px 40px -12px rgba(16, 185, 129, 0.32); }
+.rc-timeline-track { position: relative; height: 7px; border-radius: 9999px; background: rgba(148, 163, 184, 0.25); overflow: hidden; }
+.dark .rc-timeline-track { background: rgba(63, 63, 70, 0.65); }
+
+/* ==================== CYCLE SUMMARY OPTIMIZATION ==================== */
+#cycle-summary-strip { align-items: stretch; }
+#cycle-summary-strip > div { min-width: 0; }
+@media (min-width: 1280px) { #cycle-summary-strip { gap: 12px; } }
+
+/* ==================== LOGIN EXPERIENCE RESPONSIVE & MOTION ==================== */
+@keyframes loginFloat {
+    0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+    50% { transform: translate3d(10px, -14px, 0) scale(1.04); }
+}
+
+@media (max-width: 1023px) {
+    .login-experience { min-height: auto; }
+    .login-orb-one { width: 220px; height: 220px; right: -70px; top: -70px; }
+    .login-orb-two { width: 180px; height: 180px; }
+}
+
+@media (max-width: 480px) {
+    .login-shell { border-radius: 1.5rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .login-experience *,
+    .login-experience *::before,
+    .login-experience *::after {
         animation-duration: 0.01ms !important;
         transition-duration: 0.01ms !important;
     }

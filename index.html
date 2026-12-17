@@ -42,65 +42,8 @@
     <script defer src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js"></script>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
-    <style>
-        [x-cloak] { display: none !important; }
-        *, *::before, *::after, html, body, input, select, textarea, button, code, pre, kbd, samp {
-            font-family: 'Outfit', ui-sans-serif, system-ui, sans-serif !important;
-            text-transform: uppercase !important;
-            -webkit-font-smoothing: antialiased;
-            -moz-osx-font-smoothing: grayscale;
-        }
-        input::placeholder, textarea::placeholder {
-            text-transform: uppercase !important;
-        }
-        .font-mono {
-            font-variant-numeric: tabular-nums !important;
-        }
-        @keyframes shake {
-            0%, 100% { transform: translateX(0); }
-            25% { transform: translateX(-5px); }
-            75% { transform: translateX(5px); }
-        }
-        .animate-shake { animation: shake 0.2s ease-in-out 0s 2; }
-        .app-surface {
-            background-image:
-                radial-gradient(at 0% 0%, rgba(15, 76, 129, 0.07) 0px, transparent 48%),
-                radial-gradient(at 100% 0%, rgba(242, 101, 34, 0.06) 0px, transparent 45%);
-        }
-        .dark .app-surface {
-            background-image:
-                radial-gradient(at 0% 0%, rgba(15, 76, 129, 0.16) 0px, transparent 50%),
-                radial-gradient(at 100% 0%, rgba(242, 101, 34, 0.10) 0px, transparent 45%);
-        }
-        .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
-        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
-        .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 9999px; }
-        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 0.55); }
-        .no-scrollbar::-webkit-scrollbar { display: none; }
-        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-        .rc-card {
-            background: #ffffff;
-            border: 1px solid #cbd5e1;
-            box-shadow: 0 2px 6px rgba(9, 15, 29, 0.08), 0 1px 2px rgba(9, 15, 29, 0.05);
-        }
-        .dark .rc-card {
-            background: #0e1525;
-            border-color: #24324d;
-            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
-        }
-        .panel-glow { transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease; }
-        .panel-glow:hover { transform: translateY(-2px); border-color: #94a3b8; box-shadow: 0 12px 26px -8px rgba(10, 46, 87, 0.20); }
-        .anniversary-glow { box-shadow: 0 16px 40px -12px rgba(16, 185, 129, 0.32); }
-        .rc-timeline-track { position: relative; height: 7px; border-radius: 9999px; background: rgba(148, 163, 184, 0.25); overflow: hidden; }
-        .dark .rc-timeline-track { background: rgba(63, 63, 70, 0.65); }
-    </style>
 
     <link rel="stylesheet" href="styles.css">
-    <style id="cycle-summary-optimization">
-        #cycle-summary-strip { align-items: stretch; }
-        #cycle-summary-strip > div { min-width: 0; }
-        @media (min-width: 1280px) { #cycle-summary-strip { gap: 12px; } }
-    </style>
 </head>
 
 <body :class="theme === 'dark' ? 'dark bg-[#070b14] text-slate-100' : 'bg-[#eef2f7] text-slate-950'"
@@ -282,7 +225,7 @@
 <!-- Main Application Shell with Unified Slide-Over Left Drawer -->
 <div x-data="{
         navDrawerOpen: false,
-        openMenus: { portal: true, hrsuite: true, members: false, summary: false, master: false },
+        openMenus: { portal: false, hrsuite: false, members: false, summary: false, master: false },
         toggleSubmenu(id) {
             this.openMenus[id] = !this.openMenus[id];
         },
@@ -376,7 +319,7 @@
                     <!-- Main Menu Item Row -->
                     <div class="flex items-center gap-1">
                         <button type="button"
-                                @click="view = item.id; resetMemberForm(); if(getSubmenus(item.id).length > 0) openMenus[item.id] = true; navDrawerOpen = false;"
+                                @click="view = item.id; resetMemberForm(); navDrawerOpen = false;"
                                 :class="view === item.id ? 'rc-sidebar-item-active' : 'rc-sidebar-item'"
                                 class="flex-1 h-10 px-3 rounded-xl flex items-center gap-3 min-w-0 group">
                             <span x-html="item.icon"
@@ -423,150 +366,6 @@
             </template>
         </nav>
 
-        <!-- Bottom Sidebar Controls: Alerts, Preferences & Account Menu -->
-        <div class="rc-sidebar-footer shrink-0 p-3 space-y-1.5 border-t border-white/10">
-
-            <!-- Inbox Alerts Trigger -->
-            <button x-show="totalInboxAlerts > 0"
-                    type="button"
-                    @click="showNotifications = !showNotifications; navDrawerOpen = false;"
-                    class="rc-sidebar-card w-full h-10 px-3 rounded-xl flex items-center justify-between gap-2.5">
-                <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="relative flex items-center justify-center shrink-0 text-orange-300">
-                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4">
-                            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
-                            <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
-                        </svg>
-                        <span class="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-rose-500 animate-ping"></span>
-                    </span>
-                    <span class="text-[10px] font-extrabold tracking-wider text-white truncate">INBOX ALERTS</span>
-                </div>
-                <span x-text="totalInboxAlerts"
-                      class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[9px] font-black tabular-nums shrink-0"></span>
-            </button>
-
-            <!-- User Profile & Utilities Submenu -->
-            <div class="relative" x-data="{ showUserDropdown: false }">
-                <button type="button"
-                        @click="showUserDropdown = !showUserDropdown"
-                        @click.away="showUserDropdown = false"
-                        class="rc-sidebar-card w-full py-2 px-2.5 rounded-xl flex items-center justify-between gap-2.5">
-                    <div class="flex items-center gap-2.5 min-w-0">
-                        <div class="p-0.5 rounded-full bg-gradient-to-br from-sky-400 to-[#f26522] shrink-0">
-                            <img :src="`https://api.dicebear.com/7.x/adventurer/svg?seed=${(userSession?.id || 'admin')}-${initialToday}`"
-                                 alt="User Profile"
-                                 decoding="async"
-                                 class="w-8 h-8 rounded-full bg-[#09274a] object-cover border border-white/30" />
-                        </div>
-                        <div class="min-w-0 text-left">
-                            <p class="text-[11px] font-extrabold text-white truncate" x-text="userSession?.name || 'Master Admin'"></p>
-                            <p class="text-[9px] font-semibold text-blue-200/75 truncate" x-text="userSession?.role || 'Administrator'"></p>
-                        </div>
-                    </div>
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
-                         class="text-blue-200/75 shrink-0 transition-transform" :class="showUserDropdown ? 'rotate-180' : ''">
-                        <polyline points="18 15 12 9 6 15"/>
-                    </svg>
-                </button>
-
-                <!-- Popover Account & Quick Actions Menu -->
-                <div x-show="showUserDropdown"
-                     x-transition:enter="transition ease-out duration-200"
-                     x-transition:enter-start="opacity-0 translate-y-2 scale-95"
-                     x-transition:enter-end="opacity-100 translate-y-0 scale-100"
-                     x-transition:leave="transition ease-in duration-150"
-                     x-transition:leave-start="opacity-100 translate-y-0 scale-100"
-                     x-transition:leave-end="opacity-0 translate-y-2 scale-95"
-                     class="absolute bottom-full left-0 mb-2 p-2 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-2xl border border-slate-200 dark:border-zinc-800 rounded-2xl z-50 w-[245px] max-w-[calc(100vw-2rem)] shadow-2xl origin-bottom-left"
-                     x-cloak>
-                    <div class="flex flex-col gap-1">
-                        <div x-show="userSession" class="px-3.5 py-2 border-b border-slate-200/70 dark:border-zinc-800 mb-0.5">
-                            <p class="text-xs font-extrabold text-slate-900 dark:text-white truncate" x-text="userSession?.name || 'Master Admin'"></p>
-                            <p class="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 truncate" x-text="(userSession?.role || 'Administrator') + (userSession?.dept ? ' · ' + userSession.dept : '')"></p>
-                            <p class="text-[9px] font-semibold text-slate-400 truncate" x-text="'Reports to: ' + getManagerName(userSession)"></p>
-                        </div>
-
-                        <button @click="showPoliciesModal = true; showUserDropdown = false; navDrawerOpen = false;" class="w-full py-2.5 hover:bg-blue-50 dark:hover:bg-blue-500/10 text-slate-700 hover:text-[#0f4c81] dark:text-zinc-200 dark:hover:text-blue-300 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center justify-between gap-2 px-3.5">
-                            <span class="flex items-center gap-3">
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 3h9l5 5v13H6z"/><path d="M14 3v6h6M9 13h8M9 17h8"/></svg>
-                                Policies
-                            </span>
-                            <span x-show="userSession && !hasAcknowledgedPolicy" class="px-1.5 py-0.5 rounded-full bg-[#f26522] text-white text-[9px] font-extrabold">Sign</span>
-                        </button>
-
-                        <div class="h-px w-full bg-slate-200/80 dark:bg-zinc-800 my-0.5"></div>
-
-                        <button type="button" @click="toggleTheme()" role="switch" :aria-checked="theme === 'dark'"
-                                class="w-full py-2.5 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center justify-between px-3.5">
-                            <div class="flex items-center gap-3">
-                                <svg x-show="theme === 'light'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-                                <svg x-show="theme === 'dark'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" class="text-amber-400"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-                                <span>Dark Mode</span>
-                            </div>
-                            <div class="w-6 h-3.5 rounded-full relative transition-colors" :class="theme === 'dark' ? 'bg-[#0f4c81]' : 'bg-slate-300 dark:bg-zinc-700'">
-                                <div class="absolute top-0.5 left-0.5 w-2.5 h-2.5 rounded-full bg-white transition-transform" :class="theme === 'dark' ? 'translate-x-2.5' : ''"></div>
-                            </div>
-                        </button>
-
-                        <button type="button" @click="togglePortalCharts()" role="switch" :aria-checked="showPortalCharts"
-                                class="w-full py-2.5 hover:bg-orange-50 dark:hover:bg-orange-500/10 text-slate-700 dark:text-zinc-300 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center justify-between px-3.5"
-                                :class="showPortalCharts ? 'text-[#f26522] dark:text-orange-400' : ''">
-                            <div class="flex items-center gap-3">
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-                                <span>Portal Charts</span>
-                            </div>
-                            <div class="w-6 h-3.5 rounded-full relative transition-colors" :class="showPortalCharts ? 'bg-[#f26522]' : 'bg-slate-300 dark:bg-zinc-700'">
-                                <div class="absolute top-0.5 left-0.5 w-2.5 h-2.5 rounded-full bg-white transition-transform" :class="showPortalCharts ? 'translate-x-2.5' : ''"></div>
-                            </div>
-                        </button>
-
-                        <template x-if="userSession">
-                            <div class="flex flex-col gap-1">
-                                <button x-show="hasWriteAccess('members')" @click="toggleMemberVerification(userSession?.id); showUserDropdown = false;"
-                                        class="w-full py-2.5 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center justify-between px-3.5"
-                                        :class="userSession?.captchaEnabled ? 'text-emerald-600 dark:text-emerald-400' : ''">
-                                    <div class="flex items-center gap-3">
-                                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4" x-show="userSession?.captchaEnabled"/></svg>
-                                        Verification
-                                    </div>
-                                    <div class="w-6 h-3.5 rounded-full relative transition-colors" :class="userSession?.captchaEnabled ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-zinc-700'">
-                                        <div class="absolute top-0.5 left-0.5 w-2.5 h-2.5 rounded-full bg-white transition-transform" :class="userSession?.captchaEnabled ? 'translate-x-2.5' : ''"></div>
-                                    </div>
-                                </button>
-
-                                <button x-show="hasWriteAccess('members')" @click="toggleSplitShiftAccess(userSession?.id); showUserDropdown = false;"
-                                        class="w-full py-2.5 hover:bg-cyan-50 dark:hover:bg-cyan-500/10 text-slate-700 dark:text-zinc-300 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center justify-between px-3.5">
-                                    <div class="flex items-center gap-3">
-                                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2zM22 6v12a2 2 0 0 1-2 2h-2V4h2a2 2 0 0 1 2 2z"/></svg>
-                                        <span>Split Shift</span>
-                                    </div>
-                                    <div class="w-6 h-3.5 rounded-full relative transition-colors" :class="(splitShiftEmps || []).includes(userSession?.id) ? 'bg-cyan-500' : 'bg-slate-300 dark:bg-zinc-700'">
-                                        <div class="absolute top-0.5 left-0.5 w-2.5 h-2.5 rounded-full bg-white transition-transform" :class="(splitShiftEmps || []).includes(userSession?.id) ? 'translate-x-2.5' : ''"></div>
-                                    </div>
-                                </button>
-
-                                <div class="h-px w-full bg-slate-200/80 dark:bg-zinc-800 my-0.5"></div>
-
-                                <button x-show="isImpersonating" @click="closeStaffView(); showUserDropdown = false; navDrawerOpen = false;" class="w-full py-2.5 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 text-slate-700 hover:text-emerald-600 dark:text-zinc-300 dark:hover:text-emerald-400 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center gap-3 px-3.5">
-                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M18 6L6 18M6 6l12 12"/></svg>
-                                    Close Staff View
-                                </button>
-
-                                <button x-show="!isImpersonating" @click="initiateLogout(); showUserDropdown = false; navDrawerOpen = false;" class="w-full py-2.5 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-slate-700 hover:text-rose-600 dark:text-zinc-300 dark:hover:text-rose-400 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center gap-3 px-3.5">
-                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-                                    Punch Out
-                                </button>
-                            </div>
-                        </template>
-
-                        <button @click="killSession(); showUserDropdown = false; navDrawerOpen = false;" class="w-full py-2.5 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-slate-700 hover:text-rose-600 dark:text-zinc-300 dark:hover:text-rose-400 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center gap-3 px-3.5">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                            Exit Portal
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </div>
     </aside>
 
     <main class="flex-1 min-h-0 flex flex-col overflow-hidden relative">
@@ -601,22 +400,147 @@
                         Self-Service
                     </span>
                 </div>
-                <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full md:w-auto" x-show="view !== 'portal' && view !== 'master' && isManagerOrLead">
-                    <div class="relative w-full sm:w-[250px] group">
-                        <svg class="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-blue-200/75 group-focus-within:text-[#f26522] pointer-events-none transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M6 21v-1a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v1"/></svg>
-                        <select x-model="filterName" @change="handleNameFilterChange()" class="w-full h-10 pl-10 pr-9 bg-white/10 hover:bg-white/15 focus:bg-slate-900 border border-white/20 focus:border-[#f26522] rounded-xl text-xs font-bold text-white outline-none appearance-none cursor-pointer transition-all">
-                            <option value="" class="text-slate-900 bg-white">All Personnel</option>
-                            <template x-for="m in availablePersonnelOptions" :key="m.id"><option :value="m.id" x-text="m.name" class="text-slate-900 bg-white"></option></template>
-                        </select>
-                        <svg class="absolute right-3.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-blue-200/80 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-                    </div>
-                    <div class="relative w-full sm:w-[210px] group" x-show="isSuperUser">
-                        <svg class="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-blue-200/75 group-focus-within:text-[#f26522] pointer-events-none transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                        <select x-model="filterDept" @change="filterName = ''" class="w-full h-10 pl-10 pr-9 bg-white/10 hover:bg-white/15 focus:bg-slate-900 border border-white/20 focus:border-[#f26522] rounded-xl text-xs font-bold text-white outline-none appearance-none cursor-pointer transition-all">
-                            <option value="" class="text-slate-900 bg-white">All Departments</option>
-                            <template x-for="d in departments" :key="d"><option :value="d" x-text="d" class="text-slate-900 bg-white"></option></template>
-                        </select>
-                        <svg class="absolute right-3.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-blue-200/80 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+
+
+                <!-- Entire Moved Section (Inbox Alerts + User Profile Dropdown Card) at Extreme Right of Header -->
+                <div x-show="userSession || isAdminAuthenticated"
+                     class="flex items-center gap-2 ml-auto shrink-0">
+
+                    <!-- Inbox Alerts Trigger (Icon Only) -->
+                    <button x-show="totalInboxAlerts > 0"
+                            type="button"
+                            @click="showNotifications = !showNotifications"
+                            aria-label="Inbox Alerts"
+                            title="Inbox Alerts"
+                            class="relative w-10 h-10 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-center text-white transition shrink-0">
+                        <span class="relative flex items-center justify-center text-orange-300">
+                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4">
+                                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
+                                <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+                            </svg>
+                        </span>
+                        <span x-text="totalInboxAlerts"
+                              class="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-black tabular-nums flex items-center justify-center ring-2 ring-[#09274a]"></span>
+                    </button>
+
+                    <!-- User Profile Card & Utilities Dropdown -->
+                    <div class="relative" x-data="{ showUserDropdown: false }">
+                        <button type="button"
+                                @click="showUserDropdown = !showUserDropdown"
+                                @click.away="showUserDropdown = false"
+                                class="h-10 py-1.5 px-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 flex items-center gap-2.5 text-white transition shrink-0">
+                            <div class="p-0.5 rounded-full bg-gradient-to-br from-sky-400 to-[#f26522] shrink-0">
+                                <img :src="`https://api.dicebear.com/7.x/adventurer/svg?seed=${(userSession?.id || 'admin')}-${initialToday}`"
+                                     alt="User Profile"
+                                     decoding="async"
+                                     class="w-7 h-7 rounded-full bg-[#09274a] object-cover border border-white/30" />
+                            </div>
+                            <div class="hidden sm:block min-w-0 text-left leading-tight">
+                                <p class="text-[11px] font-extrabold text-white truncate max-w-[160px]" x-text="userSession?.name || 'Master Admin'"></p>
+                                <p class="text-[9px] font-semibold text-blue-200/80 truncate max-w-[160px]" x-text="userSession?.role || 'Administrator'"></p>
+                            </div>
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
+                                 class="text-blue-200/80 shrink-0 transition-transform" :class="showUserDropdown ? 'rotate-180' : ''">
+                                <polyline points="6 9 12 15 18 9"/>
+                            </svg>
+                        </button>
+
+                        <!-- Popover Account & Quick Actions Menu -->
+                        <div x-show="showUserDropdown"
+                             x-transition:enter="transition ease-out duration-200"
+                             x-transition:enter-start="opacity-0 -translate-y-2 scale-95"
+                             x-transition:enter-end="opacity-100 translate-y-0 scale-100"
+                             x-transition:leave="transition ease-in duration-150"
+                             x-transition:leave-start="opacity-100 translate-y-0 scale-100"
+                             x-transition:leave-end="opacity-0 -translate-y-2 scale-95"
+                             class="absolute top-full right-0 mt-2 p-2 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-2xl border border-slate-200 dark:border-zinc-800 rounded-2xl z-[5000] w-[245px] max-w-[calc(100vw-2rem)] shadow-2xl origin-top-right text-slate-800 dark:text-zinc-200"
+                             x-cloak>
+                            <div class="flex flex-col gap-1">
+                                <div x-show="userSession" class="px-3.5 py-2 border-b border-slate-200/70 dark:border-zinc-800 mb-0.5">
+                                    <p class="text-xs font-extrabold text-slate-900 dark:text-white truncate" x-text="userSession?.name || 'Master Admin'"></p>
+                                    <p class="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 truncate" x-text="(userSession?.role || 'Administrator') + (userSession?.dept ? ' · ' + userSession.dept : '')"></p>
+                                    <p class="text-[9px] font-semibold text-slate-400 truncate" x-text="'Reports to: ' + getManagerName(userSession)"></p>
+                                </div>
+
+                                <button @click="showPoliciesModal = true; showUserDropdown = false; navDrawerOpen = false;" class="w-full py-2.5 hover:bg-blue-50 dark:hover:bg-blue-500/10 text-slate-700 hover:text-[#0f4c81] dark:text-zinc-200 dark:hover:text-blue-300 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center justify-between gap-2 px-3.5">
+                                    <span class="flex items-center gap-3">
+                                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 3h9l5 5v13H6z"/><path d="M14 3v6h6M9 13h8M9 17h8"/></svg>
+                                        Policies
+                                    </span>
+                                    <span x-show="userSession && !hasAcknowledgedPolicy" class="px-1.5 py-0.5 rounded-full bg-[#f26522] text-white text-[9px] font-extrabold">Sign</span>
+                                </button>
+
+                                <div class="h-px w-full bg-slate-200/80 dark:bg-zinc-800 my-0.5"></div>
+
+                                <button type="button" @click="toggleTheme()" role="switch" :aria-checked="theme === 'dark'"
+                                        class="w-full py-2.5 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center justify-between px-3.5">
+                                    <div class="flex items-center gap-3">
+                                        <svg x-show="theme === 'light'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                                        <svg x-show="theme === 'dark'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" class="text-amber-400"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+                                        <span>Dark Mode</span>
+                                    </div>
+                                    <div class="w-6 h-3.5 rounded-full relative transition-colors" :class="theme === 'dark' ? 'bg-[#0f4c81]' : 'bg-slate-300 dark:bg-zinc-700'">
+                                        <div class="absolute top-0.5 left-0.5 w-2.5 h-2.5 rounded-full bg-white transition-transform" :class="theme === 'dark' ? 'translate-x-2.5' : ''"></div>
+                                    </div>
+                                </button>
+
+                                <button type="button" @click="togglePortalCharts()" role="switch" :aria-checked="showPortalCharts"
+                                        class="w-full py-2.5 hover:bg-orange-50 dark:hover:bg-orange-500/10 text-slate-700 dark:text-zinc-300 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center justify-between px-3.5"
+                                        :class="showPortalCharts ? 'text-[#f26522] dark:text-orange-400' : ''">
+                                    <div class="flex items-center gap-3">
+                                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                                        <span>Portal Charts</span>
+                                    </div>
+                                    <div class="w-6 h-3.5 rounded-full relative transition-colors" :class="showPortalCharts ? 'bg-[#f26522]' : 'bg-slate-300 dark:bg-zinc-700'">
+                                        <div class="absolute top-0.5 left-0.5 w-2.5 h-2.5 rounded-full bg-white transition-transform" :class="showPortalCharts ? 'translate-x-2.5' : ''"></div>
+                                    </div>
+                                </button>
+
+                                <template x-if="userSession">
+                                    <div class="flex flex-col gap-1">
+                                        <button x-show="hasWriteAccess('members')" @click="toggleMemberVerification(userSession?.id); showUserDropdown = false;"
+                                                class="w-full py-2.5 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center justify-between px-3.5"
+                                                :class="userSession?.captchaEnabled ? 'text-emerald-600 dark:text-emerald-400' : ''">
+                                            <div class="flex items-center gap-3">
+                                                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4" x-show="userSession?.captchaEnabled"/></svg>
+                                                Verification
+                                            </div>
+                                            <div class="w-6 h-3.5 rounded-full relative transition-colors" :class="userSession?.captchaEnabled ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-zinc-700'">
+                                                <div class="absolute top-0.5 left-0.5 w-2.5 h-2.5 rounded-full bg-white transition-transform" :class="userSession?.captchaEnabled ? 'translate-x-2.5' : ''"></div>
+                                            </div>
+                                        </button>
+
+                                        <button x-show="hasWriteAccess('members')" @click="toggleSplitShiftAccess(userSession?.id); showUserDropdown = false;"
+                                                class="w-full py-2.5 hover:bg-cyan-50 dark:hover:bg-cyan-500/10 text-slate-700 dark:text-zinc-300 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center justify-between px-3.5">
+                                            <div class="flex items-center gap-3">
+                                                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2zM22 6v12a2 2 0 0 1-2 2h-2V4h2a2 2 0 0 1 2 2z"/></svg>
+                                                <span>Split Shift</span>
+                                            </div>
+                                            <div class="w-6 h-3.5 rounded-full relative transition-colors" :class="(splitShiftEmps || []).includes(userSession?.id) ? 'bg-cyan-500' : 'bg-slate-300 dark:bg-zinc-700'">
+                                                <div class="absolute top-0.5 left-0.5 w-2.5 h-2.5 rounded-full bg-white transition-transform" :class="(splitShiftEmps || []).includes(userSession?.id) ? 'translate-x-2.5' : ''"></div>
+                                            </div>
+                                        </button>
+
+                                        <div class="h-px w-full bg-slate-200/80 dark:bg-zinc-800 my-0.5"></div>
+
+                                        <button x-show="isImpersonating" @click="closeStaffView(); showUserDropdown = false; navDrawerOpen = false;" class="w-full py-2.5 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 text-slate-700 hover:text-emerald-600 dark:text-zinc-300 dark:hover:text-emerald-400 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center gap-3 px-3.5">
+                                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                                            Close Staff View
+                                        </button>
+
+                                        <button x-show="!isImpersonating" @click="initiateLogout(); showUserDropdown = false; navDrawerOpen = false;" class="w-full py-2.5 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-slate-700 hover:text-rose-600 dark:text-zinc-300 dark:hover:text-rose-400 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center gap-3 px-3.5">
+                                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                                            Punch Out
+                                        </button>
+                                    </div>
+                                </template>
+
+                                <button @click="killSession(); showUserDropdown = false; navDrawerOpen = false;" class="w-full py-2.5 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-slate-700 hover:text-rose-600 dark:text-zinc-300 dark:hover:text-rose-400 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center gap-3 px-3.5">
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                                    Exit Portal
+                                </button>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -970,58 +894,6 @@
                     </div>
                 </div>
 
-                <style id="login-experience-design">
-                    .login-experience { font-family: 'Outfit', sans-serif; }
-                    .login-grid-bg {
-                        background-image:
-                            linear-gradient(to right, rgba(255, 255, 255, 0.25) 1px, transparent 1px),
-                            linear-gradient(to bottom, rgba(255, 255, 255, 0.25) 1px, transparent 1px);
-                        background-size: 36px 36px;
-                        mask-image: radial-gradient(ellipse at 35% 35%, black 35%, transparent 80%);
-                        -webkit-mask-image: radial-gradient(ellipse at 35% 35%, black 35%, transparent 80%);
-                    }
-                    .login-orb {
-                        position: absolute;
-                        border-radius: 9999px;
-                        pointer-events: none;
-                        animation: loginFloat 12s ease-in-out infinite;
-                    }
-                    .login-orb-one {
-                        width: 360px;
-                        height: 360px;
-                        right: -120px;
-                        top: -80px;
-                        background: radial-gradient(circle, rgba(242, 101, 34, 0.34), rgba(242, 101, 34, 0) 68%);
-                    }
-                    .login-orb-two {
-                        width: 340px;
-                        height: 340px;
-                        left: -140px;
-                        bottom: -120px;
-                        background: radial-gradient(circle, rgba(56, 189, 248, 0.24), rgba(56, 189, 248, 0) 70%);
-                        animation-delay: -6s;
-                    }
-                    @keyframes loginFloat {
-                        0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-                        50% { transform: translate3d(10px, -14px, 0) scale(1.04); }
-                    }
-                    @media (max-width: 1023px) {
-                        .login-experience { min-height: auto; }
-                        .login-orb-one { width: 220px; height: 220px; right: -70px; top: -70px; }
-                        .login-orb-two { width: 180px; height: 180px; }
-                    }
-                    @media (max-width: 480px) {
-                        .login-shell { border-radius: 1.5rem; }
-                    }
-                    @media (prefers-reduced-motion: reduce) {
-                        .login-experience *,
-                        .login-experience *::before,
-                        .login-experience *::after {
-                            animation-duration: 0.01ms !important;
-                            transition-duration: 0.01ms !important;
-                        }
-                    }
-                </style>
 
                 <!-- LOGGED IN: EMPLOYEE PORTAL -->
                 <div x-show="userSession" class="animate-in fade-in duration-500 space-y-3 pb-6">
@@ -2793,6 +2665,15 @@
                                     </div>
                                 </div>
 
+                                <div class="flex flex-wrap items-center gap-2 w-full md:w-auto">
+                                    <select x-show="isManagerOrLead" x-model="filterName" @change="handleNameFilterChange()" aria-label="Filter personnel" class="h-10 px-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl text-[10px] font-extrabold uppercase tracking-wider text-slate-800 dark:text-white outline-none focus:border-[#0f4c81] cursor-pointer">
+                                        <option value="">All Personnel</option>
+                                        <template x-for="m in availablePersonnelOptions" :key="'df-p-' + m.id"><option :value="m.id" x-text="m.name"></option></template>
+                                    </select>
+                                    <select x-show="isManagerOrLead && isSuperUser" x-model="filterDept" @change="filterName = ''" aria-label="Filter department" class="h-10 px-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl text-[10px] font-extrabold uppercase tracking-wider text-slate-800 dark:text-white outline-none focus:border-[#0f4c81] cursor-pointer">
+                                        <option value="">All Departments</option>
+                                        <template x-for="d in departments" :key="'df-d-' + d"><option :value="d" x-text="d"></option></template>
+                                    </select>
                                 <div class="rc-card p-1.5 rounded-2xl flex gap-1 w-full md:w-auto">
                                     <template x-for="p in ['day', 'month', 'year']" :key="p">
                                         <button @click="dashboardPeriod = p"
@@ -2800,6 +2681,7 @@
                                                 class="flex-1 md:flex-none px-7 py-2.5 rounded-xl text-[11px] font-extrabold uppercase tracking-widest transition"
                                                 x-text="p"></button>
                                     </template>
+                                </div>
                                 </div>
                             </div>
 
@@ -3113,6 +2995,16 @@
                                     <div class="relative flex-1 min-w-[150px]">
                                         <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                                         <input type="text" x-model="logSearch" placeholder="SEARCH ROSTER OR DATE..." class="w-full h-10 pl-9 pr-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl text-[11px] font-bold uppercase tracking-wider outline-none focus:border-[#0f4c81] focus:ring-4 focus:ring-[#0f4c81]/10 transition text-slate-800 dark:text-zinc-100 placeholder:text-slate-400">
+                                    </div>
+                                    <div x-show="isManagerOrLead" class="flex items-center gap-1.5 shrink-0">
+                                        <select x-model="filterName" @change="handleNameFilterChange()" aria-label="Filter personnel" class="h-10 px-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl text-[10px] font-extrabold uppercase tracking-wider text-slate-800 dark:text-zinc-200 outline-none focus:border-[#0f4c81] cursor-pointer">
+                                            <option value="">All Personnel</option>
+                                            <template x-for="m in availablePersonnelOptions" :key="'lf-p-' + m.id"><option :value="m.id" x-text="m.name"></option></template>
+                                        </select>
+                                        <select x-show="isSuperUser" x-model="filterDept" @change="filterName = ''" aria-label="Filter department" class="h-10 px-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl text-[10px] font-extrabold uppercase tracking-wider text-slate-800 dark:text-zinc-200 outline-none focus:border-[#0f4c81] cursor-pointer">
+                                            <option value="">All Departments</option>
+                                            <template x-for="d in departments" :key="'lf-d-' + d"><option :value="d" x-text="d"></option></template>
+                                        </select>
                                     </div>
 
                                     <!-- Quick Filters + Team Floor Dropdown Tab -->
@@ -3682,6 +3574,14 @@
                                             <option value="joined">Newest joined</option>
                                         </select>
                                     </label>
+                                    <select x-show="isManagerOrLead" x-model="filterName" @change="handleNameFilterChange()" aria-label="Filter personnel" class="h-10 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 px-3 text-xs font-bold text-slate-700 dark:text-zinc-200 outline-none cursor-pointer focus:border-[#0f4c81]">
+                                        <option value="">All Personnel</option>
+                                        <template x-for="m in availablePersonnelOptions" :key="'rf-p-' + m.id"><option :value="m.id" x-text="m.name"></option></template>
+                                    </select>
+                                    <select x-show="isManagerOrLead && isSuperUser" x-model="filterDept" @change="filterName = ''" aria-label="Filter department" class="h-10 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 px-3 text-xs font-bold text-slate-700 dark:text-zinc-200 outline-none cursor-pointer focus:border-[#0f4c81]">
+                                        <option value="">All Departments</option>
+                                        <template x-for="d in departments" :key="'rf-d-' + d"><option :value="d" x-text="d"></option></template>
+                                    </select>
                                     <div class="flex h-10 items-center rounded-xl bg-slate-100 dark:bg-zinc-800/70 p-1" role="group" aria-label="Layout">
                                         <button @click="rosterView = 'grid'" :aria-pressed="rosterView === 'grid'" title="Card view" :class="rosterView === 'grid' ? 'bg-white dark:bg-zinc-950 text-[#0f4c81] dark:text-blue-400 shadow-sm' : 'text-slate-400 hover:text-slate-700'" class="h-8 w-9 rounded-lg flex items-center justify-center transition">
                                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
@@ -4283,6 +4183,16 @@
                                     <div class="relative flex-1 sm:w-48 shrink-0">
                                         <input type="text" x-model="reportFilter" placeholder="FILTER ROSTER..." class="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-xl text-[10px] font-bold uppercase tracking-wider outline-none focus:border-[#0f4c81] text-slate-800 dark:text-white placeholder:text-slate-400">
                                     </div>
+                                    <div x-show="isManagerOrLead" class="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+                                        <select x-model="filterName" @change="handleNameFilterChange()" aria-label="Filter personnel" class="h-10 px-3 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-xl text-[10px] font-extrabold uppercase tracking-wider text-slate-800 dark:text-white outline-none focus:border-[#0f4c81] cursor-pointer">
+                                            <option value="">All Personnel</option>
+                                            <template x-for="m in availablePersonnelOptions" :key="'sf-p-' + m.id"><option :value="m.id" x-text="m.name"></option></template>
+                                        </select>
+                                        <select x-show="isSuperUser" x-model="filterDept" @change="filterName = ''" aria-label="Filter department" class="h-10 px-3 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-xl text-[10px] font-extrabold uppercase tracking-wider text-slate-800 dark:text-white outline-none focus:border-[#0f4c81] cursor-pointer">
+                                            <option value="">All Departments</option>
+                                            <template x-for="d in departments" :key="'sf-d-' + d"><option :value="d" x-text="d"></option></template>
+                                        </select>
+                                    </div>
                                 </div>
 
                                 <div x-show="hasWriteAccess('summary')" x-data="{ exportOpen: false }" @click.outside="exportOpen = false" class="relative w-full xl:w-auto">
@@ -4385,474 +4295,439 @@
                         </div>
 
 <!-- ==================== VIEW: MASTER CONFIG ==================== -->
-<div x-show="view === 'master'" class="space-y-4 animate-in fade-in duration-500">
-    <div class="bg-gradient-to-r from-[#09233d] via-[#0f4c81] to-[#0a2d4e] text-white p-6 md:p-7 rounded-2xl shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-5 relative overflow-hidden">
-        <div class="absolute -right-10 -bottom-10 w-44 h-44 bg-[#f26522]/25 rounded-full blur-3xl pointer-events-none"></div>
-        <div class="space-y-1 relative z-10">
-            <div class="flex items-center gap-2">
-                <span class="w-2.5 h-2.5 rounded-full bg-[#f26522] animate-pulse"></span>
-                <h4 class="text-2xl font-extrabold tracking-tight uppercase">System Governance Console</h4>
-            </div>
-            <p class="text-blue-200 text-xs font-bold uppercase tracking-wider">Master parameters, organizational structure, and time policies</p>
-        </div>
+<!-- ==================== VIEW: MASTER CONFIG ==================== -->
+<div x-show="view === 'master'"
+     x-data="{ masterSection: 'org' }"
+     class="space-y-4 animate-in fade-in duration-500">
 
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 relative z-10 w-full md:w-auto">
-            <div class="bg-white/10 border border-white/15 rounded-2xl p-3 text-center min-w-[88px]"><span class="text-2xl font-black text-sky-300 tabular-nums block leading-none" x-text="departments.length"></span><span class="text-[9px] font-bold uppercase tracking-wider text-blue-100 mt-1 block">Depts</span></div>
-            <div class="bg-white/10 border border-white/15 rounded-2xl p-3 text-center min-w-[88px]"><span class="text-2xl font-black text-emerald-300 tabular-nums block leading-none" x-text="roles.length"></span><span class="text-[9px] font-bold uppercase tracking-wider text-blue-100 mt-1 block">Roles</span></div>
-            <div class="bg-white/10 border border-white/15 rounded-2xl p-3 text-center min-w-[88px]"><span class="text-2xl font-black text-amber-300 tabular-nums block leading-none" x-text="shifts.length"></span><span class="text-[9px] font-bold uppercase tracking-wider text-blue-100 mt-1 block">Shifts</span></div>
-            <div class="bg-white/10 border border-white/15 rounded-2xl p-3 text-center min-w-[88px]"><span class="text-2xl font-black text-violet-300 tabular-nums block leading-none" x-text="holidayList.length"></span><span class="text-[9px] font-bold uppercase tracking-wider text-blue-100 mt-1 block">Holidays</span></div>
-        </div>
-    </div>
-
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <!-- Departments -->
-        <div class="rc-card p-4 rounded-2xl flex flex-col">
-            <div class="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-800 pb-4 mb-5">
-                <div>
-                    <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Departments</h5>
-                    <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Corporate divisions and routing groups</p>
-                </div>
-                <span class="px-3 py-1 bg-[#0f4c81]/10 text-[#0f4c81] dark:text-blue-400 rounded-full text-[10px] font-extrabold uppercase" x-text="departments.length + ' Active'"></span>
-            </div>
-            <div x-show="hasWriteAccess('master')" class="flex gap-2 mb-5">
-                <input type="text" x-model="newDeptName" @keyup.enter="addDept()" placeholder="NEW DEPARTMENT TITLE..." class="flex-1 px-4 py-3 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-xl outline-none text-xs font-bold text-slate-800 dark:text-zinc-100 focus:border-[#0f4c81]">
-                <button @click="addDept()" class="px-5 py-3 bg-[#0f4c81] hover:bg-[#0a365c] text-white rounded-xl font-extrabold text-[10px] tracking-wider uppercase shadow-sm active:scale-95 shrink-0 transition">+ Add</button>
-            </div>
-            <div class="flex flex-wrap gap-2 overflow-y-auto custom-scrollbar pr-1 flex-1 content-start max-h-[300px]">
-                <template x-for="dept in departments" :key="dept">
-                    <div class="flex items-center gap-1.5 pl-3.5 pr-2 py-2 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 hover:border-[#0f4c81] transition">
-                        <template x-if="editingDept === dept">
-                            <div class="flex items-center gap-1.5">
-                                <input type="text" x-model="editDeptValue" @keyup.enter="saveEditDept()" @keyup.escape="cancelEditDept()" class="w-36 px-2 py-1 bg-white dark:bg-zinc-900 border border-[#0f4c81] rounded-lg text-xs font-bold text-slate-900 dark:text-white outline-none uppercase">
-                                <button @click="saveEditDept()" class="w-6 h-6 rounded-lg flex items-center justify-center bg-emerald-600 text-white hover:bg-emerald-700 transition" title="Save">
-                                    <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.8" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
-                                </button>
-                                <button @click="cancelEditDept()" class="w-6 h-6 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 dark:hover:bg-zinc-800 transition" title="Cancel">
-                                    <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
-                                </button>
-                                <button @click="removeDept(dept)" class="w-6 h-6 rounded-lg flex items-center justify-center bg-rose-50 dark:bg-rose-950/50 text-rose-600 hover:bg-rose-600 hover:text-white transition" title="Remove Department">
-                                    <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
-                                </button>
-                            </div>
-                        </template>
-                        <template x-if="editingDept !== dept">
-                            <div class="flex items-center gap-1.5">
-                                <span class="text-xs font-extrabold text-slate-800 dark:text-zinc-200 uppercase mr-1" x-text="dept"></span>
-                                <button x-show="hasWriteAccess('master')" @click="startEditDept(dept)" class="w-6 h-6 rounded-lg flex items-center justify-center text-slate-400 hover:text-[#0f4c81] hover:bg-blue-50 dark:hover:bg-blue-950/50 transition" title="Edit Department">
-                                    <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-                                </button>
-                            </div>
-                        </template>
-                    </div>
-                </template>
-                <div x-show="departments.length === 0" class="w-full py-8 text-center text-slate-400 text-[10px] font-bold uppercase tracking-widest">No departments configured.</div>
+    <!-- Compact Governance Header + Section Switcher -->
+    <div class="rc-card rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="flex items-center gap-3 min-w-0">
+            <span class="w-2.5 h-2.5 rounded-full bg-[#f26522] shrink-0"></span>
+            <div class="min-w-0">
+                <h4 class="text-lg sm:text-xl font-black tracking-tight uppercase text-slate-900 dark:text-white leading-none">Master Config</h4>
+                <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 mt-1">
+                    <span class="tabular-nums" x-text="departments.length"></span> Depts ·
+                    <span class="tabular-nums" x-text="roles.length"></span> Roles ·
+                    <span class="tabular-nums" x-text="shifts.length"></span> Shifts ·
+                    <span class="tabular-nums" x-text="holidayList.length"></span> Holidays
+                </p>
             </div>
         </div>
 
-        <!-- Designated Roles & Privileges (Read / Write per Role) -->
-        <div class="rc-card p-4 rounded-2xl flex flex-col">
-            <div class="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-800 pb-4 mb-5">
-                <div>
-                    <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Designated Roles &amp; Privileges</h5>
-                    <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Configure module-level Read &amp; Write permissions per role</p>
-                </div>
-                <span class="px-3 py-1 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 rounded-full text-[10px] font-extrabold uppercase" x-text="roles.length + ' Defined'"></span>
-            </div>
-            <div x-show="hasWriteAccess('master')" class="flex gap-2 mb-5">
-                <input type="text" x-model="newRoleName" @keyup.enter="addRole()" placeholder="NEW ROLE TITLE..." class="flex-1 px-4 py-3 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-xl outline-none text-xs font-bold text-slate-800 dark:text-zinc-100 focus:border-emerald-500">
-                <button @click="addRole()" class="px-5 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-extrabold text-[10px] tracking-wider uppercase shadow-sm active:scale-95 shrink-0 transition">+ Add</button>
-            </div>
-            <div class="flex flex-col gap-3 overflow-y-auto custom-scrollbar pr-1 flex-1 max-h-[340px]">
-                <template x-for="role in rankedRoles" :key="role">
-                    <div class="flex flex-col p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800">
-                        <div class="flex items-center justify-between gap-2">
-                            <template x-if="editingRole === role">
-                                <div class="flex items-center gap-1.5 flex-1">
-                                    <input type="text" x-model="editRoleValue" @keyup.enter="saveEditRole()" @keyup.escape="cancelEditRole()" class="flex-1 px-2.5 py-1.5 bg-white dark:bg-zinc-900 border border-emerald-500 rounded-lg text-xs font-bold text-slate-900 dark:text-white outline-none uppercase">
-                                    <button @click="saveEditRole()" class="w-7 h-7 rounded-lg flex items-center justify-center bg-emerald-600 text-white hover:bg-emerald-700 transition" title="Save Role">
-                                        <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.8" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
-                                    </button>
-                                    <button @click="cancelEditRole()" class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 dark:hover:bg-zinc-800 transition" title="Cancel">
-                                        <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
-                                    </button>
-                                    <button @click="removeRole(role)" class="w-7 h-7 rounded-lg flex items-center justify-center bg-rose-50 dark:bg-rose-950/50 text-rose-600 hover:bg-rose-600 hover:text-white transition" title="Remove Role">
-                                        <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
-                                    </button>
-                                </div>
-                            </template>
-                            <template x-if="editingRole !== role">
-                                <div class="flex items-center justify-between w-full gap-2">
-                                    <div class="flex items-center gap-2 min-w-0">
-                                        <span class="px-2 py-0.5 rounded-md text-[9px] font-black tracking-wider shrink-0"
-                                              :class="getRoleRank(role) === 1
-                                                  ? 'bg-[#f26522] text-white'
-                                                  : (getRoleRank(role) === 2
-                                                      ? 'bg-[#0f4c81] text-white'
-                                                      : 'bg-slate-200/80 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300')"
-                                              x-text="'#' + getRoleRank(role) + (getRoleRank(role) === 1 ? ' TOP' : (getRoleRank(role) === 2 ? ' 2ND TOP' : ''))"></span>
-                                        <span class="text-xs font-extrabold text-slate-800 dark:text-zinc-200 uppercase truncate" x-text="role"></span>
-                                    </div>
-                                    <div class="flex items-center gap-1.5 shrink-0">
-                                        <input type="number"
-                                               min="1"
-                                               :disabled="!hasWriteAccess('master')"
-                                               :value="getRoleRank(role)"
-                                               @change="setRoleRank(role, $event.target.value)"
-                                               title="HIERARCHY RANK (1 = TOP)"
-                                               class="w-12 h-6 px-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-center text-[10px] font-black font-mono text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-60">
-                                    <div x-show="hasWriteAccess('master')" class="flex items-center gap-1">
-                                        <button @click="startEditRole(role)" class="w-6 h-6 rounded-lg flex items-center justify-center text-slate-400 hover:text-[#0f4c81] hover:bg-blue-50 dark:hover:bg-blue-950/50 transition" title="Edit Role">
-                                            <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-                                        </button>
-                                    </div>
-                                </div>
-                            </template>
-                        </div>
-
-                        <!-- Read & Write Matrix -->
-                        <div class="mt-3 pt-3 border-t border-slate-200/70 dark:border-zinc-800 space-y-1.5">
-                            <template x-for="menu in [...menuItems.filter(m => m.admin || m.id === 'hrsuite'), ...(menuItems.some(m => m.id === 'hrsuite') ? [] : [{ id: 'hrsuite', label: 'HR Hub' }])]" :key="menu.id">
-                                <div class="flex items-center justify-between gap-2 bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 px-3 py-2 rounded-xl">
-                                    <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-zinc-200 truncate" x-text="menu.id === 'hrsuite' ? 'HR Hub' : menu.label"></span>
-                                    <div class="flex items-center gap-2 shrink-0">
-                                        <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[9px] font-extrabold uppercase tracking-wider transition"
-                                               :class="[
-                                                   (roleAccess[role] || []).includes(menu.id) ? 'bg-sky-50 dark:bg-sky-950/50 border-sky-300 dark:border-sky-800 text-sky-700 dark:text-sky-300' : 'bg-slate-50 dark:bg-zinc-950 border-slate-200 dark:border-zinc-800 text-slate-400',
-                                                   hasWriteAccess('master') ? 'cursor-pointer hover:border-sky-400' : 'opacity-60 cursor-not-allowed'
-                                               ]">
-                                            <input type="checkbox" :disabled="!hasWriteAccess('master')" :checked="(roleAccess[role] || []).includes(menu.id)" @change="toggleRoleAccess(role, menu.id, false)" class="w-3 h-3 rounded text-sky-600 border-slate-300 focus:ring-sky-500">
-                                            <span>Read</span>
-                                        </label>
-                                        <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[9px] font-extrabold uppercase tracking-wider transition"
-                                               :class="[
-                                                   (roleAccess[role] || []).includes(menu.id + '_write') ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300' : 'bg-slate-50 dark:bg-zinc-950 border-slate-200 dark:border-zinc-800 text-slate-400',
-                                                   hasWriteAccess('master') ? 'cursor-pointer hover:border-emerald-400' : 'opacity-60 cursor-not-allowed'
-                                               ]">
-                                            <input type="checkbox" :disabled="!hasWriteAccess('master')" :checked="(roleAccess[role] || []).includes(menu.id + '_write')" @change="toggleRoleAccess(role, menu.id, true)" class="w-3 h-3 rounded text-emerald-600 border-slate-300 focus:ring-emerald-500">
-                                            <span>Write</span>
-                                        </label>
-                                    </div>
-                                </div>
-                            </template>
-
-                            <label class="flex items-center gap-2 bg-blue-50 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-800 px-3 py-2 rounded-xl w-full mt-1.5"
-                                   :class="hasWriteAccess('master') ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'">
-                                <input type="checkbox" :disabled="!hasWriteAccess('master')" :checked="(roleAccess[role] || []).includes('superuser')" @change="toggleRoleAccess(role, 'superuser', false)" class="w-3.5 h-3.5 rounded text-[#0f4c81] border-slate-300 focus:ring-[#0f4c81]">
-                                <span class="text-[9px] font-extrabold uppercase tracking-wider text-[#0f4c81] dark:text-blue-300">Cross-Department Access (Superuser)</span>
-                            </label>
-                        </div>
-                    </div>
-                </template>
-                <div x-show="roles.length === 0" class="w-full py-8 text-center text-slate-400 text-[10px] font-bold uppercase tracking-widest">No roles configured.</div>
-            </div>
+        <!-- Clean Tab Bar (Eliminates 12 Stacked Cards at Once) -->
+        <div class="flex flex-wrap items-center gap-1.5 bg-slate-100 dark:bg-zinc-950 p-1.5 rounded-xl border border-slate-200 dark:border-zinc-800">
+            <button type="button" @click="masterSection = 'org'"
+                    :class="masterSection === 'org' ? 'bg-[#0f4c81] text-white shadow-xs' : 'text-slate-600 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-900'"
+                    class="px-3.5 py-2 rounded-lg text-[10px] font-extrabold uppercase tracking-wider transition">
+                Org &amp; Access
+            </button>
+            <button type="button" @click="masterSection = 'schedule'"
+                    :class="masterSection === 'schedule' ? 'bg-[#0f4c81] text-white shadow-xs' : 'text-slate-600 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-900'"
+                    class="px-3.5 py-2 rounded-lg text-[10px] font-extrabold uppercase tracking-wider transition">
+                Shifts &amp; Holidays
+            </button>
+            <button type="button" @click="masterSection = 'comms'"
+                    :class="masterSection === 'comms' ? 'bg-[#0f4c81] text-white shadow-xs' : 'text-slate-600 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-900'"
+                    class="px-3.5 py-2 rounded-lg text-[10px] font-extrabold uppercase tracking-wider transition">
+                Comms &amp; Security
+            </button>
+            <button type="button" @click="masterSection = 'audit'"
+                    :class="masterSection === 'audit' ? 'bg-[#0f4c81] text-white shadow-xs' : 'text-slate-600 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-900'"
+                    class="px-3.5 py-2 rounded-lg text-[10px] font-extrabold uppercase tracking-wider transition">
+                Audit Log (<span class="tabular-nums" x-text="filteredAuditLogs.length"></span>)
+            </button>
         </div>
     </div>
 
-    <!-- Shift Schedules & Week-Offs -->
-    <div class="rc-card p-4 rounded-2xl space-y-5">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/70 dark:border-zinc-800 pb-4">
-            <div>
-                <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Shift Schedules &amp; Week-Offs</h5>
-                <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Standardized working hours and auto-LOP exempt week-off days</p>
-            </div>
-            <span class="px-3 py-1 bg-amber-500/10 text-amber-600 dark:text-amber-400 rounded-full text-[10px] font-extrabold uppercase w-max" x-text="shifts.length + ' Schedules Active'"></span>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2 bg-slate-50/80 dark:bg-zinc-950/40 p-3.5 rounded-2xl border border-slate-200/70 dark:border-zinc-800">
-            <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mr-2">Week-Off Days (Exempt from Auto-LOP):</span>
-            <template x-for="(lbl, idx) in ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']" :key="idx">
-                <button type="button" :disabled="!hasWriteAccess('master')" @click="toggleWeekOffDay(idx)"
-                        :class="(weekOffDays || [0,6]).includes(idx) ? 'bg-[#0f4c81] text-white border-[#0f4c81]' : 'bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800'"
-                        class="px-3 py-1.5 rounded-xl border text-[10px] font-extrabold uppercase transition disabled:opacity-60 disabled:cursor-not-allowed" x-text="lbl"></button>
-            </template>
-        </div>
-
-        <div x-show="hasWriteAccess('master')" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50/80 dark:bg-zinc-950/40 p-4 rounded-2xl border border-slate-200/70 dark:border-zinc-800">
-            <input type="text" x-model="newShift.name" placeholder="SHIFT TITLE (E.G. GENERAL)" class="px-4 py-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl font-bold text-xs outline-none focus:border-amber-500 text-slate-800 dark:text-zinc-100">
-            <div class="flex items-center justify-between gap-2 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl px-4 py-3">
-                <span class="text-[9px] font-extrabold tracking-wider text-emerald-600 uppercase">Start (IN)</span>
-                <input type="time" x-model="newShift.inTime" class="bg-transparent outline-none font-extrabold text-xs text-slate-900 dark:text-white cursor-pointer">
-            </div>
-            <div class="flex items-center justify-between gap-2 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl px-4 py-3">
-                <span class="text-[9px] font-extrabold tracking-wider text-rose-600 uppercase">End (OUT)</span>
-                <input type="time" x-model="newShift.outTime" class="bg-transparent outline-none font-extrabold text-xs text-slate-900 dark:text-white cursor-pointer">
-            </div>
-            <button @click="addShift()" class="px-5 py-3 bg-gradient-to-r from-[#f26522] to-[#e05212] hover:brightness-110 text-white rounded-xl font-extrabold text-[10px] tracking-wider uppercase shadow-sm active:scale-95 transition flex items-center justify-center gap-2">+ Create Schedule</button>
-        </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 max-h-[340px] overflow-y-auto custom-scrollbar pr-1">
-            <template x-for="shift in shifts" :key="shift.name">
-                <div class="bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-2xl p-4">
-                    <template x-if="editingShift === shift.name">
-                        <div class="space-y-2.5">
-                            <input type="text" x-model="editShiftForm.name" @keyup.enter="saveEditShift()" @keyup.escape="cancelEditShift()" placeholder="SHIFT TITLE" class="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-amber-500 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none uppercase">
-                            <div class="grid grid-cols-2 gap-2">
-                                <div class="flex items-center justify-between gap-1 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl px-2.5 py-1.5">
-                                    <span class="text-[9px] font-extrabold text-emerald-600 uppercase">IN</span>
-                                    <input type="time" x-model="editShiftForm.inTime" class="bg-transparent outline-none font-extrabold text-xs text-slate-900 dark:text-white cursor-pointer">
-                                </div>
-                                <div class="flex items-center justify-between gap-1 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl px-2.5 py-1.5">
-                                    <span class="text-[9px] font-extrabold text-rose-600 uppercase">OUT</span>
-                                    <input type="time" x-model="editShiftForm.outTime" class="bg-transparent outline-none font-extrabold text-xs text-slate-900 dark:text-white cursor-pointer">
-                                </div>
-                            </div>
-                            <div class="flex items-center justify-between gap-2 pt-1">
-                                <button @click="removeShift(shift.name)" class="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 hover:bg-rose-600 hover:text-white text-[10px] font-extrabold uppercase transition">Remove</button>
-                                <div class="flex gap-2">
-                                    <button @click="cancelEditShift()" class="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 text-[10px] font-extrabold uppercase">Cancel</button>
-                                    <button @click="saveEditShift()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold uppercase">Save</button>
-                                </div>
-                            </div>
-                        </div>
-                    </template>
-                    <template x-if="editingShift !== shift.name">
-                        <div class="flex items-center justify-between gap-3">
-                            <div class="flex items-center gap-3 min-w-0">
-                                <div class="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center shrink-0">⏱️</div>
-                                <div class="min-w-0">
-                                    <h6 class="font-extrabold text-sm uppercase text-slate-900 dark:text-white truncate" x-text="shift.name"></h6>
-                                    <div class="flex items-center gap-1.5 mt-1 text-[10px] font-extrabold tabular-nums">
-                                        <span class="text-emerald-600" x-text="formatTimeDisplay(shift.inTime)"></span>
-                                        <span class="text-slate-300">➝</span>
-                                        <span class="text-rose-600" x-text="formatTimeDisplay(shift.outTime)"></span>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="flex items-center gap-1.5 shrink-0">
-                                <span class="px-2.5 py-1 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-lg text-[10px] font-extrabold text-slate-600 dark:text-zinc-400 tabular-nums" x-text="diffInMins(shift.inTime, shift.outTime) + 'm'"></span>
-                                <button x-show="hasWriteAccess('master')" @click="startEditShift(shift)" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-[#0f4c81] hover:bg-blue-50 dark:hover:bg-blue-950/50 transition" title="Edit Shift">
-                                    <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-                                </button>
-                            </div>
-                        </div>
-                    </template>
-                </div>
-            </template>
-            <div x-show="shifts.length === 0" class="col-span-full py-8 text-center text-slate-400 text-[10px] font-bold uppercase tracking-widest">No shift schedules registered.</div>
-        </div>
-    </div>
-
-    <!-- Department Leave List (Holidays) -->
-    <div class="rc-card p-4 rounded-2xl space-y-5">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/70 dark:border-zinc-800 pb-4">
-            <div>
-                <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Department Leave List</h5>
-                <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Manage leave dates by department; choose All Departments for shared dates</p>
-            </div>
-            <span class="px-3 py-1 bg-violet-500/10 text-violet-600 dark:text-violet-400 rounded-full text-[10px] font-extrabold uppercase w-max" x-text="holidayList.length + ' Leave Dates'"></span>
-        </div>
-
-        <div x-show="hasWriteAccess('master')" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50/80 dark:bg-zinc-950/40 p-4 rounded-2xl border border-slate-200/70 dark:border-zinc-800">
-            <input type="text" x-model="newHoliday.name" placeholder="LEAVE / HOLIDAY NAME" class="px-4 py-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl font-bold text-xs outline-none focus:border-violet-500 text-slate-800 dark:text-zinc-100">
-            <input type="date" x-model="newHoliday.date" class="px-4 py-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl font-bold text-xs outline-none focus:border-violet-500 text-slate-800 dark:text-zinc-100 cursor-pointer">
-            <select x-model="newHoliday.dept" class="px-4 py-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl font-bold text-xs outline-none focus:border-violet-500 text-slate-800 dark:text-zinc-100 cursor-pointer">
-                <option value="All">All Departments</option>
-                <template x-for="d in departments" :key="d"><option :value="d" x-text="d"></option></template>
-            </select>
-            <button @click="addHoliday()" class="px-5 py-3 bg-violet-600 hover:bg-violet-700 text-white rounded-xl font-extrabold text-[10px] tracking-wider uppercase shadow-sm active:scale-95 transition flex items-center justify-center gap-2">+ Add Leave Date</button>
-        </div>
-
-        <div class="overflow-x-auto border border-slate-200 dark:border-zinc-800 rounded-2xl max-h-[340px] overflow-y-auto custom-scrollbar">
-            <table class="w-full text-left border-collapse min-w-[580px]">
-                <thead class="sticky top-0 z-10 bg-slate-100/95 dark:bg-zinc-900/95 backdrop-blur-md border-b border-slate-200 dark:border-zinc-800">
-                    <tr class="text-[9px] font-extrabold uppercase tracking-[0.18em] text-slate-400">
-                        <th class="p-3.5 pl-5">Leave / Holiday</th>
-                        <th class="p-3.5">Scheduled Date</th>
-                        <th class="p-3.5">Applicability</th>
-                        <th class="p-3.5 text-right pr-5">Action</th>
-                    </tr>
-                </thead>
-                <tbody class="text-xs font-bold text-slate-700 dark:text-zinc-300 divide-y divide-slate-200/60 dark:divide-zinc-800">
-                    <template x-for="holiday in holidayList" :key="holiday.id">
-                        <tr class="hover:bg-slate-50 dark:hover:bg-zinc-950/50 transition-colors">
-                            <td class="p-3.5 pl-5">
-                                <span x-show="editingHolidayId !== holiday.id" class="font-extrabold text-slate-900 dark:text-white uppercase" x-text="holiday.name"></span>
-                                <input x-show="editingHolidayId === holiday.id" type="text" x-model="editHolidayForm.name" @keyup.enter="saveEditHoliday()" @keyup.escape="cancelEditHoliday()" class="w-full px-3 py-1.5 bg-white dark:bg-zinc-900 border border-violet-500 rounded-lg font-bold text-xs text-slate-900 dark:text-white outline-none uppercase">
-                            </td>
-                            <td class="p-3.5">
-                                <span x-show="editingHolidayId !== holiday.id" class="font-mono text-slate-500 dark:text-zinc-400" x-text="holiday.date ? (formatDate(holiday.date) + ', ' + String(holiday.date).slice(0, 4)) : '—'"></span>
-                                <input x-show="editingHolidayId === holiday.id" type="date" x-model="editHolidayForm.date" class="px-3 py-1.5 bg-white dark:bg-zinc-900 border border-violet-500 rounded-lg font-bold text-xs text-slate-900 dark:text-white outline-none cursor-pointer">
-                            </td>
-                            <td class="p-3.5">
-                                <span x-show="editingHolidayId !== holiday.id" class="px-2.5 py-1 bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 rounded-lg text-[9px] font-extrabold uppercase border border-slate-200 dark:border-zinc-700" x-text="holiday.dept"></span>
-                                <select x-show="editingHolidayId === holiday.id" x-model="editHolidayForm.dept" class="px-3 py-1.5 bg-white dark:bg-zinc-900 border border-violet-500 rounded-lg font-bold text-xs text-slate-900 dark:text-white outline-none cursor-pointer">
-                                    <option value="All">All Departments</option>
-                                    <template x-for="d in departments" :key="'ed-hol-' + d"><option :value="d" x-text="d"></option></template>
-                                </select>
-                            </td>
-                            <td class="p-3.5 text-right pr-5">
-                                <div x-show="hasWriteAccess('master')" class="inline-flex items-center gap-1">
-                                    <template x-if="editingHolidayId === holiday.id">
-                                        <div class="inline-flex items-center gap-1.5">
-                                            <button @click="saveEditHoliday()" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold uppercase">Save</button>
-                                            <button @click="cancelEditHoliday()" class="px-2.5 py-1.5 rounded-lg bg-slate-200 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 text-[10px] font-extrabold uppercase">Cancel</button>
-                                            <button @click="removeHoliday(holiday.id)" class="px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 hover:bg-rose-600 hover:text-white text-[10px] font-extrabold uppercase transition">Remove</button>
-                                        </div>
-                                    </template>
-                                    <template x-if="editingHolidayId !== holiday.id">
-                                        <div class="inline-flex items-center gap-1">
-                                            <button @click="startEditHoliday(holiday)" class="w-8 h-8 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-[#0f4c81] hover:bg-blue-50 dark:hover:bg-blue-950/50 transition" title="Edit Leave Date">
-                                                <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-                                            </button>
-                                        </div>
-                                    </template>
-                                </div>
-                            </td>
-                        </tr>
-                    </template>
-                    <tr x-show="holidayList.length === 0">
-                        <td colspan="4" class="p-8 text-center text-slate-400 text-[10px] font-bold uppercase tracking-widest">No department leave dates registered.</td>
-                    </tr>
-                </tbody>
-            </table>
-        </div>
-    </div>
-
-    <!-- Policies & Broadcast -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <section class="rc-card p-4 rounded-2xl space-y-4">
-            <div class="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-800 pb-4">
+    <!-- TAB 1: ORG & ACCESS (Departments + Roles & Privileges) -->
+    <div x-show="masterSection === 'org'" class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <!-- Departments (4 cols) -->
+        <div class="lg:col-span-4 rc-card p-4 sm:p-5 rounded-2xl space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-800 pb-3">
                 <div>
-                    <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Company Address (Payslip Letterhead)</h5>
-                    <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Displayed alongside the company logo on generated salary payslips &amp; PDFs</p>
+                    <h5 class="text-sm font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Departments</h5>
+                    <p class="text-[10px] font-semibold text-slate-400">Corporate divisions</p>
                 </div>
+                <span class="px-2.5 py-1 rounded-full bg-[#0f4c81]/10 text-[#0f4c81] dark:text-blue-400 text-[10px] font-extrabold uppercase tabular-nums" x-text="departments.length"></span>
             </div>
-            <textarea x-model="companyAddressDraft" :disabled="!hasWriteAccess('master')" rows="3" placeholder="Enter registered company address, city, state, PIN / ZIP..." class="w-full p-4 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-2xl text-xs font-semibold leading-6 text-slate-800 dark:text-zinc-100 outline-none focus:border-[#0f4c81] resize-y disabled:opacity-60"></textarea>
-            <div x-show="hasWriteAccess('master')" class="flex justify-end">
-                <button type="button" @click="saveCompanyAddress()" class="px-5 py-3 rounded-xl bg-[#0f4c81] hover:bg-[#0a365c] text-white text-[10px] font-extrabold uppercase tracking-wider transition">Save Company Address</button>
-            </div>
-        </section>
 
-        <section class="rc-card p-4 rounded-2xl space-y-4">
-            <div class="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-800 pb-4">
-                <div>
-                    <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Policies Information</h5>
-                    <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Plain note shown beside Time-off Requests</p>
-                </div>
-                <span class="px-2.5 py-1 rounded-lg bg-[#0f4c81]/10 text-[10px] font-mono font-extrabold uppercase text-[#0f4c81] dark:text-blue-400" x-text="policyVersion || 'v1'"></span>
-            </div>
-            <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 space-y-2">
-                <div class="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider">
-                    <span class="text-slate-500">Acknowledgement Compliance</span>
-                    <span class="text-[#f26522]" x-text="policyComplianceStats.done + '/' + policyComplianceStats.total + ' (' + policyComplianceStats.pct + '%)'"></span>
-                </div>
-                <div class="h-1.5 rounded-full bg-slate-200 dark:bg-zinc-800 overflow-hidden">
-                    <div class="h-full bg-[#f26522] rounded-full transition-all duration-500" :style="'width:' + policyComplianceStats.pct + '%'"></div>
-                </div>
-            </div>
-            <textarea x-model="policyNoteDraft" :disabled="!hasWriteAccess('master')" rows="6" placeholder="Enter policy information, eligibility notes, submission rules, and reminders..." class="w-full p-4 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-2xl text-xs font-semibold leading-6 text-slate-800 dark:text-zinc-100 outline-none focus:border-[#0f4c81] resize-y disabled:opacity-60"></textarea>
-            <div x-show="hasWriteAccess('master')" class="flex justify-end">
-                <button @click="savePoliciesNote()" class="px-5 py-3 rounded-xl bg-[#0f4c81] hover:bg-[#0a365c] text-white text-[10px] font-extrabold uppercase tracking-wider transition">Save Policy &amp; Require Re-Sign</button>
-            </div>
-        </section>
-
-        <section class="rc-card p-4 rounded-2xl space-y-4">
-            <div class="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-800 pb-4">
-                <div>
-                    <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Broadcast Notice</h5>
-                    <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Push real-time alerts to personnel dashboards</p>
-                </div>
-                <span class="w-9 h-9 rounded-xl bg-[#f26522]/10 text-[#f26522] flex items-center justify-center shrink-0">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M22 17H2a3 3 0 0 0 3-3V9a7 7 0 0 1 14 0v5a3 3 0 0 0 3 3zm-8.27 4a2 2 0 0 1-3.46 0"/></svg>
-                </span>
-            </div>
-            <div class="space-y-3">
-                <select x-model="broadcastDept" :disabled="!hasWriteAccess('master')" class="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-xl font-bold text-xs outline-none focus:border-[#f26522] text-slate-800 dark:text-zinc-100 cursor-pointer uppercase disabled:opacity-60">
-                    <option value="All">All Departments (Global)</option>
-                    <template x-for="d in departments" :key="d"><option :value="d" x-text="d"></option></template>
-                </select>
-                <textarea x-model="broadcastMessage" :disabled="!hasWriteAccess('master')" rows="5" placeholder="Enter urgent announcement or system update..." class="w-full p-4 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-2xl text-xs font-semibold leading-6 text-slate-800 dark:text-zinc-100 outline-none focus:border-[#f26522] resize-y disabled:opacity-60"></textarea>
-            </div>
-            <div x-show="hasWriteAccess('master')" class="flex justify-end gap-3 pt-1">
-                <button x-show="activeBroadcast" @click="clearBroadcast()" class="px-5 py-3 rounded-xl bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 hover:bg-rose-50 hover:text-rose-600 text-[10px] font-extrabold uppercase tracking-wider transition">Clear Notice</button>
-                <button @click="sendBroadcast()" class="px-6 py-3 rounded-xl bg-gradient-to-r from-[#f26522] to-[#e05212] hover:brightness-110 text-white text-[10px] font-extrabold uppercase tracking-wider flex items-center gap-2 shadow-md transition active:scale-95">
-                    <span>Send Notice</span>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-                </button>
-            </div>
-        </section>
-    </div>
-
-    <!-- Office IPs & Slack/Teams Webhooks -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <section class="rc-card p-4 rounded-2xl space-y-4">
-            <div class="border-b border-slate-200/70 dark:border-zinc-800 pb-4">
-                <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Trusted Office IPs</h5>
-                <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Auto-tag employee punches as In-Office or WFH using exact IPs or prefixes</p>
-            </div>
             <div x-show="hasWriteAccess('master')" class="flex gap-2">
-                <input type="text" x-model="newOfficeIp" @keyup.enter="addOfficeIp()" placeholder="E.G. 203.0.113.45" class="flex-1 px-4 py-3 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-xl font-mono font-bold text-xs outline-none focus:border-[#0f4c81] text-slate-800 dark:text-zinc-100">
-                <button @click="addOfficeIp()" class="px-5 py-3 bg-[#0f4c81] hover:bg-[#0a365c] text-white rounded-xl font-extrabold text-[10px] uppercase tracking-wider transition">+ Add IP</button>
+                <input type="text" x-model="newDeptName" @keyup.enter="addDept()" placeholder="New department..."
+                       class="flex-1 h-10 px-3.5 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-xl outline-none text-xs font-bold text-slate-800 dark:text-zinc-100 focus:border-[#0f4c81]">
+                <button type="button" @click="addDept()" class="h-10 px-4 bg-[#0f4c81] hover:bg-[#0a365c] text-white rounded-xl font-extrabold text-[10px] uppercase tracking-wider transition shrink-0">+ Add</button>
             </div>
-            <div class="flex flex-wrap gap-2">
-                <template x-for="ip in trustedOfficeIps" :key="ip">
-                    <span class="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs font-mono font-bold flex items-center gap-2">
-                        <span x-text="ip"></span>
-                        <button x-show="hasWriteAccess('master')" @click="removeOfficeIp(ip)" class="text-rose-500 hover:text-rose-700 font-extrabold">✕</button>
-                    </span>
-                </template>
-                <p x-show="trustedOfficeIps.length === 0" class="text-[10px] font-bold uppercase tracking-wider text-slate-400 py-2">No office IPs configured yet.</p>
-            </div>
-        </section>
 
-        <section class="rc-card p-4 rounded-2xl space-y-4">
-            <div class="border-b border-slate-200/70 dark:border-zinc-800 pb-4">
-                <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Slack / Teams Webhook</h5>
-                <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Send automated HR alerts and daily Who's Out summaries</p>
+            <div class="space-y-2 max-h-[360px] overflow-y-auto custom-scrollbar pr-1">
+                <template x-for="d in departments" :key="d">
+                    <div class="p-3 bg-slate-50 dark:bg-zinc-950/60 border border-slate-200/80 dark:border-zinc-800 rounded-xl flex items-center justify-between gap-2">
+                        <template x-if="editingDept !== d">
+                            <span class="text-xs font-extrabold uppercase text-slate-800 dark:text-zinc-200 truncate" x-text="d"></span>
+                        </template>
+                        <template x-if="editingDept === d">
+                            <input type="text" x-model="editDeptValue" @keyup.enter="saveEditDept()" @keyup.escape="cancelEditDept()"
+                                   class="flex-1 h-8 px-2.5 bg-white dark:bg-zinc-900 border border-[#0f4c81] rounded-lg text-xs font-bold text-slate-900 dark:text-white outline-none">
+                        </template>
+
+                        <div x-show="hasWriteAccess('master')" class="flex items-center gap-1.5 shrink-0">
+                            <button x-show="editingDept !== d" type="button" @click="startEditDept(d)" class="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-zinc-700 text-[10px] font-bold text-slate-600 dark:text-zinc-300 hover:border-[#0f4c81] hover:text-[#0f4c81] transition">Edit</button>
+                            <button x-show="editingDept === d" type="button" @click="saveEditDept()" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-bold">Save</button>
+                            <button x-show="editingDept === d" type="button" @click="cancelEditDept()" class="px-2 py-1 rounded-lg border border-slate-200 dark:border-zinc-700 text-[10px] font-bold">Cancel</button>
+                            <button type="button" @click="removeDept(d)" class="px-2 py-1 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-bold transition" title="Remove">✕</button>
+                        </div>
+                    </div>
+                </template>
             </div>
-            <div class="space-y-3 text-xs font-bold">
-                <label class="flex items-center gap-2 cursor-pointer">
-                    <input type="checkbox" x-model="webhookConfig.enabled" :disabled="!hasWriteAccess('master')" class="w-4 h-4 rounded accent-[#f26522]">
-                    <span class="uppercase tracking-wider text-[10px]">Enable Webhook Notifications</span>
-                </label>
-                <input type="url" x-model="webhookConfig.url" :disabled="!hasWriteAccess('master')" placeholder="https://hooks.slack.com/services/..." class="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-xl font-mono text-xs outline-none focus:border-[#f26522]">
-                <div class="flex flex-wrap gap-4 text-[10px] uppercase tracking-wider text-slate-600 dark:text-zinc-300">
-                    <label class="flex items-center gap-1.5"><input type="checkbox" x-model="webhookConfig.notifySecurity" :disabled="!hasWriteAccess('master')" class="accent-[#0f4c81]"> Security Flags</label>
-                    <label class="flex items-center gap-1.5"><input type="checkbox" x-model="webhookConfig.notifyLeaves" :disabled="!hasWriteAccess('master')" class="accent-[#0f4c81]"> Time-Off</label>
-                    <label class="flex items-center gap-1.5"><input type="checkbox" x-model="webhookConfig.notifyCorrections" :disabled="!hasWriteAccess('master')" class="accent-[#0f4c81]"> Punch Corrections</label>
+        </div>
+
+        <!-- Roles & Access Matrix (8 cols) -->
+        <div class="lg:col-span-8 rc-card p-4 sm:p-5 rounded-2xl space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-800 pb-3">
+                <div>
+                    <h5 class="text-sm font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Roles &amp; Module Permissions</h5>
+                    <p class="text-[10px] font-semibold text-slate-400">Read/write privileges and superuser scope per role</p>
                 </div>
-                <div x-show="hasWriteAccess('master')" class="flex flex-wrap justify-end gap-2 pt-1">
-                    <button @click="postDailyWhosOutWebhook()" class="px-4 py-2.5 rounded-xl bg-[#0f4c81] hover:bg-[#0a365c] text-white text-[10px] font-extrabold uppercase tracking-wider transition">Send Who's Out Now</button>
-                    <button @click="saveWebhookConfig()" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#f26522] to-[#e05212] hover:brightness-110 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-sm transition">Save Settings</button>
-                </div>
+                <span class="px-2.5 py-1 rounded-full bg-orange-50 dark:bg-orange-950/40 text-[#f26522] text-[10px] font-extrabold uppercase tabular-nums" x-text="roles.length + ' Roles'"></span>
             </div>
-        </section>
+
+            <div x-show="hasWriteAccess('master')" class="flex gap-2">
+                <input type="text" x-model="newRoleName" @keyup.enter="addRole()" placeholder="New role title..."
+                       class="flex-1 h-10 px-3.5 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-xl outline-none text-xs font-bold text-slate-800 dark:text-zinc-100 focus:border-[#f26522]">
+                <button type="button" @click="addRole()" class="h-10 px-4 bg-[#f26522] hover:bg-[#d95318] text-white rounded-xl font-extrabold text-[10px] uppercase tracking-wider transition shrink-0">+ Add</button>
+            </div>
+
+            <div class="space-y-2.5 max-h-[520px] overflow-y-auto custom-scrollbar pr-1">
+                <template x-for="r in roles" :key="r">
+                    <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-zinc-950/60 border border-slate-200/80 dark:border-zinc-800 space-y-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <template x-if="editingRole !== r">
+                                <span class="text-xs font-extrabold uppercase text-slate-900 dark:text-white" x-text="r"></span>
+                            </template>
+                            <template x-if="editingRole === r">
+                                <input type="text" x-model="editRoleValue" @keyup.enter="saveEditRole()" @keyup.escape="cancelEditRole()"
+                                       class="h-8 px-2.5 bg-white dark:bg-zinc-900 border border-[#0f4c81] rounded-lg text-xs font-bold text-slate-900 dark:text-white outline-none">
+                            </template>
+
+                            <div x-show="hasWriteAccess('master')" class="flex items-center gap-1.5">
+                                <button x-show="editingRole !== r" type="button" @click="startEditRole(r)" class="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-zinc-700 text-[10px] font-bold text-slate-600 dark:text-zinc-300 hover:border-[#0f4c81] hover:text-[#0f4c81] transition">Edit</button>
+                                <button x-show="editingRole === r" type="button" @click="saveEditRole()" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-bold">Save</button>
+                                <button x-show="editingRole === r" type="button" @click="cancelEditRole()" class="px-2 py-1 rounded-lg border border-slate-200 dark:border-zinc-700 text-[10px] font-bold">Cancel</button>
+                                <button type="button" @click="removeRole(r)" class="px-2 py-1 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-bold transition" title="Remove">✕</button>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+                            <template x-for="mItem in menuItems.filter(m => m.admin)" :key="r + '-' + mItem.id">
+                                <div class="p-2 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200/70 dark:border-zinc-800 space-y-1.5">
+                                    <span class="block text-[9px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-zinc-300 truncate" x-text="mItem.label"></span>
+                                    <div class="flex items-center gap-1">
+                                        <button type="button" :disabled="!hasWriteAccess('master')" @click="toggleRoleAccess(r, mItem.id, false)"
+                                                :class="(roleAccess[r] || []).includes(mItem.id) ? 'bg-[#0f4c81] text-white border-[#0f4c81]' : 'bg-slate-50 dark:bg-zinc-950 text-slate-500 border-slate-200 dark:border-zinc-800'"
+                                                class="flex-1 py-1 rounded border text-[9px] font-extrabold uppercase transition disabled:opacity-60">Read</button>
+                                        <button type="button" :disabled="!hasWriteAccess('master')" @click="toggleRoleAccess(r, mItem.id, true)"
+                                                :class="(roleAccess[r] || []).includes(mItem.id + '_write') ? 'bg-[#f26522] text-white border-[#f26522]' : 'bg-slate-50 dark:bg-zinc-950 text-slate-500 border-slate-200 dark:border-zinc-800'"
+                                                class="flex-1 py-1 rounded border text-[9px] font-extrabold uppercase transition disabled:opacity-60">Write</button>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+
+                        <label class="inline-flex items-center gap-2 text-[10px] font-bold text-slate-600 dark:text-zinc-400 cursor-pointer">
+                            <input type="checkbox" :disabled="!hasWriteAccess('master')"
+                                   :checked="(roleAccess[r] || []).includes('superuser')"
+                                   @change="toggleRoleAccess(r, 'superuser', false)"
+                                   class="rounded text-[#f26522] focus:ring-[#f26522]">
+                            <span>Cross-Department Access (Superuser)</span>
+                        </label>
+                    </div>
+                </template>
+            </div>
+        </div>
     </div>
 
-    <!-- Immutable Admin Audit Trail -->
-    <section class="rc-card p-4 rounded-2xl space-y-4">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/70 dark:border-zinc-800 pb-4">
-            <div>
-                <h5 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Immutable Admin Audit Trail</h5>
-                <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Every attendance override, approval, payroll lock, and PIN reset is recorded</p>
+    <!-- TAB 2: SHIFTS & HOLIDAYS (Expiry + Week-Offs + Shifts + Holidays) -->
+    <div x-show="masterSection === 'schedule'" class="space-y-4">
+        <div class="rc-card p-4 sm:p-5 rounded-2xl space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 dark:border-zinc-800 pb-3">
+                <div>
+                    <h5 class="text-sm font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Leave/Permission Expiry &amp; Week-Offs</h5>
+                    <p class="text-[10px] font-semibold text-slate-400">DOJ-prorated allowance expiry mode and exempt week-off days</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-3">
+                    <div class="flex items-center gap-1.5">
+                        <span class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">Leave:</span>
+                        <button type="button" :disabled="!hasWriteAccess('master')" @click="setLeaveExpiryMode('month')"
+                                :class="leaveExpiryMode === 'month' ? 'bg-[#0f4c81] text-white border-[#0f4c81]' : 'bg-slate-50 dark:bg-zinc-950 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800'"
+                                class="px-2.5 py-1 rounded-lg border text-[9px] font-extrabold uppercase transition disabled:opacity-60">Month</button>
+                        <button type="button" :disabled="!hasWriteAccess('master')" @click="setLeaveExpiryMode('year')"
+                                :class="leaveExpiryMode === 'year' ? 'bg-[#f26522] text-white border-[#f26522]' : 'bg-slate-50 dark:bg-zinc-950 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800'"
+                                class="px-2.5 py-1 rounded-lg border text-[9px] font-extrabold uppercase transition disabled:opacity-60">Year</button>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                        <span class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">Perm:</span>
+                        <button type="button" :disabled="!hasWriteAccess('master')" @click="setPermExpiryMode('month')"
+                                :class="permExpiryMode === 'month' ? 'bg-[#0f4c81] text-white border-[#0f4c81]' : 'bg-slate-50 dark:bg-zinc-950 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800'"
+                                class="px-2.5 py-1 rounded-lg border text-[9px] font-extrabold uppercase transition disabled:opacity-60">Month</button>
+                        <button type="button" :disabled="!hasWriteAccess('master')" @click="setPermExpiryMode('year')"
+                                :class="permExpiryMode === 'year' ? 'bg-[#f26522] text-white border-[#f26522]' : 'bg-slate-50 dark:bg-zinc-950 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800'"
+                                class="px-2.5 py-1 rounded-lg border text-[9px] font-extrabold uppercase transition disabled:opacity-60">Year</button>
+                    </div>
+                </div>
             </div>
-            <input type="search" x-model="auditSearch" placeholder="SEARCH ACTOR, ACTION, EMPLOYEE..." class="h-10 px-4 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-[10px] font-bold uppercase tracking-wider w-full sm:w-64 outline-none focus:border-[#0f4c81]">
+
+            <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 mr-1">Week-Offs:</span>
+                <template x-for="(dLabel, dIdx) in ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']" :key="'wo-' + dIdx">
+                    <button type="button" :disabled="!hasWriteAccess('master')" @click="toggleWeekOffDay(dIdx)"
+                            :class="(weekOffDays || []).includes(dIdx) ? 'bg-[#0f4c81] text-white border-[#0f4c81]' : 'bg-slate-50 dark:bg-zinc-950 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800'"
+                            class="px-2.5 py-1 rounded-lg border text-[10px] font-extrabold uppercase transition disabled:opacity-60"
+                            x-text="dLabel"></button>
+                </template>
+            </div>
         </div>
-        <div class="overflow-x-auto border border-slate-200 dark:border-zinc-800 rounded-2xl max-h-[380px] overflow-y-auto custom-scrollbar">
-            <table class="w-full min-w-[780px] text-left text-xs">
-                <thead class="sticky top-0 z-10 bg-slate-100/95 dark:bg-zinc-900/95 border-b border-slate-200 dark:border-zinc-800 text-[9px] font-extrabold uppercase tracking-wider text-slate-500">
-                    <tr><th class="p-3.5 pl-5">Timestamp</th><th class="p-3.5">Actor</th><th class="p-3.5">Action</th><th class="p-3.5">Target</th><th class="p-3.5">Change</th><th class="p-3.5 pr-5">Log Date</th></tr>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+            <!-- Shift Schedules -->
+            <div class="rc-card p-4 sm:p-5 rounded-2xl space-y-4">
+                <div class="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-800 pb-3">
+                    <div>
+                        <h5 class="text-sm font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Shift Schedules</h5>
+                        <p class="text-[10px] font-semibold text-slate-400">Daily shift timings</p>
+                    </div>
+                    <span class="px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 text-[10px] font-extrabold uppercase tabular-nums" x-text="shifts.length"></span>
+                </div>
+
+                <div x-show="hasWriteAccess('master')" class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                    <input type="text" x-model="newShift.name" placeholder="Shift name..."
+                           class="sm:col-span-2 h-10 px-3 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-xl outline-none text-xs font-bold text-slate-800 dark:text-zinc-100 focus:border-[#0f4c81]">
+                    <input type="time" x-model="newShift.inTime" class="h-10 px-2.5 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-xl outline-none text-xs font-bold text-slate-800 dark:text-zinc-100">
+                    <input type="time" x-model="newShift.outTime" class="h-10 px-2.5 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-xl outline-none text-xs font-bold text-slate-800 dark:text-zinc-100">
+                    <button type="button" @click="addShift()" class="sm:col-span-4 h-10 bg-[#0f4c81] hover:bg-[#0a365c] text-white rounded-xl font-extrabold text-[10px] uppercase tracking-wider transition">+ Create Schedule</button>
+                </div>
+
+                <div class="space-y-2 max-h-[340px] overflow-y-auto custom-scrollbar pr-1">
+                    <template x-for="s in shifts" :key="s.name">
+                        <div class="p-3 bg-slate-50 dark:bg-zinc-950/60 border border-slate-200/80 dark:border-zinc-800 rounded-xl flex flex-wrap items-center justify-between gap-2">
+                            <template x-if="editingShift !== s.name">
+                                <div class="min-w-0">
+                                    <span class="text-xs font-extrabold uppercase text-slate-900 dark:text-white" x-text="s.name"></span>
+                                    <span class="ml-2 text-[10px] font-mono font-bold text-[#0f4c81] dark:text-blue-400" x-text="s.inTime + ' – ' + s.outTime"></span>
+                                </div>
+                            </template>
+                            <template x-if="editingShift === s.name">
+                                <div class="flex flex-wrap items-center gap-1.5 flex-1">
+                                    <input type="text" x-model="editShiftForm.name" class="h-8 px-2.5 bg-white dark:bg-zinc-900 border border-[#0f4c81] rounded-lg text-xs font-bold text-slate-900 dark:text-white outline-none">
+                                    <input type="time" x-model="editShiftForm.inTime" class="h-8 px-2 bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs font-bold">
+                                    <input type="time" x-model="editShiftForm.outTime" class="h-8 px-2 bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs font-bold">
+                                </div>
+                            </template>
+
+                            <div x-show="hasWriteAccess('master')" class="flex items-center gap-1.5 shrink-0">
+                                <button x-show="editingShift !== s.name" type="button" @click="startEditShift(s)" class="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-zinc-700 text-[10px] font-bold text-slate-600 dark:text-zinc-300 hover:border-[#0f4c81] hover:text-[#0f4c81] transition">Edit</button>
+                                <button x-show="editingShift === s.name" type="button" @click="saveEditShift()" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-bold">Save</button>
+                                <button x-show="editingShift === s.name" type="button" @click="cancelEditShift()" class="px-2 py-1 rounded-lg border border-slate-200 dark:border-zinc-700 text-[10px] font-bold">Cancel</button>
+                                <button type="button" @click="removeShift(s.name)" class="px-2 py-1 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-bold transition" title="Remove">✕</button>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+
+            <!-- Department Leave / Holiday List -->
+            <div class="rc-card p-4 sm:p-5 rounded-2xl space-y-4">
+                <div class="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-800 pb-3">
+                    <div>
+                        <h5 class="text-sm font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Holiday Calendar</h5>
+                        <p class="text-[10px] font-semibold text-slate-400">Company &amp; department holidays</p>
+                    </div>
+                    <span class="px-2.5 py-1 rounded-full bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 text-[10px] font-extrabold uppercase tabular-nums" x-text="holidayList.length"></span>
+                </div>
+
+                <div x-show="hasWriteAccess('master')" class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input type="text" x-model="newHoliday.name" placeholder="Holiday title..."
+                           class="h-10 px-3 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-xl outline-none text-xs font-bold text-slate-800 dark:text-zinc-100 focus:border-[#0f4c81]">
+                    <input type="date" x-model="newHoliday.date"
+                           class="h-10 px-3 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-xl outline-none text-xs font-bold text-slate-800 dark:text-zinc-100">
+                    <select x-model="newHoliday.dept"
+                            class="h-10 px-3 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-xl outline-none text-xs font-bold text-slate-800 dark:text-zinc-100">
+                        <option value="All">All Departments</option>
+                        <template x-for="d in departments" :key="'hd-'+d"><option :value="d" x-text="d"></option></template>
+                    </select>
+                    <button type="button" @click="addHoliday()" class="sm:col-span-3 h-10 bg-[#0f4c81] hover:bg-[#0a365c] text-white rounded-xl font-extrabold text-[10px] uppercase tracking-wider transition">+ Add Holiday</button>
+                </div>
+
+                <div class="space-y-2 max-h-[340px] overflow-y-auto custom-scrollbar pr-1">
+                    <template x-for="hol in holidayList" :key="hol.id">
+                        <div class="p-3 bg-slate-50 dark:bg-zinc-950/60 border border-slate-200/80 dark:border-zinc-800 rounded-xl flex flex-wrap items-center justify-between gap-2">
+                            <template x-if="editingHolidayId !== hol.id">
+                                <div class="min-w-0">
+                                    <span class="text-xs font-extrabold uppercase text-slate-900 dark:text-white" x-text="hol.name"></span>
+                                    <span class="ml-2 text-[10px] font-mono font-bold text-violet-600 dark:text-violet-400" x-text="hol.date"></span>
+                                    <span class="ml-1.5 text-[9px] font-bold uppercase text-slate-400" x-text="'· ' + (hol.dept || 'All')"></span>
+                                </div>
+                            </template>
+                            <template x-if="editingHolidayId === hol.id">
+                                <div class="flex flex-wrap items-center gap-1.5 flex-1">
+                                    <input type="text" x-model="editHolidayForm.name" class="h-8 px-2.5 bg-white dark:bg-zinc-900 border border-[#0f4c81] rounded-lg text-xs font-bold text-slate-900 dark:text-white outline-none">
+                                    <input type="date" x-model="editHolidayForm.date" class="h-8 px-2 bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs font-bold">
+                                    <select x-model="editHolidayForm.dept" class="h-8 px-2 bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs font-bold">
+                                        <option value="All">All</option>
+                                        <template x-for="d in departments" :key="'ehd-'+d"><option :value="d" x-text="d"></option></template>
+                                    </select>
+                                </div>
+                            </template>
+
+                            <div x-show="hasWriteAccess('master')" class="flex items-center gap-1.5 shrink-0">
+                                <button x-show="editingHolidayId !== hol.id" type="button" @click="startEditHoliday(hol)" class="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-zinc-700 text-[10px] font-bold text-slate-600 dark:text-zinc-300 hover:border-[#0f4c81] hover:text-[#0f4c81] transition">Edit</button>
+                                <button x-show="editingHolidayId === hol.id" type="button" @click="saveEditHoliday()" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-bold">Save</button>
+                                <button x-show="editingHolidayId === hol.id" type="button" @click="cancelEditHoliday()" class="px-2 py-1 rounded-lg border border-slate-200 dark:border-zinc-700 text-[10px] font-bold">Cancel</button>
+                                <button type="button" @click="removeHoliday(hol.id)" class="px-2 py-1 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-bold transition" title="Remove">✕</button>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB 3: COMMS & SECURITY (Letterhead, Policies, Broadcast, Trusted IPs & Webhook) -->
+    <div x-show="masterSection === 'comms'" class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+        <!-- Left Column: Letterhead, Policies & Broadcast -->
+        <div class="space-y-4">
+            <div class="rc-card p-4 sm:p-5 rounded-2xl space-y-3">
+                <div class="flex items-center justify-between">
+                    <h5 class="text-xs font-extrabold uppercase tracking-wider text-slate-900 dark:text-white">Payslip Letterhead</h5>
+                    <span class="text-[10px] font-bold text-slate-400">Header Address</span>
+                </div>
+                <div class="flex gap-2">
+                    <input type="text" :disabled="!hasWriteAccess('master')" x-model="companyAddressDraft" placeholder="Company address for payslips..."
+                           class="flex-1 h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]">
+                    <button x-show="hasWriteAccess('master')" type="button" @click="saveCompanyAddress()"
+                            class="h-10 px-4 rounded-xl bg-[#0f4c81] hover:bg-[#0a365c] text-white text-[10px] font-extrabold uppercase tracking-wider transition shrink-0">Save</button>
+                </div>
+            </div>
+
+            <div class="rc-card p-4 sm:p-5 rounded-2xl space-y-3">
+                <div class="flex items-center justify-between">
+                    <h5 class="text-xs font-extrabold uppercase tracking-wider text-slate-900 dark:text-white">Company Policies</h5>
+                    <span class="px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/50 text-[#0f4c81] dark:text-blue-300 text-[10px] font-extrabold tabular-nums"
+                          x-text="policyComplianceStats.done + '/' + policyComplianceStats.total + ' Signed'"></span>
+                </div>
+                <textarea rows="3" :disabled="!hasWriteAccess('master')" x-model="policyNoteDraft" placeholder="Enter company policies and guidelines..."
+                          class="w-full p-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs font-semibold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]"></textarea>
+                <div x-show="hasWriteAccess('master')" class="flex justify-end">
+                    <button type="button" @click="savePoliciesNote()"
+                            class="h-9 px-4 rounded-xl bg-[#f26522] hover:bg-[#d95318] text-white text-[10px] font-extrabold uppercase tracking-wider transition">Save &amp; Require Re-Sign</button>
+                </div>
+            </div>
+
+            <div class="rc-card p-4 sm:p-5 rounded-2xl space-y-3">
+                <div class="flex items-center justify-between">
+                    <h5 class="text-xs font-extrabold uppercase tracking-wider text-slate-900 dark:text-white">Live Broadcast Notice</h5>
+                    <button x-show="activeBroadcast && hasWriteAccess('master')" type="button" @click="clearBroadcast()"
+                            class="text-[10px] font-extrabold uppercase text-rose-600 hover:underline">Clear Active</button>
+                </div>
+                <div class="flex flex-col sm:flex-row gap-2">
+                    <select :disabled="!hasWriteAccess('master')" x-model="broadcastDept"
+                            class="h-10 px-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs font-bold text-slate-900 dark:text-white outline-none">
+                        <option value="All">All Depts</option>
+                        <template x-for="d in departments" :key="'bd-'+d"><option :value="d" x-text="d"></option></template>
+                    </select>
+                    <input type="text" :disabled="!hasWriteAccess('master')" x-model="broadcastMessage" @keyup.enter="sendBroadcast()" placeholder="Announcement message..."
+                           class="flex-1 h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#f26522]">
+                    <button x-show="hasWriteAccess('master')" type="button" @click="sendBroadcast()"
+                            class="h-10 px-4 rounded-xl bg-[#0f4c81] hover:bg-[#0a365c] text-white text-[10px] font-extrabold uppercase tracking-wider transition shrink-0">Send</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right Column: Trusted Office IPs & Webhook -->
+        <div class="space-y-4">
+            <div class="rc-card p-4 sm:p-5 rounded-2xl space-y-3">
+                <div class="flex items-center justify-between">
+                    <h5 class="text-xs font-extrabold uppercase tracking-wider text-slate-900 dark:text-white">Trusted Office IPs</h5>
+                    <span class="text-[10px] font-bold text-slate-400 tabular-nums" x-text="trustedOfficeIps.length + ' Configured'"></span>
+                </div>
+                <div x-show="hasWriteAccess('master')" class="flex gap-2">
+                    <input type="text" x-model="newOfficeIp" @keyup.enter="addOfficeIp()" placeholder="IP or prefix (e.g. 203.0.113.)..."
+                           class="flex-1 h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs font-mono font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]">
+                    <button type="button" @click="addOfficeIp()" class="h-10 px-4 rounded-xl bg-[#0f4c81] hover:bg-[#0a365c] text-white text-[10px] font-extrabold uppercase tracking-wider transition shrink-0">+ Add IP</button>
+                </div>
+                <div class="flex flex-wrap gap-1.5 max-h-[140px] overflow-y-auto custom-scrollbar">
+                    <template x-for="ip in trustedOfficeIps" :key="ip">
+                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-[#0f4c81] dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/50 text-[11px] font-mono font-bold">
+                            <span x-text="ip"></span>
+                            <button x-show="hasWriteAccess('master')" type="button" @click="removeOfficeIp(ip)" class="text-rose-500 hover:text-rose-700 font-sans font-black">✕</button>
+                        </span>
+                    </template>
+                </div>
+            </div>
+
+            <div class="rc-card p-4 sm:p-5 rounded-2xl space-y-3">
+                <div class="flex items-center justify-between">
+                    <h5 class="text-xs font-extrabold uppercase tracking-wider text-slate-900 dark:text-white">Slack / Teams Webhook</h5>
+                    <label class="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase text-slate-600 dark:text-zinc-300 cursor-pointer">
+                        <input type="checkbox" :disabled="!hasWriteAccess('master')" x-model="webhookConfig.enabled" class="rounded text-[#f26522]">
+                        <span>Enabled</span>
+                    </label>
+                </div>
+                <input type="url" :disabled="!hasWriteAccess('master')" x-model="webhookConfig.url" placeholder="https://hooks.slack.com/services/..."
+                       class="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs font-mono font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]">
+                <div class="flex flex-wrap items-center gap-3 text-[10px] font-bold text-slate-600 dark:text-zinc-300">
+                    <label class="inline-flex items-center gap-1 cursor-pointer"><input type="checkbox" :disabled="!hasWriteAccess('master')" x-model="webhookConfig.notifySecurity"> Security</label>
+                    <label class="inline-flex items-center gap-1 cursor-pointer"><input type="checkbox" :disabled="!hasWriteAccess('master')" x-model="webhookConfig.notifyLeaves"> Time-Off</label>
+                    <label class="inline-flex items-center gap-1 cursor-pointer"><input type="checkbox" :disabled="!hasWriteAccess('master')" x-model="webhookConfig.notifyCorrections"> Corrections</label>
+                </div>
+                <div x-show="hasWriteAccess('master')" class="flex items-center justify-between gap-2 pt-1">
+                    <button type="button" @click="postDailyWhosOutWebhook()" class="h-9 px-3 rounded-xl border border-slate-200 dark:border-zinc-700 text-[10px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 transition">Send Who's Out</button>
+                    <button type="button" @click="saveWebhookConfig()" class="h-9 px-4 rounded-xl bg-[#f26522] hover:bg-[#d95318] text-white text-[10px] font-extrabold uppercase tracking-wider transition">Save Webhook</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB 4: IMMUTABLE AUDIT LOG -->
+    <div x-show="masterSection === 'audit'" class="rc-card p-4 sm:p-5 rounded-2xl space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/70 dark:border-zinc-800 pb-3">
+            <div>
+                <h5 class="text-sm font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Admin Audit Trail</h5>
+                <p class="text-[10px] font-semibold text-slate-400">Recorded attendance, payroll, policy, and access changes</p>
+            </div>
+            <input type="text" x-model="auditSearch" placeholder="Search actor, target, or action..."
+                   class="w-full sm:w-64 h-9 px-3.5 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]">
+        </div>
+
+        <div class="overflow-x-auto border border-slate-200 dark:border-zinc-800 rounded-xl max-h-[420px] custom-scrollbar">
+            <table class="w-full text-left text-xs">
+                <thead class="sticky top-0 bg-[#0a2e57] dark:bg-[#0e1a30] text-[10px] font-extrabold uppercase tracking-wider text-white">
+                    <tr>
+                        <th class="px-3.5 py-2.5">When</th>
+                        <th class="px-3.5 py-2.5">Actor</th>
+                        <th class="px-3.5 py-2.5">Action</th>
+                        <th class="px-3.5 py-2.5">Target</th>
+                        <th class="px-3.5 py-2.5">Change</th>
+                    </tr>
                 </thead>
-                <tbody class="divide-y divide-slate-200/60 dark:divide-zinc-800 font-bold text-slate-700 dark:text-zinc-300">
-                    <template x-for="log in filteredAuditLogs" :key="log.id">
-                        <tr class="hover:bg-slate-50 dark:hover:bg-zinc-950/50">
-                            <td class="p-3.5 pl-5 whitespace-nowrap text-slate-500 font-mono text-[11px]" x-text="formatAuditDateTime(log.created_at)"></td>
-                            <td class="p-3.5" x-text="log.actor_name"></td>
-                            <td class="p-3.5"><span class="px-2 py-0.5 rounded-lg bg-blue-50 dark:bg-zinc-800 text-[#0f4c81] dark:text-blue-300 font-mono text-[10px] font-extrabold" x-text="log.action"></span></td>
-                            <td class="p-3.5" x-text="log.target_name || '—'"></td>
-                            <td class="p-3.5 font-mono text-[11px]"><span class="text-slate-400" x-text="log.old_value"></span> → <strong class="text-[#f26522]" x-text="log.new_value"></strong></td>
-                            <td class="p-3.5 pr-5 font-mono text-slate-500" x-text="log.log_date"></td>
+                <tbody class="divide-y divide-slate-200/70 dark:divide-zinc-800 font-semibold text-slate-700 dark:text-zinc-300">
+                    <template x-for="a in filteredAuditLogs" :key="a.id">
+                        <tr class="hover:bg-slate-50 dark:hover:bg-zinc-900/50">
+                            <td class="px-3.5 py-2.5 font-mono text-[10px] text-slate-500 whitespace-nowrap" x-text="formatAuditDateTime(a.created_at)"></td>
+                            <td class="px-3.5 py-2.5 text-[11px] font-extrabold text-slate-900 dark:text-white whitespace-nowrap" x-text="a.actor_name"></td>
+                            <td class="px-3.5 py-2.5 whitespace-nowrap">
+                                <span class="px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-[#0f4c81] dark:text-blue-300 text-[9px] font-extrabold uppercase" x-text="a.action"></span>
+                            </td>
+                            <td class="px-3.5 py-2.5 text-[11px] whitespace-nowrap" x-text="a.target_name || a.log_date || '—'"></td>
+                            <td class="px-3.5 py-2.5 font-mono text-[10px]" x-text="(a.old_value ? a.old_value + ' → ' : '') + (a.new_value || '')"></td>
                         </tr>
                     </template>
                     <tr x-show="filteredAuditLogs.length === 0">
-                        <td colspan="6" class="p-8 text-center text-slate-400 text-[10px] font-bold uppercase tracking-widest">No audit entries found.</td>
+                        <td colspan="5" class="py-8 text-center text-[10px] font-extrabold uppercase tracking-widest text-slate-400">No audit entries match.</td>
                     </tr>
                 </tbody>
             </table>
         </div>
-    </section>
+    </div>
 </div>
-                    </div>
                 </div>
             </template>
         </div>
@@ -5038,7 +4913,7 @@
 <!-- Notifications Modal -->
 <div x-show="showNotifications" class="fixed inset-0 z-[5000] flex items-center justify-center p-4" x-transition.opacity.duration.300ms x-cloak>
     <div class="absolute inset-0 bg-slate-950/60 backdrop-blur-md" @click="showNotifications = false"></div>
-    <div x-data="{ openGroups: ['events', 'alerts', 'pending', 'corrections', 'compoff', 'expenses', 'swaps', 'myRequests', 'docs', 'monthEvents'] }" class="relative w-full max-w-md bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl flex flex-col p-6 max-h-[85vh] border border-slate-200 dark:border-zinc-800 overflow-hidden">
+    <div x-data="{ openGroups: ['events', 'alerts', 'pending', 'corrections', 'compoff', 'expenses', 'swaps', 'incomingSwaps', 'myRequests', 'docs', 'monthEvents'] }" class="relative w-full max-w-md bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl flex flex-col p-6 max-h-[85vh] border border-slate-200 dark:border-zinc-800 overflow-hidden">
         <div class="flex items-center justify-between mb-5 border-b border-slate-200/70 dark:border-zinc-800 pb-4">
             <div class="flex items-center gap-3">
                 <div class="w-10 h-10 rounded-xl bg-[#0f4c81]/10 border border-[#0f4c81]/20 text-[#0f4c81] dark:text-blue-400 flex items-center justify-center">
@@ -5245,6 +5120,25 @@
                                 <button @click="reviewShiftSwap(s.id, 'approved')" class="py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-extrabold text-[10px] uppercase tracking-wider transition">Approve</button>
                                 <button @click="reviewShiftSwap(s.id, 'rejected')" class="py-2 bg-slate-200 dark:bg-zinc-800 hover:bg-rose-500 hover:text-white text-slate-700 dark:text-zinc-300 rounded-xl font-extrabold text-[10px] uppercase tracking-wider transition">Decline</button>
                             </div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+
+            <!-- Incoming Shift Swap Requests (For Swap Teammate) -->
+            <div x-show="userSession && pendingIncomingShiftSwaps.length > 0" class="bg-slate-50 dark:bg-zinc-950/60 rounded-2xl border border-slate-200/70 dark:border-zinc-800 overflow-hidden">
+                <button @click="openGroups.includes('incomingSwaps') ? openGroups = openGroups.filter(i => i !== 'incomingSwaps') : openGroups.push('incomingSwaps')" class="w-full flex justify-between items-center p-4 text-[10px] font-extrabold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                    <span class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-indigo-500 animate-pulse"></span>Shift Swap Requests (You) <span class="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300 text-[9px]" x-text="pendingIncomingShiftSwaps.length"></span></span>
+                    <span class="text-slate-400 font-mono" x-text="openGroups.includes('incomingSwaps') ? '▼' : '▶'"></span>
+                </button>
+                <div x-show="openGroups.includes('incomingSwaps')" x-collapse class="p-3 pt-0 space-y-2">
+                    <template x-for="s in pendingIncomingShiftSwaps" :key="'inb-insw-' + s.id">
+                        <div class="bg-white dark:bg-zinc-900 p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 space-y-1.5">
+                            <div class="flex items-center justify-between gap-2 text-xs font-extrabold">
+                                <span x-text="s.requesterName + ' wants to swap with you'"></span>
+                                <span class="font-mono text-[#f26522]" x-text="formatDate(s.swapDate)"></span>
+                            </div>
+                            <p class="text-[10px] font-semibold text-slate-500" x-text="s.requesterShift + ' ⇄ ' + s.targetShift + ' · ' + s.reason"></p>
                         </div>
                     </template>
                 </div>
