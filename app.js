@@ -2760,6 +2760,22 @@ window.attendanceApp = () => {
             return this.members.find(m => m.id === idOrEmpId || m.empId === idOrEmpId) || null;
         },
 
+
+        getLeaveDurationDays() {
+            if (!this.newLeave?.startDate || !this.newLeave?.endDate) return 0;
+            const s = new Date(this.newLeave.startDate + 'T00:00:00Z');
+            const e = new Date(this.newLeave.endDate + 'T00:00:00Z');
+            if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime()) || e < s) return 0;
+            const days = Math.round((e - s) / 86400000) + 1;
+            if (this.newLeave.type === 'h' || this.newLeave.type === 'loph') return days * 0.5;
+            if (this.newLeave.type === '1p' || this.newLeave.type === 'lop1') return 0.125;
+            if (this.newLeave.type === '2p' || this.newLeave.type === 'lop2') return 0.25;
+            return days;
+        },
+        getCorrectionDurationLabel() {
+            const mins = this.diffInMins(this.correctionForm?.inTime, this.correctionForm?.outTime);
+            return mins > 0 ? this.formatBreakDisplay(mins) : '0m';
+        },
         submitLeave() {
             if (this.isImpersonating) return this.showNote("Read-only preview mode. Exit Staff View to submit requests.", "error");
             if (!this.newLeave.type || !this.newLeave.startDate || !this.newLeave.endDate) return this.showNote("Request type and dates are required", "error");
@@ -6064,8 +6080,8 @@ window.attendanceApp = () => {
             async submitPunchCorrection() {
                 if (!this.userSession || this.isImpersonating) return;
                 const { date, inTime, outTime, reason } = this.correctionForm;
-                if (!date || !inTime || !outTime || !reason.trim()) {
-                    return this.showNote('All punch correction fields are required', 'error');
+                if (!date || (!inTime && !outTime) || !reason.trim()) {
+                    return this.showNote('Date, at least one punch time (In or Out), and reason are required', 'error');
                 }
                 if (this.isDateLocked(date)) return this.showNote('Cannot request correction for a locked payroll month', 'error');
 
@@ -6076,8 +6092,8 @@ window.attendanceApp = () => {
                     memberName: this.userSession.name,
                     dept: this.userSession.dept || 'General',
                     logDate: date,
-                    requestedIn: format24To12(inTime),
-                    requestedOut: format24To12(outTime),
+                    requestedIn: inTime ? format24To12(inTime) : (this.punchLogs[date]?.[this.userSession.id]?.in || '--:--'),
+                    requestedOut: outTime ? format24To12(outTime) : (this.punchLogs[date]?.[this.userSession.id]?.out || '--:--'),
                     reason: reason.trim(),
                     status: 'pending',
                     requestedAt: new Date().toISOString()

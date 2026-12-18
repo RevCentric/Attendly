@@ -333,35 +333,10 @@
                                   :class="view === item.id ? 'bg-white/25 text-white' : 'bg-[#f26522] text-white'"></span>
                         </button>
 
-                        <!-- Submenu Accordion Chevron -->
-                        <button x-show="getSubmenus(item.id).length > 0"
-                                type="button"
-                                @click.stop="toggleSubmenu(item.id)"
-                                aria-label="Toggle submenu"
-                                class="w-8 h-10 rounded-xl flex items-center justify-center text-blue-200/70 hover:text-white hover:bg-white/10 transition shrink-0">
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8"
-                                 class="transition-transform duration-200" :class="openMenus[item.id] ? 'rotate-90 text-orange-300' : ''">
-                                <polyline points="9 18 15 12 9 6"/>
-                            </svg>
-                        </button>
+
                     </div>
 
-                    <!-- Nested Submenu Items -->
-                    <div x-show="getSubmenus(item.id).length > 0 && openMenus[item.id]"
-                         x-collapse
-                         class="rc-sidebar-submenu pl-3.5 ml-3.5 space-y-0.5 py-0.5">
-                        <template x-for="(sub, sIdx) in getSubmenus(item.id)" :key="item.id + '-sub-' + sIdx">
-                            <button type="button"
-                                    @click="sub.action(); navDrawerOpen = false;"
-                                    :class="(sub.active && sub.active())
-                                        ? 'rc-sidebar-subitem-active font-extrabold'
-                                        : 'rc-sidebar-subitem font-bold'"
-                                    class="w-full py-2 px-2.5 rounded-lg text-[10px] tracking-wider flex items-center justify-between gap-2 text-left">
-                                <span class="truncate" x-text="sub.label"></span>
-                                <span x-show="sub.active && sub.active()" class="w-1.5 h-1.5 rounded-full bg-[#f26522] shrink-0"></span>
-                            </button>
-                        </template>
-                    </div>
+
                 </div>
             </template>
         </nav>
@@ -423,26 +398,20 @@
                               class="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-black tabular-nums flex items-center justify-center ring-2 ring-[#09274a]"></span>
                     </button>
 
-                    <!-- User Profile Card & Utilities Dropdown -->
+                    <!-- User Profile Card & Utilities Dropdown (Icon Only) -->
                     <div class="relative" x-data="{ showUserDropdown: false }">
                         <button type="button"
                                 @click="showUserDropdown = !showUserDropdown"
                                 @click.away="showUserDropdown = false"
-                                class="h-10 py-1.5 px-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 flex items-center gap-2.5 text-white transition shrink-0">
+                                :aria-label="userSession?.name || 'Master Admin'"
+                                :title="(userSession?.name || 'Master Admin') + ' · ' + (userSession?.role || 'Administrator')"
+                                class="h-10 w-10 p-0.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-center text-white transition shrink-0">
                             <div class="p-0.5 rounded-full bg-gradient-to-br from-sky-400 to-[#f26522] shrink-0">
                                 <img :src="`https://api.dicebear.com/7.x/adventurer/svg?seed=${(userSession?.id || 'admin')}-${initialToday}`"
                                      alt="User Profile"
                                      decoding="async"
                                      class="w-7 h-7 rounded-full bg-[#09274a] object-cover border border-white/30" />
                             </div>
-                            <div class="hidden sm:block min-w-0 text-left leading-tight">
-                                <p class="text-[11px] font-extrabold text-white truncate max-w-[160px]" x-text="userSession?.name || 'Master Admin'"></p>
-                                <p class="text-[9px] font-semibold text-blue-200/80 truncate max-w-[160px]" x-text="userSession?.role || 'Administrator'"></p>
-                            </div>
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
-                                 class="text-blue-200/80 shrink-0 transition-transform" :class="showUserDropdown ? 'rotate-180' : ''">
-                                <polyline points="6 9 12 15 18 9"/>
-                            </svg>
                         </button>
 
                         <!-- Popover Account & Quick Actions Menu -->
@@ -460,6 +429,30 @@
                                     <p class="text-xs font-extrabold text-slate-900 dark:text-white truncate" x-text="userSession?.name || 'Master Admin'"></p>
                                     <p class="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 truncate" x-text="(userSession?.role || 'Administrator') + (userSession?.dept ? ' · ' + userSession.dept : '')"></p>
                                     <p class="text-[9px] font-semibold text-slate-400 truncate" x-text="'Reports to: ' + getManagerName(userSession)"></p>
+                                </div>
+
+                                <!-- Portal Sub-Menu Actions (Moved Under Name Dropdown) -->
+                                <div x-show="userSession && !isImpersonating" class="px-1 py-1 border-b border-slate-200/70 dark:border-zinc-800 mb-0.5 space-y-0.5">
+                                    <button type="button" @click="showLeaveModal = true; showUserDropdown = false; navDrawerOpen = false;"
+                                            class="w-full py-2 hover:bg-blue-50 dark:hover:bg-blue-500/10 text-slate-700 hover:text-[#0f4c81] dark:text-zinc-200 dark:hover:text-blue-300 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center gap-2.5 px-3">
+                                        <span>🏖️</span>
+                                        <span>Time-Off Request</span>
+                                    </button>
+                                    <button type="button" @click="openCorrectionModal(); showUserDropdown = false; navDrawerOpen = false;"
+                                            class="w-full py-2 hover:bg-orange-50 dark:hover:bg-orange-500/10 text-slate-700 hover:text-[#f26522] dark:text-zinc-200 dark:hover:text-orange-300 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center gap-2.5 px-3">
+                                        <span>🕒</span>
+                                        <span>Punch Correction</span>
+                                    </button>
+                                    <button type="button" @click="openCompOffModal('comp_off'); showUserDropdown = false; navDrawerOpen = false;"
+                                            class="w-full py-2 hover:bg-teal-50 dark:hover:bg-teal-500/10 text-slate-700 hover:text-teal-700 dark:text-zinc-200 dark:hover:text-teal-300 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center gap-2.5 px-3">
+                                        <span>⏱️</span>
+                                        <span>Claim Comp-Off / OT</span>
+                                    </button>
+                                    <button x-show="isManagerOrLead" type="button" @click="showKudosModal = true; showUserDropdown = false; navDrawerOpen = false;"
+                                            class="w-full py-2 hover:bg-amber-50 dark:hover:bg-amber-500/10 text-slate-700 hover:text-amber-700 dark:text-zinc-200 dark:hover:text-amber-300 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center gap-2.5 px-3">
+                                        <span>🏆</span>
+                                        <span>Give Kudos</span>
+                                    </button>
                                 </div>
 
                                 <button @click="showPoliciesModal = true; showUserDropdown = false; navDrawerOpen = false;" class="w-full py-2.5 hover:bg-blue-50 dark:hover:bg-blue-500/10 text-slate-700 hover:text-[#0f4c81] dark:text-zinc-200 dark:hover:text-blue-300 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center justify-between gap-2 px-3.5">
@@ -1955,6 +1948,26 @@
 
         <!-- Full-Width HR Hub Module Workspace (Single Navigation in Left Slider Sidebar) -->
         <div class="lg:col-span-12 space-y-4">
+            <!-- HR Hub Sub-Menu Tabs -->
+            <div class="rc-card rounded-2xl p-2 flex flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar">
+                <template x-for="tab in [
+                    { id: 'myprofile', label: 'My Profile & History', show: true },
+                    { id: 'payslips', label: 'Payslips & Payroll', show: true },
+                    { id: 'performance', label: 'OKRs & Reviews', show: true },
+                    { id: 'expenses', label: 'Expenses', show: true },
+                    { id: 'assets', label: 'IT Assets & Gear', show: true },
+                    { id: 'training', label: 'Training & LMS', show: true },
+                    { id: 'swaps', label: 'Shift Swaps', show: true },
+                    { id: 'engage', label: 'Pulse & Helpdesk', show: true },
+                    { id: 'recruiting', label: 'Recruiting (ATS)', show: hasHRHubAdminAccess() }
+                ].filter(t => t.show)" :key="'hrt-' + tab.id">
+                    <button type="button"
+                            @click="hrTab = tab.id; if (tab.id === 'myprofile') loadProfileForm(userSession?.id); if (tab.id === 'payslips') initPayslipFeeder();"
+                            :class="hrTab === tab.id ? 'bg-[#0f4c81] text-white shadow-xs' : 'text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-900'"
+                            class="px-3.5 py-2 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition whitespace-nowrap"
+                            x-text="tab.label"></button>
+                </template>
+            </div>
 
             <!-- 1. ESS PROFILE, EMERGENCY CONTACTS & JOB HISTORY -->
             <div x-show="hrTab === 'myprofile'" class="space-y-4">
@@ -3533,6 +3546,8 @@
                             rHue(n){ let h=0; for (const c of (n||'')) h=(h*31+c.charCodeAt(0))%3; return ['#0f4c81','#f26522','#0f766e'][h] },
                             rSince(d){ const x = d ? new Date(d+'T00:00:00Z') : null; return x && !isNaN(x) ? x.toLocaleDateString('en-GB',{month:'short',year:'numeric',timeZone:'UTC'}) : '—' }
                         }" class="space-y-5 animate-in fade-in duration-500">
+
+
 
                             <div x-show="!isAddingMember" class="space-y-3">
                                 <div class="flex flex-wrap items-center gap-3">
@@ -5205,7 +5220,7 @@
                 <div><label class="font-semibold text-slate-500 block mb-1">Correct Clock In</label><input type="time" x-model="correctionForm.inTime" required class="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950/60"></div>
                 <div><label class="font-semibold text-slate-500 block mb-1">Correct Clock Out</label><input type="time" x-model="correctionForm.outTime" required class="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950/60"></div>
             </div>
-            <div><label class="font-semibold text-slate-500 block mb-1">Reason for Regularization</label><textarea x-model="correctionForm.reason" required rows="3" placeholder="e.g. Missed punch-out due to client call..." class="w-full p-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950/60 resize-none"></textarea></div>
+            <div><label class="font-semibold text-slate-500 block mb-1">Reason for Regularization</label><textarea x-model="correctionForm.reason" rows="2" required rows="3" placeholder="e.g. Missed punch-out due to client call..." class="w-full p-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950/60 resize-none"></textarea></div>
             <div class="flex justify-end gap-2 pt-2">
                 <button type="button" @click="showCorrectionModal = false" class="px-4 py-2.5 rounded-lg border border-slate-300 dark:border-zinc-800 font-bold">Cancel</button>
                 <button type="submit" class="bg-gradient-to-r from-[#f26522] to-[#e05212] hover:brightness-110 text-white font-extrabold uppercase tracking-wider shadow-sm transition active:scale-95 px-5 py-2.5 rounded-lg">Submit Correction</button>
