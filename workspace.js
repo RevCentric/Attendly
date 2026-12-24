@@ -4,6 +4,7 @@ window.revAttendance = function () {
   const model = window.attendanceApp();
   if (!Number.isFinite(model._syncEpoch)) model._syncEpoch = 0;
   if (model._syncInFlight == null) model._syncInFlight = null;
+  model.requestLabel=rcRequestLabel;
   setupFeatureGuards(model);
   return model;
 };
@@ -38,7 +39,7 @@ window.revWorkspace = function () {
     ['company','Company calendar','calendar-heart','portal','holidays events team calendar birthdays agenda month anniversaries'],
     ['master','Settings','settings-2','team','master config users policies permissions departments roles webhook security shifts celebrations themes backgrounds'],
     ['leave','Request leave','calendar-plus','action','time off vacation permission apply absence'],
-    ['documents','My documents','folder-open','action','vault documents employee files'],
+    ['documents','My documents','folder-open','portal','vault documents employee files attachments uploads expiry'],
     ['recognition','Team kudos','award','action','recognition praise team wall appreciation'],
     ['kudos','Give kudos','award','action','thank recognize team members recognition'],
     ['policies','Company policies','book-open','action','rules policy acknowledge sign off'],
@@ -89,7 +90,7 @@ window.revWorkspace = function () {
       window.addEventListener('online',refreshArt);
       window.setInterval(()=>{if(!document.hidden)refreshArt()},5*60*1000);
       this.$watch('userSession?.id', () => {
-        this.resetSessionUI();this.workPane='day'; this.payPane='payslips';this.showLeaveModal=false;
+        this.resetSessionUI();this.chooseBook('leave');this.swapEditor=false;this.showDocModal=false;this.breakTarget='';this.workPane='day'; this.payPane='payslips';this.showLeaveModal=false;
         profileRequest++;this.profileState='idle';this.profileEdited=false;
         if(this.view==='hrsuite' && this.hrTab==='myprofile' && this.userSession) this.openMyProfile();
         this.navDrawerOpen=false; this.showUserDropdown=false; this.searchVisible=false; this.showWorld=false;
@@ -205,6 +206,7 @@ window.revWorkspace = function () {
     permitted(key){
       const item=byId[key];
       if(!item || !this.signedIn || !this.pageAllowed(key))return false;
+      if(key==='documents')return !!this.userSession&&!this.isImpersonating;
       if(item.type==='team') return this.isManagerOrLead && this.hasAccess(key);
       if(item.type==='portal') return this.hasAccess('portal') && (!!this.userSession || key==='day');
       if(item.type==='hr'){
@@ -262,12 +264,120 @@ window.revWorkspace = function () {
         +(this.feature('assets')&&(this.hasHRHubAdminAccess()||this.hasWriteAccess('members'))?this.unreturnedExitedAssets.length:0)
         +(this.feature('swaps')?this.pendingIncomingShiftSwaps.length:0);
     },
+    historyStatus:'all',breakTarget:'',
+    get personalHistory(){
+      const all=this.getMyLeaveRequestsSorted();
+      return this.historyStatus==='all'?all:all.filter(r=>(r.status||'pending').toLowerCase()===this.historyStatus);
+    },
+    requestDates(r,full=false){
+      const start=r.startDate||r.start_date,end=r.endDate||r.end_date;
+      const date=this.dateLabel(start,full)+(end&&end!==start?' – '+this.dateLabel(end,full):'');
+      const shortTime=t=>String(t||'').trim().replace(/^(\d{1,2}:\d{2}):\d{2}(?:\.\d+)?/,'$1');
+      const from=shortTime(r.startTime||r.start_time),to=shortTime(r.endTime||r.end_time);
+      return date+(from&&to?' · '+from+' – '+to:'');
+    },
+    book:'leave',swapEditor:false,openedRow:'',historyLimit:12,
+    get canAskSwap(){
+      return this.permitted('swaps')&&!!this.userSession&&!this.isImpersonating&&this.feature('swaps',true);
+    },
+    get canSeeTeamLeave(){
+      return this.permitted('requests')&&this.isManagerOrLead&&this.feature('leaveApproval');
+    },
+    get myShiftInfo(){
+      const person=this.members.find(m=>m.id===this.userSession?.id)||this.userSession;
+      const shift=this.shifts.find(s=>s.name===person?.shift);
+      return {name:person?.shift||'Unassigned',time:shift?.inTime&&shift?.outTime?shift.inTime+' – '+shift.outTime:''};
+    },
+    get deskBalances(){
+      if(!this.permitted('requests')||!this.feature('attendance'))return [];
+      const m=this.individualStats?.metrics||{};
+      return [
+        ['Leave available',m.remainingLeavesYTD,m.usedLeavesYTD,m.leaveQuotaYTD,'day','tree-palm','green'],
+        ['Permission available',m.prmAvailYTD,m.prmUsedYTD,m.permQuotaYTD,'hr','timer','orange']
+      ].map(([label,left,used,quota,unit,icon,color])=>({label,icon,color,
+        left:left??'—',unit:Math.abs(left)===1?unit:unit+'s',
+        caption:(used??0)+' of '+(quota??0)+' '+unit+(Number(quota)===1?'':'s')+' used'}));
+    },
+    get deskSwaps(){
+      if(!this.permitted('swaps'))return [];
+      const all=this.hasHRHubAdminAccess(),id=this.userSession?.id;
+      return this.shiftSwaps.filter(x=>all||x.requesterId===id||x.targetId===id)
+        .sort((a,b)=>Number(b.status==='pending')-Number(a.status==='pending')||
+          String(b.createdAt||b.swapDate||'').localeCompare(String(a.createdAt||a.swapDate||'')));
+    },
+    get deskBooks(){
+      const tabs=[];
+      if(this.permitted('requests'))tabs.push({key:'leave',title:'My requests',count:this.getMyLeaveRequestsSorted().length});
+      if(this.permitted('swaps'))tabs.push({key:'swaps',title:'Shift swaps',count:this.deskSwaps.length});
+      if(this.canSeeTeamLeave)tabs.push({key:'team',title:'Team reviews',count:this.reviewedLeaveRequests.length});
+      return tabs;
+    },
+    get currentBook(){
+      if(this.uiKey==='swaps')return 'swaps';
+      if(this.book==='team'&&this.canSeeTeamLeave)return 'team';
+      if(this.book==='swaps'&&this.permitted('swaps'))return 'swaps';
+      return this.permitted('requests')?'leave':'swaps';
+    },
+    chooseBook(key){
+      this.book=key;this.historyStatus='all';this.openedRow='';this.historyLimit=12;
+      if(!this.swapFailure&&!this.swapSending)this.swapEditor=false;
+    },
+    editSwap(){
+      if(!this.canAskSwap)return;
+      this.chooseBook('swaps');this.swapEditor=true;
+      this.$nextTick(()=>{const el=document.getElementById('swap-partner');el?.focus({preventScroll:true});el?.scrollIntoView({block:'nearest'})});
+    },
+    async sendSwapFromDesk(){
+      if(!this.canAskSwap||this.swapSending)return;
+      const owner=this.sessionScope;
+      await this.submitShiftSwap();
+      if(this.sessionScope===owner&&!this.swapFailure&&!this.swapForm.targetId){
+        this.swapEditor=false;this.historyStatus='all';this.historyLimit=12;
+      }
+    },
+    get deskRows(){
+      const swaps=this.currentBook==='swaps',team=this.currentBook==='team';
+      const data=swaps?this.deskSwaps:team?this.reviewedLeaveRequests:this.personalHistory;
+      return this.historyStatus==='all'||(!swaps&&!team)?data:data.filter(r=>(r.status||'pending').toLowerCase()===this.historyStatus);
+    },
+    get deskPage(){
+      const swaps=this.currentBook==='swaps',team=this.currentBook==='team';
+      return this.deskRows.slice(0,this.historyLimit).map(r=>{
+        const type=swaps?'Shift swap':this.requestLabel(r.type);
+        const date=swaps?r.swapDate:r.startDate;
+        const format=d=>d?this.dateLabel(d)+' '+d.slice(0,4):'—';
+        const when=format(date)+(!swaps&&r.endDate&&r.endDate!==date?' – '+format(r.endDate):'');
+        const times=swaps?'':this.requestDates(r).split(' · ')[1]||'';
+        const key=(swaps?'swap-':team?'team-':'leave-')+r.id;
+        const canReview=swaps && r.status==='pending' && this.feature('swapApproval')&&this.hasHRWriteAccess('record') &&
+          !((this.isAdminAuthenticated||this.isManagerOrLead)&&this.hasWriteAccess('record')&&this.pendingShiftSwaps.some(a=>a.id===r.id));
+        return {key,id:r.id,canReview,swaps,team,
+          title:swaps?[r.requesterName||'Requester',r.targetName||'Teammate'].join(' ↔ '):team?r.name||r.empId:type,
+          icon:swaps?'arrow-left-right':team?'users-round':['1p','2p'].includes(r.type)?'timer':r.type==='wfh'?'house':'calendar-days',
+          when,times,
+          fullDate:swaps?this.dateLabel(date,true):this.requestDates(r,true),
+          note:team?type:r.reason||'—',shifts:swaps?[r.requesterShift||'—',r.targetShift||'—'].join(' ↔ '):'',
+          submitted:!team&&(r.requestedAt||r.createdAt)?this.formatAuditDateTime(r.requestedAt||r.createdAt):'',
+          reviewed:[r.reviewedByName,r.reviewedByRole,(r.reviewedAt||r.approvedAt)?this.formatAuditDateTime(r.reviewedAt||r.approvedAt):''].filter(Boolean).join(' · '),
+          status:r.status||'pending'};
+      });
+    },
+    openActivity(item){
+      if(!this.permitted(item.route))return;
+      this.go(item.route);
+      if(item.route==='requests'||item.route==='swaps'){
+        const index=this.deskRows.findIndex(r=>(item.route==='swaps'?'swap-':'leave-')+r.id===item.id);
+        this.historyLimit=Math.max(12,index+1);
+        this.openedRow=item.id;
+        this.jumpTo('request-'+item.id);
+      }
+    },
     get recentActivity(){
       const id=this.userSession?.id;
       if(!id)return [];
       const leaves=this.getMyLeaveRequestsSorted().map(r=>({
-        id:'leave-'+r.id,icon:'calendar-days',route:'requests',title:'Leave request',
-        detail:this.dateLabel(r.startDate)+(r.endDate && r.endDate!==r.startDate?' – '+this.dateLabel(r.endDate):''),
+        id:'leave-'+r.id,icon:['1p','2p'].includes(r.type)?'timer':r.type==='wfh'?'house':'calendar-days',
+        route:'requests',title:this.requestLabel(r.type),detail:this.requestDates(r),
         status:r.status||'pending',ts:r.reviewedAt||r.approvedAt||r.requestedAt||r.startDate
       }));
       const expenses=this.expenseClaims.filter(e=>e.memberId===id).map(e=>({
@@ -338,10 +448,11 @@ window.revWorkspace = function () {
         case 'entry': this.go('day');this.jumpTo('entry');return;
         case 'policies': this.showPoliciesModal=true; return;
         case 'leave': this.showLeaveModal=true;return;
-        case 'documents': this.openDocModal(this.userSession?.id);return;
+        case 'requests': this.chooseBook('leave');break;
         case 'recognition': this.go('day');this.jumpTo('team-kudos');return;
         case 'swaps':
-          if(this.permitted('requests')){this.go('requests');this.jumpTo('shift-swaps');return;}
+          if(this.permitted('requests')){this.go('requests');this.chooseBook('swaps');this.jumpTo('shift-swaps');return;}
+          this.chooseBook('swaps');
           break;
         case 'kudos': this.showKudosModal=true;return;
         case 'hire': this.go('members');this.openNewMemberForm();return;
@@ -516,7 +627,10 @@ window.rcBreakLog=function(){
     selected:'',
     init(){
       this.$watch('userSession?.id',()=>{this.selected='';});
-      this.$watch('workPane',key=>{if(key==='breaks')this.selected='';});
+      this.$watch('workPane',key=>{if(key==='breaks'){
+        this.selected=this.breakTarget===this.getActiveShiftDate()?'':this.breakTarget;
+        this.breakTarget='';
+      }});
     },
     get logDate(){return this.selected || this.getActiveShiftDate();},
     get isCurrent(){return this.logDate===this.getActiveShiftDate();},
@@ -881,3 +995,193 @@ function rcCelebrationService(app){
   });
   return service;
 }
+
+/* Display labels are shared by the employee, reviewer and notifications views.
+   The stored attendance codes and all amounts stay in the original model. */
+function rcRequestLabel(type) {
+  const raw=String(type??'').trim(), code=raw.toLowerCase();
+  switch(code){
+    case '1p': return 'Permission · 1 hour';
+    case '2p': return 'Permission · 2 hours';
+    case 'h': return 'Half day';
+    case 'a': return 'Absent';
+    case 'wfh': return 'Work from home';
+    case 'lop': return 'Loss of pay';
+    case 'lop1': return 'Loss of pay · 1 hour';
+    case 'lop2': return 'Loss of pay · 2 hours';
+    case 'loph': return 'Loss of pay · Half day';
+    case 'co': return 'Leave credit';
+    default: return this.statusOptions.find(s=>s.id===code)?.label || raw || 'Time off';
+  }
+}
+
+window.rcAttendanceView=function(){
+  const labels={p:'Present',wfh:'WFH','1p':'1h perm.','2p':'2h perm.',h:'Half day',fh:'Holiday',a:'Absent',
+    lop:'LOP',lop1:'1h LOP',lop2:'2h LOP',loph:'½ LOP',w:'Weekend',co:'Credit'};
+  const shades={p:'green',wfh:'blue','1p':'orange','2p':'orange',h:'orange',fh:'violet',a:'red',lop:'red',
+    lop1:'red',lop2:'red',loph:'red',co:'green',w:'slate'};
+  const compact={w:'Off',h:'Half',fh:'Hol',co:'CR','1p':'1h P','2p':'2h P',lop1:'1h L',lop2:'2h L',loph:'½ L'};
+  const number=value=>Number(Number(value||0).toFixed(3));
+  return {
+    chooseMonth(step){
+      const first=rcDateKey(this.calYear,this.calMonth+step,1);
+      this.selectDay(first.slice(0,7)===this.initialToday.slice(0,7)?this.initialToday:first);
+    },
+    selectDay(date){
+      if(!date)return;
+      const d=rcDay(date);
+      this.calYear=d.getUTCFullYear();
+      this.calMonth=d.getUTCMonth();
+      this.selectedCalDate=date;
+    },
+    inspectDay(date){
+      this.selectDay(date);
+      this.$nextTick(()=>{
+        const details=this.$refs.shiftDetails,calendar=this.$refs.monthGrid;
+        if(details&&calendar&&details.getBoundingClientRect().top>=calendar.getBoundingClientRect().bottom){
+          details.scrollIntoView({block:'nearest'});
+        }
+      });
+    },
+    get outsideWindow(){
+      return !!this.scopeStartStr && rcDateKey(this.calYear,this.calMonth,1)<this.scopeStartStr;
+    },
+    get monthTotals(){
+      const m=this.individualStats?.metrics||{};
+      return [
+        ['Present',m.presentMTD??0,'days','calendar-check','green'],
+        ['Leave',m.lvMTD??0,'days','tree-palm','blue'],
+        ['Permission',m.prmUsedMTD??0,'hrs','timer','orange'],
+        ['Loss of pay',m.lopMTD??0,'days','calendar-minus','red'],
+        ['Avg. active',this.formatBreakDisplay(m.avgActiveMTD),'','activity','blue'],
+        ['Avg. break',this.formatBreakDisplay(m.avgBreakMTD),'','coffee','violet']
+      ].map(([label,value,unit,icon,tone])=>({label,value,unit:value===1?unit.replace(/s$/,''):unit,icon,tone}));
+    },
+    get attendanceCells(){
+      return this.calendarDays.map(cell=>{
+        if(cell.isEmpty)return cell;
+        const code=cell.status || (cell.hasHoliday?'fh':'');
+        const events=[cell.hasHoliday&&code!=='fh'?'Holiday':'',cell.hasBirthday?'Birthday':'',cell.hasAnniversary?'Anniversary':''].filter(Boolean);
+        const full=code?this.requestLabel(code):cell.dateStr>this.initialToday?'Upcoming':'No status recorded';
+        return {...cell,full,tone:shades[code]||'',short:labels[code]||code,compact:compact[code]||this.statusOptions.find(s=>s.id===code)?.display||code,
+          description:[this.dateLabel(cell.dateStr,true),full,...events].join(' · ')};
+      });
+    },
+    get focusDay(){
+      return this.attendanceCells.find(d=>d.dateStr===this.selectedCalDate)||{};
+    },
+    get shiftTimes(){
+      const log=this.punchLogs[this.selectedCalDate]?.[this.userSession?.id]||{};
+      const current=this.getActiveShiftDate()===this.selectedCalDate;
+      const breaks=log.breaks||[];
+      const active=current?this.liveActiveMins:this.getActiveMinsForLog(log,this.selectedCalDate);
+      const rest=current?this.liveTotalBreakMins:this.calculateTotalBreakMins(breaks.filter(b=>b.end));
+      return [
+        ['Punch in',log.in||'—','log-in'],
+        ['Punch out',log.out||(current&&log.in?'In progress':'—'),'log-out'],
+        ['Active time',log.in&&(current||log.out)?this.formatBreakDisplay(active):'—','clock-3'],
+        ['Break time',log.in||breaks.length?this.formatBreakDisplay(rest):'—','coffee']
+      ];
+    },
+    showBreaksForDay(){
+      if(!this.permitted('breaks')||this.selectedCalDate>this.getActiveShiftDate())return;
+      this.breakTarget=this.selectedCalDate;
+      this.go('breaks');
+    },
+    get allowances(){
+      const m=this.individualStats?.metrics||{};
+      return [
+        ['Leave','day',m.leaveQuotaYTD,m.usedLeavesYTD,m.remainingLeavesYTD,this.leaveExpiryMode,'blue'],
+        ['Permission','hr',m.permQuotaYTD,m.prmUsedYTD,m.prmAvailYTD,this.permExpiryMode,'orange']
+      ].map(([label,unit,quota=0,used=0,left=0,mode,tone])=>{
+        const over=left<0;
+        const usage=quota>0?Math.round(used*100/quota):used>0?100:0;
+        const balance=number(Math.abs(left));
+        return {label,unit,quota:number(quota),used:number(used),period:mode==='month'?'Monthly':'Year to date',
+          tone:over?'red':tone,pct:Math.min(100,Math.max(0,usage)),over,
+          summary:balance+' '+unit+(balance===1?'':'s')+(over?' over':' left')};
+      });
+    }
+  };
+};
+
+/* Personal files are scoped to the signed-in employee. These form fields are
+   local to this page, separate from HR's selected employee in the directory. */
+window.rcPersonalFiles=function(){
+  const empty=()=>({title:'',category:'Offer Letter',fileUrl:'',expiryDate:''});
+  return {
+    statusFilter:'all',categoryFilter:'',fileQuery:'',editingFile:false,docBusy:false,removeId:'',
+    sourceMode:'file',docForm:empty(),docFileToUpload:null,fileLimit:15,fileError:'',
+    get docTargetMemberId(){return this.userSession?.id||''},
+    get allowFileAdd(){return this.permitted('documents')&&this.feature('documents',true)},
+    get allowFileDelete(){return this.allowFileAdd&&this.hasWriteAccess('members')},
+    get personalFiles(){
+      if(!this.permitted('documents')||!this.docTargetMemberId)return [];
+      return this.getDocumentsForMember(this.docTargetMemberId).map(d=>{
+        const days=d.expiryDate?Math.round((rcDay(d.expiryDate)-rcDay(this.initialToday))/86400000):null;
+        const flag=days===null||!Number.isFinite(days)?'none':days<0?'expired':days<=30?'soon':'valid';
+        const label=flag==='expired'?'Expired':flag==='soon'?(days===0?'Expires today':days===1?'1 day left':days+' days left'):flag==='valid'?'Valid':'No expiry';
+        let href='';
+        try{const url=new URL(d.fileUrl);if(['http:','https:'].includes(url.protocol))href=url.href}catch{}
+        return {...d,href,flag,label,title:d.title||'Untitled document',category:d.category||'General'};
+      }).sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
+    },
+    get fileCategories(){return [...new Set(this.personalFiles.map(d=>d.category))].sort((a,b)=>a.localeCompare(b))},
+    get fileGroups(){
+      const docs=this.personalFiles;
+      return [
+        {key:'all',title:'All documents',icon:'files',count:docs.length,hue:'blue'},
+        {key:'soon',title:'Expiring in 30 days',icon:'calendar-clock',count:docs.filter(d=>d.flag==='soon').length,hue:'orange'},
+        {key:'expired',title:'Expired',icon:'clock-alert',count:docs.filter(d=>d.flag==='expired').length,hue:'red'}
+      ];
+    },
+    get filteredFiles(){
+      const q=this.fileQuery.trim().toLowerCase();
+      return this.personalFiles.filter(d=>(this.statusFilter==='all'||d.flag===this.statusFilter)&&
+        (!this.categoryFilter||d.category===this.categoryFilter)&&[d.title,d.category,d.uploadedBy].join(' ').toLowerCase().includes(q));
+    },
+    clearFileFilters(){
+      this.fileQuery='';this.categoryFilter='';this.statusFilter='all';this.fileLimit=15;this.removeId='';
+    },
+    closeFileEditor(){
+      this.docForm=empty();this.docFileToUpload=null;this.fileError='';this.editingFile=false;this.sourceMode='file';
+      this.$nextTick(()=>this.$refs.addPersonalFile?.focus({preventScroll:true}));
+    },
+    addPersonalFile(){
+      if(!this.allowFileAdd||this.docBusy)return;
+      this.removeId='';this.editingFile=true;
+      this.$nextTick(()=>this.$refs.personalTitle?.focus());
+    },
+    async savePersonalFile(){
+      if(!this.allowFileAdd||this.docBusy)return;
+      this.fileError='';
+      if(!this.docForm.title.trim()){this.fileError='Enter a document title.';return}
+      if(this.sourceMode==='file'){
+        this.docForm.fileUrl='';
+        if(!this.docFileToUpload){this.fileError='Choose a file to upload.';return}
+      }else{
+        this.docFileToUpload=null;
+        try{if(!['https:','http:'].includes(new URL(this.docForm.fileUrl).protocol))throw Error()}
+        catch{this.fileError='Use a complete link starting with https:// or http://.';return}
+      }
+      const owner=this.sessionScope;
+      this.docBusy=true;
+      try{
+        const ok=await this.saveEmployeeDocument();
+        if(this.sessionScope!==owner)return;
+        if(ok===true){this.clearFileFilters();this.closeFileEditor()}
+        else this.fileError='Save was not confirmed. Check the file or link and try again.';
+      }finally{this.docBusy=false}
+    },
+    async removePersonalFile(id){
+      if(!this.allowFileDelete||this.docBusy||this.removeId!==id||!this.personalFiles.some(d=>d.id===id))return;
+      this.docBusy=true;
+      try{
+        if(await this.deleteEmployeeDocument(id)){
+          this.removeId='';
+          if(this.categoryFilter&&!this.fileCategories.includes(this.categoryFilter))this.categoryFilter='';
+        }
+      }finally{this.docBusy=false}
+    }
+  };
+};

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RevCentric Solutions · Employee workspace 6.1.1</title>
+    <title>RevCentric Solutions · Employee workspace 6.1.3</title>
     <link rel="icon" type="image/png" href="logo.png">
 
     <!-- Resource Hints -->
@@ -710,7 +710,7 @@
     </div>
   </header>
   <main class="ws-content custom-scrollbar" x-ref="workspace" id="workspace" tabindex="-1">
-    <div class="ws-wrap" :class="{'ws-day-width':uiKey==='day' && signedIn}">
+    <div class="ws-wrap" :class="{'ws-day-width':['day','documents','requests','swaps'].includes(uiKey) && signedIn}">
       <!-- Impersonation Banner -->
 <div x-show="isImpersonating" x-cloak
      class="p-3.5 rounded-2xl bg-slate-900 text-white border border-amber-400/40 flex flex-wrap items-center justify-between gap-3 shadow-lg">
@@ -991,7 +991,7 @@
           <div class="rc-card"><span>Shift swaps</span><b x-text="pendingShiftSwaps.length"></b></div>
           <div class="rc-card"><span>Open HR tickets</span><b x-text="openHrTicketsCount"></b></div>
         </div>
-        <div x-show="userSession" class="ws-personal"><div x-show="['day','requests'].includes(workPane)" class="ws-stack">
+        <div x-show="userSession" class="ws-personal"><div x-show="workPane==='day'" class="ws-stack">
   <div class="ws-welcome" x-show="workPane==='day'">
     <div x-show="workPane==='day'">
       <div class="ws-date"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-calendar-days"></use></svg><span x-text="dateLabel(initialToday,true)"></span></div>
@@ -1173,7 +1173,7 @@
     <div class="ws-cardhead"><h2>Recent requests</h2></div>
     <div class="ws-requests">
       <template x-for="item in recentActivity" :key="item.id">
-        <button @click="go(item.route)" :data-go="item.route" :title="item.title">
+        <button @click="openActivity(item)" :data-go="item.route" :title="item.title">
           <i class="ws-request-icon"><svg class="ws-icon" aria-hidden="true"><use :href="'#rc-icon-'+item.icon"></use></svg></i>
           <span><b x-text="item.title"></b><small x-text="item.detail"></small></span>
           <span class="ws-status" :data-status="item.status" x-text="item.status"></span>
@@ -1182,6 +1182,7 @@
     </div>
     <div class="ws-empty" x-show="!recentActivity.length"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-inbox"></use></svg><b>No recent requests</b><span>Leave, expenses and shift swaps will appear here.</span></div>
     <button title="Leave and permission balances" class="ws-compactlink" x-show="permitted('annual')" @click="go('annual')">
+      <span class="at-month-note" x-show="calYear!==Number(initialToday.slice(0,4)) || calMonth+1!==Number(initialToday.slice(5,7))" x-text="'Balances for '+monthName+' '+calYear"></span>
       <span><b x-text="individualStats?.metrics?.remainingLeavesYTD ?? '—'"></b> leave days</span>
       <span><b x-text="(individualStats?.metrics?.prmAvailYTD ?? '—') + 'h'"></b> permission</span><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-chevron-right"></use></svg>
     </button>
@@ -1288,328 +1289,87 @@
 </div>
 </section>
 <div x-show="workPane==='time'" class="ws-stack">
-  <div class="ws-shortbar">
-    <button @click="togglePortalCharts()" :aria-pressed="showPortalCharts"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-chart-column"></use></svg> <span x-text="showPortalCharts ? 'Hide charts' : 'Show charts'"></span></button>
-  </div>
-                      <!-- CYCLE SUMMARY STRIP: CALENDAR + MTD + YTD -->
-<div id="cycle-summary-strip" class="grid grid-cols-1 lg:grid-cols-[1.08fr_0.92fr_1fr] gap-3 items-stretch">
-
-    <!-- 1. Interactive Calendar -->
-    <div class="rc-card rounded-2xl p-3.5 sm:p-4 flex flex-col h-full overflow-hidden">
-        <div class="flex items-center justify-between gap-2 mb-4 -mx-4 -mt-4 sm:-mx-5 sm:-mt-5 px-4 sm:px-5 min-h-[68px] py-3 bg-gradient-to-r from-[#0f4c81] to-[#17639f]">
-            <div class="flex items-center gap-3 min-w-0">
-                <div class="w-9 h-9 rounded-xl bg-white/15 text-white border border-white/25 flex items-center justify-center shrink-0">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-                </div>
-                <div class="min-w-0">
-                    <h4 class="text-sm sm:text-base font-extrabold tracking-tight text-white truncate" x-text="monthName + ' ' + calYear"></h4>
-                    <p class="text-[10px] font-semibold text-white/80 uppercase tracking-wider truncate">Attendance Calendar</p>
-                </div>
+  <template x-if="workPane==='time' && userSession && permitted('time')">
+    <div class="at-view" x-data="rcAttendanceView()">
+      <section class="at-summary rc-card" aria-label="Monthly attendance">
+        <header class="at-bar">
+          <div class="at-range">
+            <button class="at-btn" type="button" aria-label="Previous month" @click="chooseMonth(-1)"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-chevron-left"></use></svg></button>
+            <h2 aria-live="polite" x-text="monthName+' '+calYear"></h2>
+            <button class="at-btn" type="button" aria-label="Next month" @click="chooseMonth(1)"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-chevron-right"></use></svg></button>
+          </div>
+          <div class="at-tools">
+            <button class="at-btn" type="button" @click="selectDay(initialToday)">Today</button>
+            <button class="at-btn" type="button" aria-label="Refresh calendar" title="Refresh calendar" :disabled="isSyncing||fullSync" @click="syncCalendar()"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-refresh-cw"></use></svg></button>
+            <button class="at-btn at-chart" type="button" :aria-expanded="showPortalCharts" aria-controls="attendance-charts" @click="togglePortalCharts()"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-chart-column"></use></svg><span x-text="showPortalCharts?'Hide charts':'Show charts'"></span></button>
+          </div>
+        </header>
+        <div class="at-warning" x-show="outsideWindow || refreshFailed" role="status"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-triangle-alert"></use></svg><span x-text="outsideWindow?'This month is outside the loaded history. Refresh the calendar to load it.':'Some data may be out of date. Check sync status.'"></span></div>
+        <dl class="at-totals">
+          <template x-for="item in monthTotals" :key="item.label">
+            <div :data-tone="item.tone">
+              <dt><svg class="ws-icon" aria-hidden="true"><use :href="'#rc-icon-'+item.icon"></use></svg><span x-text="item.label"></span></dt>
+              <dd><span x-text="item.value"></span> <small x-text="item.unit"></small></dd>
             </div>
-            <div class="flex items-center gap-1.5 shrink-0">
-                <button @click="calYear = Number(initialToday.split('-')[0]); calMonth = Number(initialToday.split('-')[1]) - 1; selectedCalDate = initialToday" class="h-8 px-2.5 rounded-lg border border-white/25 bg-white/10 text-[10px] font-bold uppercase tracking-wider text-white hover:bg-white/20 transition">Today</button>
-                <div class="flex items-center rounded-lg border border-white/20 bg-white/10 p-0.5">
-                    <button @click="calMonth--; if(calMonth<0){calMonth=11; calYear--; }" class="w-7 h-7 flex items-center justify-center rounded-md text-white/80 hover:bg-white/20 hover:text-white transition" title="Previous month"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg></button>
-                    <button @click="calMonth++; if(calMonth>11){calMonth=0; calYear++; }" class="w-7 h-7 flex items-center justify-center rounded-md text-white/80 hover:bg-white/20 hover:text-white transition" title="Next month"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg></button>
-                </div>
-                <button @click="syncCalendar()" class="w-8 h-8 flex items-center justify-center rounded-lg border border-white/25 bg-white/10 text-white hover:bg-white/20 transition" title="Sync calendar">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" :class="isSyncing ? 'animate-spin' : ''"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.3"/></svg>
-                </button>
-            </div>
-        </div>
-
-        <div class="grid grid-cols-7 text-center mb-1.5 pb-2 border-b border-slate-100 dark:border-zinc-800">
-            <template x-for="day in ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']" :key="day">
-                <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500" x-text="day"></div>
+          </template>
+        </dl>
+      </section>
+      <div class="at-layout">
+        <section class="rc-card at-month" aria-label="Attendance calendar">
+          <header class="at-bar">
+            <h2>Attendance calendar</h2>
+            <span class="at-key"><i></i>Company event</span>
+          </header>
+          <div class="at-week" aria-hidden="true">
+            <template x-for="w in ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']" :key="w"><span x-text="w"></span></template>
+          </div>
+          <div class="at-grid" x-ref="monthGrid">
+            <template x-for="d in attendanceCells" :key="d._key">
+              <button type="button" class="at-day" :disabled="d.isEmpty" :data-date="d.dateStr" :aria-hidden="d.isEmpty?'true':null"
+                      :aria-label="d.description" :title="d.description" :data-tone="d.tone" :aria-current="d.dateStr===initialToday?'date':null"
+                      :aria-pressed="d.dateStr===selectedCalDate" @click="inspectDay(d.dateStr)">
+                <b x-text="d.day"></b><span x-text="d.short"></span><small x-text="d.compact"></small>
+                <i x-show="d.hasBirthday||d.hasAnniversary||d.hasHoliday"></i>
+              </button>
             </template>
-        </div>
-
-        <div class="grid grid-cols-7 gap-y-1.5 place-items-center flex-1 content-start mb-2">
-            <template x-for="cell in calendarDays" :key="cell._key">
-                <button type="button" @click="if(cell && !cell.isEmpty) selectedCalDate = cell.dateStr" :disabled="!cell || cell.isEmpty"
-                        class="relative w-9 h-9 sm:w-10 sm:h-10 rounded-full flex flex-col items-center justify-center transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0f4c81]"
-                        :class="(!cell || cell.isEmpty) ? 'pointer-events-none' : (selectedCalDate === cell.dateStr ? 'bg-[#0f4c81] text-white shadow-md shadow-[#0f4c81]/25 scale-105' : (cell.status ? statusOptions.find(s => s.id === cell.status)?.bg + ' ' + statusOptions.find(s => s.id === cell.status)?.color + ' font-bold hover:brightness-95' : 'text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800'))">
-                    <template x-if="cell && !cell.isEmpty">
-                        <span class="text-xs font-semibold leading-none"
-                              :class="(cell.hasHoliday || cell.hasBirthday || cell.hasAnniversary) ? '-translate-y-0.5' : ''"
-                              x-text="cell.day"></span>
-                    </template>
-                    <span class="absolute bottom-1 flex items-center justify-center gap-0.5">
-                        <template x-if="cell && !cell.isEmpty && cell.hasHoliday"><i class="w-1.5 h-1.5 rounded-full bg-violet-500"></i></template>
-                        <template x-if="cell && !cell.isEmpty && cell.hasBirthday"><i class="w-1.5 h-1.5 rounded-full bg-pink-500"></i></template>
-                        <template x-if="cell && !cell.isEmpty && cell.hasAnniversary"><i class="w-1.5 h-1.5 rounded-full bg-emerald-500"></i></template>
-                    </span>
-                </button>
+          </div>
+          <div class="at-guide"><span><i></i>Today</span><span><i></i>Selected</span><span class="at-hint">Select a date for shift details</span></div>
+        </section>
+        <div class="at-side">
+          <section class="at-details rc-card" x-ref="shiftDetails" aria-label="Selected shift">
+            <div aria-live="polite" class="at-date">
+              <h2 x-text="dateLabel(selectedCalDate,true)"></h2>
+              <span class="at-badge" :data-tone="focusDay.tone" x-text="focusDay.full"></span>
+            </div>
+            <dl class="at-times">
+              <template x-for="row in shiftTimes" :key="row[0]">
+                <div><dt><svg class="ws-icon" aria-hidden="true"><use :href="'#rc-icon-'+row[2]"></use></svg><span x-text="row[0]"></span></dt><dd x-text="row[1]"></dd></div>
+              </template>
+            </dl>
+            <div class="at-events custom-scrollbar" x-show="getEventsForDate(selectedCalDate).length">
+              <template x-for="(event,i) in getEventsForDate(selectedCalDate)" :key="i">
+                <p><span aria-hidden="true" x-text="event.icon"></span><span x-text="event.title"></span></p>
+              </template>
+            </div>
+            <button type="button" class="at-open" x-show="permitted('breaks')&&selectedCalDate<=getActiveShiftDate()" @click="showBreaksForDay()">View break log <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-arrow-right"></use></svg></button>
+          </section>
+          <section class="at-allowance rc-card" id="annual" tabindex="-1">
+            <header class="at-bar"><h2>Balances</h2><span x-text="monthName+' '+calYear"></span></header>
+            <template x-for="a in allowances" :key="a.label">
+              <div class="at-meter" :data-tone="a.tone">
+                <div><b x-text="a.label"></b><strong x-text="a.summary"></strong></div>
+                <div class="at-track" aria-hidden="true"><i :style="{width:a.pct+'%'}"></i></div>
+                <div><span x-text="a.used+' of '+a.quota+' '+a.unit+(a.quota===1?'':'s')+' used'"></span><span x-text="a.period"></span></div>
+              </div>
             </template>
+            <div class="at-lop"><span>Loss of pay · Year to date</span><b :class="{'at-alert':individualStats?.metrics?.lopYTD>0}" x-text="(individualStats?.metrics?.lopYTD??0)+(individualStats?.metrics?.lopYTD===1?' day':' days')"></b></div>
+          </section>
         </div>
-
-        <div class="flex items-center justify-center gap-4 border-t border-slate-100 dark:border-zinc-800 pt-2 text-[9px] font-bold text-slate-400 uppercase tracking-wider">
-            <span class="flex items-center gap-1.5"><i class="w-1.5 h-1.5 rounded-full bg-violet-500"></i>Holiday</span>
-            <span class="flex items-center gap-1.5"><i class="w-1.5 h-1.5 rounded-full bg-pink-500"></i>Birthday</span>
-            <span class="flex items-center gap-1.5"><i class="w-1.5 h-1.5 rounded-full bg-emerald-500"></i>Anniversary</span>
-        </div>
-
-        <div x-show="selectedCalDate" class="mt-auto pt-3 border-t border-slate-200/80 dark:border-zinc-800 flex flex-col gap-2.5" x-transition>
-            <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2 min-w-0">
-                    <span class="w-2 h-2 rounded-full bg-[#f26522] animate-pulse shrink-0"></span>
-                    <span class="text-[11px] font-bold text-slate-700 dark:text-zinc-200 uppercase tracking-wider truncate" x-text="formatDate(selectedCalDate)"></span>
-                </div>
-                <span class="text-[9px] font-extrabold uppercase tracking-widest px-2.5 py-1 rounded-lg border shrink-0"
-                      :class="attendanceData && attendanceData[selectedCalDate] && attendanceData[selectedCalDate][userSession?.id] ? (statusOptions.find(s => s.id === attendanceData[selectedCalDate][userSession?.id])?.bg + ' ' + statusOptions.find(s => s.id === attendanceData[selectedCalDate][userSession?.id])?.color + ' border-current') : 'bg-slate-100 dark:bg-zinc-800 text-slate-400 border-slate-200 dark:border-zinc-700'"
-                      x-text="attendanceData && attendanceData[selectedCalDate] && attendanceData[selectedCalDate][userSession?.id] ? statusOptions.find(s => s.id === attendanceData[selectedCalDate][userSession?.id])?.label : 'NO STATUS'"></span>
-            </div>
-
-            <div class="grid grid-cols-3 gap-2">
-                <div class="bg-slate-50 dark:bg-zinc-950/80 p-2.5 rounded-xl border border-slate-200/70 dark:border-zinc-800 text-center">
-                    <span class="text-[9px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 block mb-0.5">Punch In</span>
-                    <span class="text-sm font-extrabold text-slate-900 dark:text-white tabular-nums" x-text="punchLogs[selectedCalDate]?.[userSession?.id]?.in || '--:--'"></span>
-                </div>
-                <div class="bg-slate-50 dark:bg-zinc-950/80 p-2.5 rounded-xl border border-slate-200/70 dark:border-zinc-800 text-center">
-                    <span class="text-[9px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400 block mb-0.5">Punch Out</span>
-                    <span class="text-sm font-extrabold text-slate-900 dark:text-white tabular-nums" x-text="punchLogs[selectedCalDate]?.[userSession?.id]?.out || '--:--'"></span>
-                </div>
-                <div class="bg-slate-50 dark:bg-zinc-950/80 p-2.5 rounded-xl border border-slate-200/70 dark:border-zinc-800 text-center">
-                    <span class="text-[9px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 block mb-0.5">Brk Accum</span>
-                    <span class="text-sm font-extrabold text-slate-900 dark:text-white tabular-nums" x-text="formatBreakDisplay(calculateTotalBreakMins(punchLogs[selectedCalDate]?.[userSession?.id]?.breaks))"></span>
-                </div>
-            </div>
-
-            <template x-if="getEventsForDate(selectedCalDate).length > 0">
-                <div class="space-y-1.5 max-h-[80px] overflow-y-auto custom-scrollbar pr-1">
-                    <template x-for="(evt, eIdx) in getEventsForDate(selectedCalDate)" :key="evt.title + '-' + eIdx">
-                        <div class="flex items-center gap-2 px-3 py-1.5 rounded-xl border text-[10px] font-bold uppercase tracking-wider" :class="evt.bg + ' ' + evt.color + ' ' + evt.border">
-                            <span x-text="evt.icon"></span>
-                            <span x-text="evt.title" class="truncate"></span>
-                        </div>
-                    </template>
-                </div>
-            </template>
-        </div>
+      </div>
     </div>
-
-    <!-- 2. MTD Summary Card -->
-    <div class="rc-card rounded-2xl p-3.5 sm:p-4 flex flex-col h-full overflow-hidden">
-        <div class="flex items-center gap-3 mb-4 -mx-4 -mt-4 sm:-mx-5 sm:-mt-5 px-4 sm:px-5 min-h-[68px] py-3 bg-gradient-to-r from-emerald-600 to-teal-600">
-            <div class="w-9 h-9 rounded-xl bg-white/15 text-white border border-white/25 flex items-center justify-center shrink-0">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-            </div>
-            <div>
-                <h5 class="text-sm sm:text-base font-extrabold uppercase tracking-tight text-white">MTD Summary</h5>
-                <p class="text-[10px] font-semibold text-white/80 uppercase tracking-wider">Month-to-Date Performance</p>
-            </div>
-        </div>
-
-        <div class="grid grid-cols-2 gap-2.5 flex-1 content-stretch">
-            <!-- Total Present -->
-            <div class="bg-slate-50/90 dark:bg-zinc-950/60 p-3 rounded-xl border border-slate-200/80 dark:border-zinc-800 flex flex-col justify-between">
-                <div class="flex items-center justify-between gap-2">
-                    <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">Total Present</span>
-                    <span class="w-7 h-7 rounded-lg bg-emerald-100/80 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
-                    </span>
-                </div>
-                <div class="mt-3">
-                    <span class="text-3xl font-black text-slate-900 dark:text-white tabular-nums leading-none block" x-text="individualStats?.metrics?.presentMTD ?? 0"></span>
-                    <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mt-1 block">Days Logged</span>
-                </div>
-            </div>
-
-            <!-- Total LOP -->
-            <div class="bg-rose-50/60 dark:bg-rose-950/20 p-3 rounded-xl border border-rose-200/70 dark:border-rose-900/40 flex flex-col justify-between">
-                <div class="flex items-center justify-between gap-2">
-                    <span class="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">Total LOP</span>
-                    <span class="w-7 h-7 rounded-lg bg-rose-100/80 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
-                    </span>
-                </div>
-                <div class="mt-3">
-                    <span class="text-3xl font-black text-rose-600 dark:text-rose-400 tabular-nums leading-none block" x-text="individualStats?.metrics?.lopMTD ?? 0"></span>
-                    <span class="text-[10px] font-semibold text-rose-400/80 uppercase tracking-wider mt-1 block">Loss of Pay</span>
-                </div>
-            </div>
-
-<div class="bg-teal-50/60 dark:bg-teal-950/20 p-3 rounded-xl border border-teal-200/70 dark:border-teal-900/40 flex flex-col justify-between">
-    <div class="flex items-center justify-between gap-2">
-        <span class="text-[10px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400">Avg break</span>
-        <span class="w-7 h-7 rounded-lg bg-teal-100/80 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
-            <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-coffee"></use></svg>
-        </span>
-    </div>
-    <div class="mt-3">
-        <span class="text-3xl font-black text-teal-600 dark:text-teal-400 tabular-nums leading-none block" x-text="formatBreakDisplay(individualStats?.metrics?.avgBreakMTD ?? 0)"></span>
-        <span class="text-[10px] font-semibold text-teal-600/70 dark:text-teal-400/70 uppercase tracking-wider mt-1 block">Daily average</span>
-    </div>
-</div>
-
-        <!-- Leave Availed (Fixed calendar-x icon) -->
-        <div class="bg-emerald-50/60 dark:bg-emerald-950/20 p-3 rounded-xl border border-emerald-200/70 dark:border-emerald-900/40 flex flex-col justify-between">
-            <div class="flex items-center justify-between gap-2">
-                <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Leave Availed</span>
-                <span class="w-7 h-7 rounded-lg bg-emerald-100/80 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><path d="m10 13 4 4m0-4-4 4"/></svg>
-                </span>
-            </div>
-            <div class="mt-3">
-                <span class="text-3xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums leading-none block" x-text="individualStats?.metrics?.lvMTD ?? 0"></span>
-                <span class="text-[10px] font-semibold text-emerald-600/70 dark:text-emerald-400/70 uppercase tracking-wider mt-1 block">Days Taken</span>
-            </div>
-        </div>
-
-        <!-- Perm Availed -->
-        <div class="bg-amber-50/70 dark:bg-amber-950/20 p-3 rounded-xl border border-amber-200/80 dark:border-amber-900/40 flex flex-col justify-between">
-            <div class="flex items-center justify-between gap-2">
-                <span class="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">Perm Availed</span>
-                <span class="w-7 h-7 rounded-lg bg-amber-100/80 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                </span>
-            </div>
-            <div class="mt-3">
-                <span class="text-3xl font-black text-amber-600 dark:text-amber-400 tabular-nums leading-none block" x-text="(individualStats?.metrics?.prmUsedMTD ?? 0) + 'h'"></span>
-                <span class="text-[10px] font-semibold text-amber-600/70 dark:text-amber-400/70 uppercase tracking-wider mt-1 block">Hours Used</span>
-            </div>
-        </div>
-
-        <!-- Avg Net Hrs -->
-        <div class="bg-blue-50/70 dark:bg-blue-950/20 p-3 rounded-xl border border-blue-200/70 dark:border-blue-900/40 flex flex-col justify-between">
-            <div class="flex items-center justify-between gap-2">
-                <span class="text-[10px] font-bold uppercase tracking-wider text-[#0f4c81] dark:text-blue-400">Avg Net Hrs</span>
-                <span class="w-7 h-7 rounded-lg bg-blue-100/80 dark:bg-blue-950/60 text-[#0f4c81] dark:text-blue-400 flex items-center justify-center shrink-0">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-                </span>
-            </div>
-            <div class="mt-3">
-                <span class="text-3xl font-black text-[#0f4c81] dark:text-blue-400 tabular-nums leading-none block" x-text="formatBreakDisplay(individualStats?.metrics?.avgActiveMTD)"></span>
-                <span class="text-[10px] font-semibold text-[#0f4c81]/70 dark:text-blue-400/70 uppercase tracking-wider mt-1 block">Daily Average</span>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- 3. YTD Summary Card -->
-<div id="annual" tabindex="-1" x-data="{
-        permPct() { return ((individualStats?.metrics?.prmUsedYTD ?? 0) / Math.max(1, individualStats?.metrics?.permQuotaYTD ?? 1)) * 100; },
-        leavePct() { return ((individualStats?.metrics?.usedLeavesYTD ?? 0) / Math.max(1, individualStats?.metrics?.leaveQuotaYTD ?? 1)) * 100; },
-        permExceeded() { return (individualStats?.metrics?.prmAvailYTD ?? 0) < 0 || this.permPct() > 100; },
-        leaveExceeded() { return (individualStats?.metrics?.remainingLeavesYTD ?? 0) < 0 || this.leavePct() > 100; }
-    }"
-     class="rc-card rounded-2xl p-3.5 sm:p-4 flex flex-col h-full overflow-hidden">
-    <div class="flex items-center gap-3 mb-4 -mx-4 -mt-4 sm:-mx-5 sm:-mt-5 px-4 sm:px-5 min-h-[68px] py-3 bg-gradient-to-r from-[#0f4c81] to-indigo-700">
-        <div class="w-9 h-9 rounded-xl bg-white/15 text-white border border-white/25 flex items-center justify-center shrink-0">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M3 12a9 9 0 0 1 15.36-6.36L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.36 6.36L3 16"/><path d="M3 21v-5h5"/></svg>
-        </div>
-        <div>
-            <h5 class="text-sm sm:text-base font-extrabold uppercase tracking-tight text-white">YTD Summary</h5>
-            <p class="text-[10px] font-semibold text-white/80 uppercase tracking-wider">Year-to-Date Allowance Tracking</p>
-        </div>
-    </div>
-
-    <div class="flex flex-col gap-3 flex-1">
-        <!-- Permission Hours -->
-        <div class="flex-1 flex flex-col justify-between rounded-2xl border p-4"
-             :class="permExceeded() ? 'border-rose-200 dark:border-rose-900/50 bg-rose-50/40 dark:bg-rose-950/15' : 'border-violet-200/70 dark:border-violet-900/40 bg-violet-50/45 dark:bg-violet-950/15'">
-            <div class="flex items-center justify-between gap-2 mb-3">
-                <span class="flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-wider"
-                      :class="permExceeded() ? 'text-rose-700 dark:text-rose-400' : 'text-violet-700 dark:text-violet-400'">
-                    <span class="w-2 h-2 rounded-full" :class="permExceeded() ? 'bg-rose-500 animate-pulse' : 'bg-violet-500'"></span>Permission Hours
-                </span>
-                <span class="px-2.5 py-0.5 rounded-lg text-[9px] font-extrabold uppercase border"
-                      :class="permExceeded() ? 'bg-rose-100 text-rose-700 border-rose-300 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800' : (permPct() > 85 ? 'bg-rose-50 text-rose-600 border-rose-200 dark:bg-rose-950/50 dark:border-rose-800' : (permPct() > 50 ? 'bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-950/50 dark:border-amber-800' : 'bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/50 dark:border-emerald-800'))"
-                      x-text="permExceeded() ? 'Exceeded' : (permPct() > 85 ? 'High Usage' : (permPct() > 50 ? 'Moderate' : 'On Track'))"></span>
-            </div>
-            <div class="grid grid-cols-3 gap-2 mb-3">
-                <div class="bg-white dark:bg-zinc-900/70 rounded-xl p-2.5 text-center border border-slate-100 dark:border-zinc-800">
-                    <div class="text-[9px] font-bold uppercase tracking-wider text-slate-400">Quota</div>
-                    <div class="mt-1 text-base font-extrabold tabular-nums text-slate-800 dark:text-zinc-200" x-text="(individualStats?.metrics?.permQuotaYTD ?? 0) + 'h'"></div>
-                </div>
-                <div class="bg-violet-100/70 dark:bg-violet-900/35 rounded-xl p-2.5 text-center border border-violet-200 dark:border-violet-800">
-                    <div class="text-[9px] font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300">Used</div>
-                    <div class="mt-1 text-base font-black tabular-nums text-violet-800 dark:text-violet-200" x-text="(individualStats?.metrics?.prmUsedYTD ?? 0) + 'h'"></div>
-                </div>
-                <div class="rounded-xl p-2.5 text-center border"
-                     :class="permExceeded() ? 'bg-rose-100/80 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800' : 'bg-white dark:bg-zinc-900/70 border-slate-100 dark:border-zinc-800'">
-                    <div class="text-[9px] font-bold uppercase tracking-wider" :class="permExceeded() ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'" x-text="permExceeded() ? 'Over' : 'Avail'"></div>
-                    <div class="mt-1 text-base font-extrabold tabular-nums" :class="permExceeded() ? 'text-rose-600 dark:text-rose-400' : 'text-slate-800 dark:text-zinc-200'" x-text="(individualStats?.metrics?.prmAvailYTD ?? 0) + 'h'"></div>
-                </div>
-            </div>
-            <div>
-                <div class="flex items-center justify-between text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                    <span>Utilization</span>
-                    <span class="tabular-nums" :class="permExceeded() ? 'text-rose-600 font-extrabold' : ''" x-text="Math.round(permPct()) + '%'"></span>
-                </div>
-                <div class="h-2 rounded-full bg-violet-100 dark:bg-violet-950/80 overflow-hidden">
-                    <div class="h-full rounded-full transition-all duration-700"
-                         :class="permPct() > 85 ? 'bg-rose-500' : (permPct() > 50 ? 'bg-amber-500' : 'bg-violet-500')"
-                         :style="`width:${Math.min(100, permPct())}%`"></div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Annual Leaves -->
-        <div class="flex-1 flex flex-col justify-between rounded-2xl border p-4"
-             :class="leaveExceeded() ? 'border-rose-200 dark:border-rose-900/50 bg-rose-50/40 dark:bg-rose-950/15' : 'border-emerald-200/70 dark:border-emerald-900/40 bg-emerald-50/45 dark:bg-emerald-950/15'">
-            <div class="flex items-center justify-between gap-2 mb-3">
-                <span class="flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-wider"
-                      :class="leaveExceeded() ? 'text-rose-700 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'">
-                    <span class="w-2 h-2 rounded-full" :class="leaveExceeded() ? 'bg-rose-500 animate-pulse' : 'bg-emerald-500'"></span>Annual Leaves
-                </span>
-                <span class="px-2.5 py-0.5 rounded-lg text-[9px] font-extrabold uppercase border"
-                      :class="leaveExceeded() ? 'bg-rose-100 text-rose-700 border-rose-300 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800' : (leavePct() > 85 ? 'bg-rose-50 text-rose-600 border-rose-200 dark:bg-rose-950/50 dark:border-rose-800' : (leavePct() > 50 ? 'bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-950/50 dark:border-amber-800' : 'bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/50 dark:border-emerald-800'))"
-                      x-text="leaveExceeded() ? 'Exceeded' : (leavePct() > 85 ? 'High Usage' : (leavePct() > 50 ? 'Moderate' : 'On Track'))"></span>
-            </div>
-            <div class="grid grid-cols-3 gap-2 mb-3">
-                <div class="bg-white dark:bg-zinc-900/70 rounded-xl p-2.5 text-center border border-slate-100 dark:border-zinc-800">
-                    <div class="text-[9px] font-bold uppercase tracking-wider text-slate-400">Quota</div>
-                    <div class="mt-1 text-base font-extrabold tabular-nums text-slate-800 dark:text-zinc-200" x-text="individualStats?.metrics?.leaveQuotaYTD ?? 0"></div>
-                </div>
-                <div class="bg-emerald-100/70 dark:bg-emerald-900/35 rounded-xl p-2.5 text-center border border-emerald-200 dark:border-emerald-800">
-                    <div class="text-[9px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">Used</div>
-                    <div class="mt-1 text-base font-black tabular-nums text-emerald-800 dark:text-emerald-200" x-text="individualStats?.metrics?.usedLeavesYTD ?? 0"></div>
-                </div>
-                <div class="rounded-xl p-2.5 text-center border"
-                     :class="leaveExceeded() ? 'bg-rose-100/80 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800' : 'bg-white dark:bg-zinc-900/70 border-slate-100 dark:border-zinc-800'">
-                    <div class="text-[9px] font-bold uppercase tracking-wider" :class="leaveExceeded() ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'" x-text="leaveExceeded() ? 'Over' : 'Avail'"></div>
-                    <div class="mt-1 text-base font-extrabold tabular-nums" :class="leaveExceeded() ? 'text-rose-600 dark:text-rose-400' : 'text-slate-800 dark:text-zinc-200'" x-text="individualStats?.metrics?.remainingLeavesYTD ?? 0"></div>
-                </div>
-            </div>
-            <div>
-                <div class="flex items-center justify-between text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                    <span>Utilization</span>
-                    <span class="tabular-nums" :class="leaveExceeded() ? 'text-rose-600 font-extrabold' : ''" x-text="Math.round(leavePct()) + '%'"></span>
-                </div>
-                <div class="h-2 rounded-full bg-emerald-100 dark:bg-emerald-950/80 overflow-hidden">
-                    <div class="h-full rounded-full transition-all duration-700"
-                         :class="leavePct() > 85 ? 'bg-rose-500' : (leavePct() > 50 ? 'bg-amber-500' : 'bg-emerald-500')"
-                         :style="`width:${Math.min(100, leavePct())}%`"></div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-<div class="mt-3">            <!-- Total LOP (YTD) -->
-            <div class="rounded-2xl border flex items-center justify-between gap-2.5 p-3"
-                 :class="(individualStats?.metrics?.lopYTD ?? 0) > 0 ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900/60' : 'bg-slate-50 dark:bg-zinc-950/50 border-slate-200/80 dark:border-zinc-800'">
-                <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border"
-                          :class="(individualStats?.metrics?.lopYTD ?? 0) > 0 ? 'bg-rose-100 dark:bg-rose-900/60 text-rose-600 border-rose-200' : 'bg-white dark:bg-zinc-900 text-slate-500 border-slate-200 dark:border-zinc-700'">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 3v12"/><path d="M12 19h.01"/><path d="M5.5 21h13a1.5 1.5 0 0 0 1.3-2.25l-6.5-13a1.5 1.5 0 0 0-2.6 0l-6.5 13A1.5 1.5 0 0 0 5.5 21Z"/></svg>
-                    </span>
-                    <div class="min-w-0">
-                        <span class="block text-[8px] font-bold uppercase tracking-wider" :class="(individualStats?.metrics?.lopYTD ?? 0) > 0 ? 'text-rose-600' : 'text-slate-500'" x-text="(individualStats?.metrics?.lopYTD ?? 0) > 0 ? 'Pay Alert' : 'Clear'"></span>
-                        <span class="block text-[11px] font-extrabold uppercase text-slate-900 dark:text-white truncate">Total LOP (YTD)</span>
-                    </div>
-                </div>
-                <div class="text-right shrink-0">
-                    <span class="block text-xl font-black tabular-nums leading-none" :class="(individualStats?.metrics?.lopYTD ?? 0) > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'" x-text="individualStats?.metrics?.lopYTD ?? 0"></span>
-                    <span class="text-[8px] font-bold uppercase tracking-wider text-slate-400">Days</span>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-                    <!-- BRANDED VISUAL CHARTS ROW -->
-                    <section x-show="showPortalCharts" x-transition class="grid grid-cols-1 md:grid-cols-3 gap-3">
+  </template>
+<!-- BRANDED VISUAL CHARTS ROW -->
+                    <section id="attendance-charts" x-show="showPortalCharts" x-transition class="grid grid-cols-1 md:grid-cols-3 gap-3">
                         <div class="rc-card rounded-2xl p-4 panel-glow flex flex-col">
                             <div class="flex items-center justify-between mb-2">
                                 <div>
@@ -1655,7 +1415,8 @@
 <section x-show="workPane==='breaks'" class="ws-stack"><div class="rc-break-view" x-data="rcBreakLog()">
   <section class="rc-log-card rc-card">
     <header class="rc-cardtop">
-      <div><h2>Break log</h2><p x-text="(isCurrent ? 'Current shift · ' : '')+dateLabel(logDate,true)"></p></div>
+      <div><h2>Break log</h2><p x-text="(isCurrent ? 'Current shift · ' : '')+dateLabel(logDate,true)"></p>
+        <p class="at-punches" x-show="feature('attendance') && (log.in||log.out)" x-text="'In '+(log.in||'—')+' · Out '+(log.out||'—')"></p></div>
       <div class="rc-pager" role="group" aria-label="Choose shift date">
         <button class="rc-plain" :disabled="isCurrent" @click="selected=''">Current shift</button>
         <button class="rc-arrow" aria-label="Previous shift date" @click="move(-1)"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-chevron-left"></use></svg></button>
@@ -2444,73 +2205,175 @@
                 </section>
             </div>
 </div>
-      <div class="rc-leave-desk" x-show="uiKey==='requests' || uiKey==='swaps'">
-  <section class="rc-card rc-leave-history" x-show="permitted('requests')">
-    <header class="rc-cardtop"><h2>My leave requests</h2><span class="rc-count" x-text="getMyLeaveRequestsSorted().length"></span></header>
-    <div class="rc-balances" x-show="feature('attendance')">
-      <div><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-tree-palm"></use></svg><span>Leave available</span><b x-text="(individualStats?.metrics?.remainingLeavesYTD ?? '—')+(individualStats?.metrics?.remainingLeavesYTD===1?' day':' days')"></b></div>
-      <div><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-hourglass"></use></svg><span>Permission available</span><b x-text="(individualStats?.metrics?.prmAvailYTD ?? '—')+' h'"></b></div>
-    </div>
-    <div class="rc-leave-list custom-scrollbar">
-      <template x-for="r in getMyLeaveRequestsSorted()" :key="r.id">
-        <article><div>
-          <b x-text="statusOptions.find(s=>s.id===r.type)?.label || 'Leave'"></b>
-          <p x-text="dateLabel(r.startDate,true)+(r.startDate!==r.endDate?' – '+dateLabel(r.endDate,true):'')"></p>
-          <p x-show="r.startTime && r.endTime" x-text="r.startTime+' – '+r.endTime"></p>
-          <p x-text="r.reason"></p>
-          <small x-text="'Requested '+formatAuditDateTime(r.requestedAt)"></small>
-          <small x-show="r.reviewedByName" x-text="(r.status==='approved'?'Approved by ':'Reviewed by ')+r.reviewedByName+(r.reviewedByRole?' · '+r.reviewedByRole:'')"></small>
-          <small x-show="r.reviewedAt || r.approvedAt" x-text="formatAuditDateTime(r.reviewedAt || r.approvedAt)"></small>
-        </div>
-        <span class="ws-status" :data-status="r.status" x-text="r.status"></span></article>
+<template x-if="(uiKey==='requests' && permitted('requests')) || (uiKey==='swaps' && permitted('swaps'))">
+  <div class="sv-view sv-leave">
+    <div class="sv-summary" x-show="deskBalances.length || (userSession && permitted('swaps'))">
+      <template x-for="bal in deskBalances" :key="bal.label">
+        <section class="sv-tile rc-card" :data-hue="bal.color">
+          <span class="sv-symbol"><svg class="ws-icon" aria-hidden="true"><use :href="'#rc-icon-'+bal.icon"></use></svg></span>
+          <div><h2 x-text="bal.label"></h2>
+            <strong :class="{'sv-negative':bal.left<0}"><span x-text="bal.left"></span> <small x-text="bal.unit"></small></strong>
+            <p x-text="bal.caption"></p>
+          </div>
+        </section>
       </template>
-      <div class="rc-empty" x-show="!getMyLeaveRequestsSorted().length"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-calendar-heart"></use></svg><b>No leave requests yet</b><span>Open your name menu to request leave.</span></div>
+      <section class="sv-tile sv-schedule rc-card" x-show="permitted('swaps') && userSession">
+        <span class="sv-symbol"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-clock-3"></use></svg></span>
+        <div><h2>Assigned shift</h2><strong x-text="myShiftInfo.name"></strong><p x-text="myShiftInfo.time"></p></div>
+        <button type="button" class="sv-action" x-show="canAskSwap && !(currentBook==='swaps'&&swapEditor)" @click="editSwap()" aria-controls="sv-exchange"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-arrow-left-right"></use></svg><span x-text="swapForm.targetId || swapForm.swapDate || swapForm.reason?'Resume swap':'Request swap'"></span></button>
+      </section>
     </div>
-  </section>
-  <section id="shift-swaps" tabindex="-1" class="rc-card rc-shifts" x-show="permitted('swaps')">
-    <header class="rc-cardtop"><div><h2>Shift swaps</h2><p x-show="userSession && !isImpersonating">Request a shift exchange for manager approval.</p></div> <i class="rc-stamp"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-arrow-left-right"></use></svg></i></header>
-    <p role="alert" class="v6-note" x-show="swapFailure">Save unconfirmed. Your request is still here. Retry to confirm it.</p>
-    <form :inert="!feature('swaps',true) || (swapSending)" @submit.prevent="submitShiftSwap()" x-show="feature('swaps') && (userSession && !isImpersonating && feature('swaps',true))" class="rc-swap-form">
-      <label class="ws-field "><span>Team member</span><select x-model="swapForm.targetId" required class="h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]"><option value="">Swap with teammate...</option><template x-for="m in members.filter(x => x.id !== userSession?.id && (!x.doe || x.doe >= initialToday))" :key="'sw-'+m.id"><option :value="m.id" x-text="m.name + ' (' + m.shift + ')'"></option></template></select></label>
-<label class="ws-field "><span>Shift date</span><input type="date" x-model="swapForm.swapDate" required class="h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]"></label>
-<label class="ws-field "><span>Reason</span><input type="text" x-model="swapForm.reason" required placeholder="Reason for swap..." class="h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:border-[#0f4c81]"></label>
-
-      <button type="submit" class="ws-primary"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-send"></use></svg> <span x-text="swapSending?'Sending…':swapFailure?'Retry request':'Request swap'"></span></button>
-    </form>
-    <div class="rc-swap-list custom-scrollbar">
-      <template x-for="s in shiftSwaps.filter(x => hasHRHubAdminAccess() || x.requesterId === userSession?.id || x.targetId === userSession?.id)" :key="s.id">
-    <div class="p-4 rounded-2xl bg-slate-50/90 dark:bg-zinc-950/60 border border-slate-200/80 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
-        <div>
-            <strong class="text-xs font-extrabold uppercase text-slate-900 dark:text-white" x-text="s.requesterName + ' ⇄ ' + s.targetName"></strong>
-            <span class="text-[#f26522] text-xs font-extrabold ml-1.5" x-text="formatDate(s.swapDate)"></span>
-            <p class="text-[11px] font-semibold text-slate-500 dark:text-zinc-400 mt-0.5" x-text="s.requesterShift + ' ⇄ ' + s.targetShift + ' · ' + s.reason"></p>
+    <p class="sv-context" x-show="deskBalances.length && (calYear!==Number(initialToday.slice(0,4)) || calMonth+1!==Number(initialToday.slice(5,7)))" x-text="'Showing balances for '+monthName+' '+calYear+'. Change the month in Overview.'"></p>
+    <section class="rc-card sv-tray rc-leave-history" aria-label="Request history" id="shift-swaps" tabindex="-1">
+      <header class="sv-header">
+        <div class="sv-books" role="group" aria-label="Request lists">
+          <template x-for="tab in deskBooks" :key="tab.key">
+            <button type="button" :data-book="tab.key" :aria-pressed="currentBook===tab.key" @click="if(currentBook!==tab.key)chooseBook(tab.key)"><span x-text="tab.title"></span><em x-text="tab.count"></em></button>
+          </template>
         </div>
-        <div class="flex items-center gap-2">
-            <span class="px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-wider" :class="s.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : (s.status === 'rejected' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800')" x-text="s.status"></span>
-            <template x-if="s.status === 'pending' && hasHRWriteAccess('record') && !((isAdminAuthenticated || isManagerOrLead) && hasWriteAccess('record') && pendingShiftSwaps.some(a=>a.id===s.id))">
-                <div class="flex gap-1.5"><button @click="reviewShiftSwap(s.id, 'approved')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold uppercase tracking-wider transition" x-show="feature('swapApproval')" :disabled="!feature('swapApproval',true)">Approve</button><button @click="reviewShiftSwap(s.id, 'rejected')" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-extrabold uppercase tracking-wider transition" x-show="feature('swapApproval')" :disabled="!feature('swapApproval',true)">Decline</button></div>
-            </template>
-        </div>
-    </div>
+        <label class="sv-select"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-list-filter"></use></svg>
+          <select x-model="historyStatus" @change="historyLimit=12;openedRow=''" aria-label="Filter requests by status">
+            <option value="all">All statuses</option><option x-show="currentBook!=='team'" value="pending">Pending</option>
+            <option value="approved">Approved</option><option value="rejected">Rejected</option>
+          </select>
+        </label>
+      </header>
+      <template x-if="currentBook==='swaps' && canAskSwap && swapEditor"><div id="sv-exchange" class="sv-editor">
+        <header><h2>Request a shift swap</h2><button class="sv-plain" type="button" @click="swapEditor=false" :disabled="swapSending">Close</button></header>
+        <p role="alert" class="v6-note" x-show="swapFailure">Save unconfirmed. Your details are ready to retry.</p>
+        <form class="sv-swap-form" :inert="!canAskSwap || swapSending" @submit.prevent="sendSwapFromDesk()">
+          <label>Team member<select id="swap-partner" required x-model="swapForm.targetId"><option value="">Choose a teammate</option><template x-for="m in members.filter(x=>x.id!==userSession?.id && (!x.doe || x.doe>=initialToday))" :key="m.id"><option :value="m.id" x-text="m.name+(m.shift?' · '+m.shift:'')"></option></template></select></label>
+          <label>Shift date<input type="date" x-model="swapForm.swapDate" required></label>
+          <label>Reason<input type="text" x-model="swapForm.reason" required placeholder="Reason for swap"></label>
+          <button type="submit" class="sv-action" :disabled="swapSending"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-send"></use></svg><span x-text="swapSending?'Sending…':swapFailure?'Retry request':'Send request'"></span></button>
+        </form>
+      </div></template>
+      <div class="sv-caption" x-show="currentBook==='team'">Recently reviewed team leave</div>
+      <div class="sv-grid sv-cols" x-show="deskRows.length" aria-hidden="true">
+        <span x-text="currentBook==='swaps'?'Team members':currentBook==='team'?'Employee':'Request type'"></span>
+        <span x-text="currentBook==='swaps'?'Shift date':'Date & time'"></span>
+        <span x-text="currentBook==='team'?'Request type':'Reason'"></span><span>Status</span>
+      </div>
+      <template x-for="row in deskPage" :key="row.key">
+        <article class="sv-record" tabindex="-1" :id="'request-'+row.key" :class="{'sv-expanded':openedRow===row.key}">
+          <button type="button" class="sv-grid sv-row" @click="openedRow=openedRow===row.key?'':row.key" :aria-expanded="openedRow===row.key" :aria-controls="'detail-'+row.key">
+            <span class="sv-name"><i class="sv-symbol"><svg class="ws-icon" aria-hidden="true"><use :href="'#rc-icon-'+row.icon"></use></svg></i><span><b x-text="row.title"></b><small x-show="row.swaps" x-text="row.shifts"></small></span></span>
+            <span class="sv-when"><span x-text="row.when"></span> <small x-text="row.times"></small></span>
+            <span class="sv-reason" x-text="row.note"></span>
+            <span class="ws-status" :data-status="row.status" x-text="row.status"></span>
+            <svg class="ws-icon sv-chevron" aria-hidden="true"><use href="#rc-icon-chevron-down"></use></svg>
+          </button>
+          <div class="sv-detail" :id="'detail-'+row.key" x-show="openedRow===row.key">
+            <div><small x-text="row.swaps?'Shift date':'Date & time'"></small><span x-text="row.fullDate"></span></div>
+            <div x-show="row.submitted"><small>Requested</small><span x-text="row.submitted"></span></div>
+            <div x-show="row.reviewed"><small x-text="row.status==='approved'?'Approved by':'Reviewed by'"></small><span x-text="row.reviewed"></span></div>
+          </div>
+          <div class="sv-review" x-show="row.canReview">
+            <button type="button" class="sv-plain" @click="reviewShiftSwap(row.id,'rejected')" :disabled="!feature('swapApproval',true)">Decline</button>
+            <button type="button" class="sv-action" @click="reviewShiftSwap(row.id,'approved')" :disabled="!feature('swapApproval',true)">Approve</button>
+          </div>
+        </article>
+      </template>
+      <div class="sv-empty" x-show="!deskRows.length" role="status">
+        <svg class="ws-icon" aria-hidden="true"><use :href="currentBook==='swaps'?'#rc-icon-arrow-left-right':'#rc-icon-calendar-check'"></use></svg>
+        <h2 x-text="historyStatus!=='all'?'No '+historyStatus+' requests':currentBook==='team'?'No team reviews yet':currentBook==='swaps'?'No shift swaps yet':'No time-off requests yet'"></h2>
+        <span x-show="historyStatus==='all' && currentBook==='leave' && permitted('leave')">Select Request leave from your name menu.</span>
+        <button x-show="historyStatus!=='all'" type="button" class="sv-plain" @click="historyStatus='all'">Show all statuses</button>
+      </div>
+      <footer class="sv-more" x-show="deskRows.length>historyLimit"><button type="button" class="sv-plain" @click="historyLimit+=12" x-text="'Show more ('+(deskRows.length-historyLimit)+' remaining)'"></button></footer>
+    </section>
+  </div>
 </template>
-<p x-show="shiftSwaps.filter(x => hasHRHubAdminAccess() || x.requesterId === userSession?.id || x.targetId === userSession?.id).length === 0" class="py-8 text-center text-slate-400 text-[10px] font-extrabold uppercase tracking-widest">No shift swap requests yet.</p>
 
-    </div>
-  </section>
-  <section class="rc-card rc-reviewed" x-show="permitted('requests') && isManagerOrLead && feature('leaveApproval')">
-    <header class="rc-cardtop"><h2>Reviewed team leave</h2><span class="rc-count" x-text="reviewedLeaveRequests.length"></span></header>
-    <div class="rc-leave-list custom-scrollbar">
-      <template x-for="r in reviewedLeaveRequests" :key="'reviewed-'+r.id">
-        <article><div>
-          <b x-text="r.name || r.empId"></b>
-          <p x-text="(statusOptions.find(s=>s.id===r.type)?.label || 'Leave')+' · '+dateLabel(r.startDate,true)+(r.startDate!==r.endDate?' – '+dateLabel(r.endDate,true):'')"></p>
-          <small x-text="'Reviewed by '+(r.reviewedByName || 'Approver')+(r.reviewedByRole?' · '+r.reviewedByRole:'')+' · '+formatAuditDateTime(r.reviewedAt || r.approvedAt)"></small>
-        </div><span class="ws-status" :data-status="r.status" x-text="r.status"></span></article>
+<template x-if="uiKey==='documents' && permitted('documents')">
+  <div class="sv-view sv-docs" x-data="rcPersonalFiles()">
+    <div class="sv-summary" role="group" aria-label="Filter by expiry">
+      <template x-for="group in fileGroups" :key="group.key">
+        <button type="button" class="sv-tile rc-card" :data-hue="group.hue" :data-files="group.key" :aria-pressed="statusFilter===group.key"
+                @click="statusFilter=group.key;fileLimit=15;removeId=''">
+          <span class="sv-symbol"><svg class="ws-icon" aria-hidden="true"><use :href="'#rc-icon-'+group.icon"></use></svg></span>
+          <span><span class="sv-eyebrow" x-text="group.title"></span><strong x-text="group.count"></strong></span>
+        </button>
       </template>
-      <p class="rc-no-items" x-show="!reviewedLeaveRequests.length">No recently reviewed requests.</p>
     </div>
-  </section>
-</div>
+    <section class="rc-card sv-tray" aria-label="Personal document library">
+      <header class="sv-header sv-files-head">
+        <label class="sv-search"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-search"></use></svg>
+          <input type="search" placeholder="Search documents" aria-label="Search my documents" x-model="fileQuery" @input="removeId='';fileLimit=15">
+        </label>
+        <label class="sv-select"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-list-filter"></use></svg>
+          <select x-model="categoryFilter" @change="removeId='';fileLimit=15" aria-label="Filter by category"><option value="">All categories</option>
+            <template x-for="cat in fileCategories" :key="cat"><option :value="cat" x-text="cat"></option></template>
+          </select>
+        </label>
+        <button type="button" class="sv-action" x-ref="addPersonalFile" x-show="allowFileAdd && !editingFile" @click="addPersonalFile()" :disabled="docBusy" aria-controls="file-editor">
+          <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-plus"></use></svg>Add document
+        </button>
+        <span class="sv-caption" x-show="!allowFileAdd">Read only</span>
+      </header>
+      <template x-if="editingFile && allowFileAdd">
+        <form id="file-editor" class="sv-editor" @submit.prevent="savePersonalFile()" :aria-busy="docBusy">
+          <fieldset :disabled="docBusy">
+            <header><h2>Add document</h2><button type="button" class="sv-plain" @click="closeFileEditor()">Cancel</button></header>
+            <div class="sv-file-fields">
+              <label>Document title<input type="text" x-ref="personalTitle" required x-model="docForm.title" placeholder="e.g. Employment letter"></label>
+              <label>Category<select x-model="docForm.category"><option>Offer Letter</option><option>ID &amp; KYC</option><option>NDA / Contract</option><option>Visa / Work Permit</option><option>Certification</option><option>General</option></select></label>
+              <label>Expiry date (optional)<input type="date" x-model="docForm.expiryDate"></label>
+            </div>
+            <div class="sv-source">
+              <label><input type="radio" name="personal-source" x-model="sourceMode" value="file" @change="fileError=''"> Upload a file</label>
+              <label><input type="radio" name="personal-source" x-model="sourceMode" value="link" @change="fileError=''"> Use a link</label>
+            </div>
+            <div class="sv-upload">
+              <input x-show="sourceMode==='file'" :disabled="sourceMode!=='file'" :required="sourceMode==='file'" type="file" aria-label="Select document file" @change="docFileToUpload=$event.target.files[0]||null;fileError=''">
+              <input x-show="sourceMode==='link'" :disabled="sourceMode!=='link'" :required="sourceMode==='link'" type="url" aria-label="Document link" x-model="docForm.fileUrl" placeholder="https://" @input="fileError=''">
+              <button class="sv-action" type="submit" x-text="docBusy?'Saving…':'Save document'"></button>
+            </div>
+          </fieldset>
+          <p class="sv-negative" role="alert" x-show="fileError" x-text="fileError"></p>
+        </form>
+      </template>
+      <p class="sv-warning" x-show="syncIssues.some(i=>i.section==='Employee documents')" role="status">Documents could not be refreshed. Check sync status before making changes.</p>
+      <div class="sv-file-grid sv-cols" x-show="filteredFiles.length" aria-hidden="true">
+        <span>Document</span><span>Category</span><span>Expiry</span><span>Actions</span>
+      </div>
+      <template x-for="doc in filteredFiles.slice(0,fileLimit)" :key="doc.id">
+        <article class="sv-document">
+          <div class="sv-file-grid">
+            <div class="sv-name">
+              <i class="sv-symbol"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-files"></use></svg></i>
+              <div><b x-text="doc.title"></b><small x-text="[doc.uploadedBy||'HR',doc.createdAt?formatAuditDateTime(doc.createdAt):''].filter(Boolean).join(' · ')"></small></div>
+            </div>
+            <span class="sv-category" x-text="doc.category"></span>
+            <div class="sv-expiry">
+              <span x-show="doc.expiryDate" x-text="doc.expiryDate?dateLabel(doc.expiryDate)+' '+doc.expiryDate.slice(0,4):''"></span>
+              <small :data-flag="doc.flag" x-text="doc.label"></small>
+            </div>
+            <div class="sv-file-actions">
+              <a class="sv-plain" x-show="doc.href" :href="doc.href||null" :aria-label="'Open '+doc.title+' in a new tab'" target="_blank" rel="noopener noreferrer">Open <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-arrow-right"></use></svg></a>
+              <span x-show="!doc.href" class="sv-caption">Unavailable</span>
+              <button type="button" class="sv-remove" x-show="allowFileDelete" title="Remove document" :aria-label="'Remove '+doc.title" :disabled="docBusy" @click="removeId=removeId===doc.id?'':doc.id">
+                <svg viewBox="0 0 24 24" class="ws-icon" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="sv-confirm" x-show="removeId===doc.id&&allowFileDelete">
+            <p x-text="'Remove “'+doc.title+'” from My documents?'"></p>
+            <button class="sv-plain" type="button" :disabled="docBusy" @click="removeId=''">Cancel</button>
+            <button class="sv-action" type="button" :disabled="docBusy" @click="removePersonalFile(doc.id)">Remove</button>
+          </div>
+        </article>
+      </template>
+      <div class="sv-empty" x-show="!filteredFiles.length && !editingFile" role="status">
+        <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-folder-open"></use></svg>
+        <h2 x-text="personalFiles.length?'No matching documents':'No documents yet'"></h2>
+        <span x-show="!personalFiles.length" x-text="allowFileAdd?'Use Add document to upload a file or save a link.':'Documents shared with you will appear here.'"></span>
+        <button class="sv-plain" x-show="personalFiles.length || fileQuery || categoryFilter || statusFilter!=='all'" type="button" @click="clearFileFilters()">Clear filters</button>
+      </div>
+      <footer class="sv-more" x-show="filteredFiles.length>fileLimit"><button class="sv-plain" type="button" @click="fileLimit+=15" x-text="'Show more ('+(filteredFiles.length-fileLimit)+' remaining)'"></button></footer>
+    </section>
+  </div>
+</template>
 
                   <!-- ======================== ADMIN / LEAD VIEWS ======================== -->
             <template x-if="menuItems.find(i => i.id === view)?.admin && isManagerOrLead">
@@ -4952,7 +4815,7 @@ class="space-y-4 relative animate-in fade-in duration-500">
             <div class="bg-white dark:bg-zinc-900 p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 space-y-2.5">
                 <div class="flex items-center justify-between gap-2">
                     <p class="font-extrabold uppercase text-xs text-slate-950 dark:text-white truncate" x-text="req.name"></p>
-                    <span class="px-2 py-0.5 bg-blue-50 dark:bg-blue-950/50 text-[#0f4c81] dark:text-blue-300 rounded text-[9px] font-extrabold uppercase shrink-0" x-text="statusOptions.find(s => s.id === req.type)?.label || 'Leave'"></span>
+                    <span class="px-2 py-0.5 bg-blue-50 dark:bg-blue-950/50 text-[#0f4c81] dark:text-blue-300 rounded text-[9px] font-extrabold uppercase shrink-0" x-text="requestLabel(req.type)"></span>
                 </div>
                 <p class="text-[10px] font-bold text-slate-500 uppercase" x-text="formatDate(req.startDate) + (req.startDate !== req.endDate ? ' to ' + formatDate(req.endDate) : '')"></p>
                 <p x-show="req.startTime && req.endTime" class="text-[10px] font-bold text-[#0f4c81] dark:text-blue-300" x-text="'Requested time: ' + req.startTime + ' – ' + req.endTime"></p>
@@ -5114,7 +4977,7 @@ class="space-y-4 relative animate-in fade-in duration-500">
                     <template x-for="item in pendingPersonalLeave" :key="item.id">
                         <div class="bg-white dark:bg-zinc-900 p-3 rounded-xl border border-slate-200 dark:border-zinc-800 flex items-start justify-between gap-2">
                             <div class="min-w-0">
-                                <p class="font-extrabold text-xs text-slate-950 dark:text-white truncate" x-text="(statusOptions.find(s=>s.id===item.type)?.label || 'Leave')+' · '+dateLabel(item.startDate)"></p>
+                                <p class="font-extrabold text-xs text-slate-950 dark:text-white truncate" x-text="(requestLabel(item.type))+' · '+dateLabel(item.startDate)"></p>
                                 <p x-show="item.reason" class="text-[10px] font-semibold text-slate-500 truncate mt-0.5" x-text="item.reason"></p>
                             </div>
                             <span class="px-2 py-0.5 rounded-full font-extrabold text-[9px] uppercase shrink-0 bg-amber-100 text-amber-700" x-text="item.status"></span>

@@ -7312,17 +7312,18 @@ if (duration <= 0 || duration > 720) {
             },
 
             async saveEmployeeDocument() {
+                const owner=this.sessionScope, draft={...this.docForm}, file=this.docFileToUpload;
                 if (!this.hasWriteAccess('members') && this.docTargetMemberId !== this.userSession?.id) {
                     return this.showNote('Write permission required', 'error');
                 }
                 const target = this.resolveMember(this.docTargetMemberId);
-                if (!target || !this.docForm.title.trim()) return this.showNote('Document title is required', 'error');
+                if (!target || !draft.title.trim()) return this.showNote('Document title is required', 'error');
 
-                let finalUrl = (this.docForm.fileUrl || '').trim();
-                if (this.docFileToUpload) {
+                let finalUrl = (draft.fileUrl || '').trim();
+                if (file) {
                     try {
-                        const path = `${target.id}/${Date.now()}_${this.docFileToUpload.name.replace(/\s+/g, '_')}`;
-                        const { error: upErr } = await this.supabase.storage.from('employee-docs').upload(path, this.docFileToUpload);
+                        const path = `${target.id}/${Date.now()}_${file.name.replace(/\s+/g, '_')}`;
+                        const { error: upErr } = await this.supabase.storage.from('employee-docs').upload(path, file);
                         if (upErr) throw upErr;
                         const { data: pub } = this.supabase.storage.from('employee-docs').getPublicUrl(path);
                         finalUrl = pub?.publicUrl || finalUrl;
@@ -7330,22 +7331,20 @@ if (duration <= 0 || duration > 720) {
                         return this.showNote('Storage upload failed (check employee-docs bucket) or paste a URL instead', 'error');
                     }
                 }
+                if(owner!==this.sessionScope || !this.feature('documents',true))return false;
                 if (!finalUrl) return this.showNote('Provide a file upload or document link', 'error');
 
                 const doc = {
                     id: genId(),
                     memberId: target.id,
                     memberName: target.name,
-                    title: this.docForm.title.trim(),
-                    category: this.docForm.category || 'General',
+                    title: draft.title.trim(),
+                    category: draft.category || 'General',
                     fileUrl: finalUrl,
-                    expiryDate: this.docForm.expiryDate || '',
+                    expiryDate: draft.expiryDate || '',
                     uploadedBy: this.getLeaveReviewerInfo().name,
                     createdAt: new Date().toISOString()
                 };
-                this.employeeDocuments = [doc, ...this.employeeDocuments];
-                this.docForm = { title: '', category: 'Offer Letter', fileUrl: '', expiryDate: '' };
-                this.docFileToUpload = null;
                 try {
                     const { error } = await this.supabase.from('employee_documents').insert({
                         id: doc.id, member_id: doc.memberId, member_name: doc.memberName,
@@ -7354,25 +7353,38 @@ if (duration <= 0 || duration > 720) {
                     });
                     if (error) throw error;
                 } catch (e) {
+                    if(owner!==this.sessionScope)return false;
                     logDebug('saveEmployeeDocument sync error:', e);
                     this.syncError = true;
                     return this.showNote(`Failed to save document metadata: ${e?.message || 'Sync error'}`, 'error');
                 }
+                if(owner!==this.sessionScope || !this.feature('documents'))return false;
+                this.employeeDocuments = [doc, ...this.employeeDocuments.filter(item=>item.id!==doc.id)];
+                if(this.docTargetMemberId===target.id){
+                    this.docForm = { title: '', category: 'Offer Letter', fileUrl: '', expiryDate: '' };
+                    this.docFileToUpload = null;
+                }
                 this.showNote('Document saved to vault', 'success');
+                return true;
             },
 
             async deleteEmployeeDocument(docId) {
                 if (!this.hasWriteAccess('members')) return this.showNote('Write permission required', 'error');
-                this.employeeDocuments = this.employeeDocuments.filter(d => d.id !== docId);
+                const owner=this.sessionScope;
                 try {
                     const { error } = await this.supabase.from('employee_documents').delete().eq('id', docId);
                     if (error) throw error;
                 } catch (e) {
+                    if(owner!==this.sessionScope)return false;
                     logDebug('deleteEmployeeDocument sync error:', e);
                     this.syncError = true;
                     this.showNote('Document delete failed to sync', 'error');
+                    return false;
                 }
+                if(owner!==this.sessionScope)return false;
+                this.employeeDocuments = this.employeeDocuments.filter(d => d.id !== docId);
                 this.showNote('Document removed', 'success');
+                return true;
             },
 
             getDocumentsForMember(memberId) {
