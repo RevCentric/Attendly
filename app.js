@@ -1,21 +1,102 @@
-// Tailwind CSS Runtime Configuration (moved from index.html)
-tailwind.config = {
-    darkMode: 'class',
-    theme: {
-        extend: {
-            fontFamily: {
-                sans: ['Outfit', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-            },
-            colors: {
-                brand: {
-                    navy: '#0f4c81',
-                    navyDark: '#0a365c',
-                    orange: '#f26522',
-                    orangeDark: '#d95318',
-                }
+// A fresh batch belongs to one signed-in user. Only SELECT queries use this helper.
+// No raw server messages, request URLs or personal data are kept in the status panel.
+function rcReadBatch(model) {
+    const owner=model.sessionScope, active=()=>model.sessionScope===owner;
+    const issues=new Map();
+    const labels={
+        rules:'Access settings',leave_requests:'Leave requests',holidays:'Holidays',member_ytd_stats:'Leave balances',
+        attendance:'Attendance',punch_logs:'Punch times',break_logs:'Break log',captcha_logs:'Verification history',
+        audit_logs:'Audit history',comp_off_requests:'Payroll history',employee_documents:'Employee documents',
+        employee_checklists:'Employee checklists',kudos_feed:'Team kudos',policy_acknowledgements:'Policy acknowledgements',
+        production_logs:'Production logs',member_profiles:'Employee profiles',ctc_schedules:'Compensation',
+        job_history:'Job history',performance_goals:'Goals',performance_reviews:'Performance reviews',
+        expense_claims:'Expenses',company_assets:'Equipment',job_openings:'Job openings',candidates:'Candidates',
+        training_assignments:'Training',pulse_surveys:'Surveys',pulse_responses:'Survey responses',hr_tickets:'HR tickets',
+        payslips:'Payslips',shift_swaps:'Shift swaps',core:'Attendance records',workspace:'Workspace'
+    };
+    const classify=(error,status)=>{
+        const code=String(error?.code||'');
+        const http=Number(status||error?.status)||0;
+        const ref=/^(?:PGRST\d{3}|[0-9]{2}[A-Z0-9]{3})$/.test(code)?code:http>=400&&http<=599?'HTTP '+http:'';
+        let reason='Unable to load',retry=false;
+        if(http===401||['PGRST301','PGRST303'].includes(code))reason='Session expired or unauthorized';
+        else if(http===403||code==='42501')reason='Access denied';
+        else if(http===404||code==='42P01'||code==='PGRST205')reason='Data source unavailable';
+        else if(['42703','PGRST204'].includes(code))reason='Field unavailable';
+        else if(http===429)reason='Too many requests. Try again shortly';
+        else if(http===408||http>=500||status===0||/failed to fetch|networkerror|network request failed|timed out/i.test(error?.message||'')){
+            reason=http>=500?'Service unavailable':'Connection interrupted';
+            retry=true;
+        }
+        return {reason,ref,retry};
+    };
+    const flag=(key,error,status)=>{
+        const info=classify(error,status);
+        issues.set(key,{section:labels[key]||'Workspace',reason:info.reason,code:info.ref});
+    };
+    async function read(key,query) {
+        for(let attempt=0;attempt<2;attempt++){
+            if(!active())return {data:null,error:true};
+            let response;
+            try{response=await query()}catch(error){response={error}}
+            if(!response?.error && Array.isArray(response?.data))return response;
+            const error=response?.error||{},status=response?.status;
+            if(!attempt&&active()&&navigator.onLine!==false&&classify(error,status).retry){
+                await new Promise(resolve=>setTimeout(resolve,350));
+                continue;
             }
+            flag(key,error,status);
+            return {data:null,error};
         }
     }
+    return {active,read,flag,problems:()=>Array.from(issues.values()).sort((a,b)=>a.section.localeCompare(b.section))};
+}
+
+const FULL_SHIFT_MINS = 480;
+
+const STATUS_RULES = Object.freeze({
+    p:    { requiredMins: 480, targetFactor: 1,   breakFactor: 1,   present: 1,   leave: 0,   perm: 0, co: 0, lop: 0,     wfh: 0, holiday: 0, protected: false },
+    wfh:  { requiredMins: 480, targetFactor: 1,   breakFactor: 1,   present: 1,   leave: 0,   perm: 0, co: 0, lop: 0,     wfh: 1, holiday: 0, protected: false },
+    '1p': { requiredMins: 420, targetFactor: 7/8, breakFactor: 1,   present: 1,   leave: 0,   perm: 1, co: 0, lop: 0,     wfh: 0, holiday: 0, protected: false },
+    '2p': { requiredMins: 360, targetFactor: 6/8, breakFactor: 1,   present: 1,   leave: 0,   perm: 2, co: 0, lop: 0,     wfh: 0, holiday: 0, protected: false },
+    h:    { requiredMins: 240, targetFactor: 0.5, breakFactor: 0.5, present: 0.5, leave: 0.5, perm: 0, co: 0, lop: 0,     wfh: 0, holiday: 0, protected: false },
+    a:    { requiredMins: 0,   targetFactor: 0,   breakFactor: 0,   present: 0,   leave: 1,   perm: 0, co: 0, lop: 0,     wfh: 0, holiday: 0, protected: true  },
+    co:   { requiredMins: 0,   targetFactor: 0,   breakFactor: 0,   present: 0,   leave: 0,   perm: 0, co: 1, lop: 0,     wfh: 0, holiday: 0, protected: true  },
+    fh:   { requiredMins: 0,   targetFactor: 0,   breakFactor: 0,   present: 0,   leave: 0,   perm: 0, co: 0, lop: 0,     wfh: 0, holiday: 1, protected: true  },
+    w:    { requiredMins: 0,   targetFactor: 0,   breakFactor: 0,   present: 0,   leave: 0,   perm: 0, co: 0, lop: 0,     wfh: 0, holiday: 0, protected: true  },
+    lop:  { requiredMins: 0,   targetFactor: 0,   breakFactor: 0,   present: 0,   leave: 0,   perm: 0, co: 0, lop: 1,     wfh: 0, holiday: 0, protected: true  },
+    loph: { requiredMins: 240, targetFactor: 0.5, breakFactor: 0.5, present: 0.5, leave: 0,   perm: 0, co: 0, lop: 0.5,   wfh: 0, holiday: 0, protected: false },
+    lop2: { requiredMins: 360, targetFactor: 6/8, breakFactor: 1,   present: 1,   leave: 0,   perm: 0, co: 0, lop: 0.25,  wfh: 0, holiday: 0, protected: false },
+    lop1: { requiredMins: 420, targetFactor: 7/8, breakFactor: 1,   present: 1,   leave: 0,   perm: 0, co: 0, lop: 0.125, wfh: 0, holiday: 0, protected: false }
+});
+
+const getStatusRule = (code) => STATUS_RULES[code] || null;
+const getRequiredMinsForStatusCode = (code) => (getStatusRule(code) ? getStatusRule(code).requiredMins : FULL_SHIFT_MINS);
+
+const getLopPenaltyFromShortage = (activeMins, status) => {
+    const rule = getStatusRule(status) || STATUS_RULES.p;
+    if (rule.protected) return null;
+    const shortage = rule.requiredMins - Math.max(0, Number(activeMins || 0));
+    if (shortage <= 0) return null;
+    if (shortage >= 240) return 'lop';
+    if (shortage >= 120) return 'loph';
+    if (shortage >= 60) return 'lop2';
+    return 'lop1';
+};
+
+const getLopWarningFromShortage = (activeMins, status) => {
+    const rule = getStatusRule(status) || STATUS_RULES.p;
+    if (rule.protected) return null;
+    const shortage = rule.requiredMins - Math.max(0, Number(activeMins || 0));
+    const code = getLopPenaltyFromShortage(activeMins, status);
+    if (!code) return null;
+    const labels = {
+        lop: `Full Day LOP (${shortage}m short of required shift)`,
+        loph: `Half Day LOP (${shortage}m short of required shift)`,
+        lop2: `2 HR LOP (${shortage}m short of required shift)`,
+        lop1: `1 HR LOP (${shortage}m short of required shift)`
+    };
+    return labels[code];
 };
 
 window.attendanceApp = () => {
@@ -92,13 +173,6 @@ window.attendanceApp = () => {
         if (RC_CONFIG.DEBUG && typeof window !== 'undefined' && window.console) {
             window.console.warn(...args);
         }
-    };
-
-    const fetchWithTimeout = (url, options = {}, timeoutMs = 2500) => {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
-        return fetch(url, { ...options, signal: controller.signal })
-            .finally(() => clearTimeout(timer));
     };
 
     const scriptLoadCache = new Map();
@@ -191,23 +265,25 @@ window.attendanceApp = () => {
     const SUPABASE_URL_CONST = 'https://lpthzknjzmxwukwpvhii.supabase.co';
     const SUPABASE_KEY_CONST = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxwdGh6a25qem14d3Vrd3B2aGlpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUyMzczMDksImV4cCI6MjA5MDgxMzMwOX0.C3uuAVuw3kQWFYcwAFa37bTYbVGOC3DIAgqYpw2osbs';
 
-    const syncTrueTime = async () => {
-        try {
-            const res = await fetchWithTimeout(`${SUPABASE_URL_CONST}/rest/v1/`, {
-                method: 'HEAD',
-                headers: { apikey: SUPABASE_KEY_CONST }
-            }, 2500);
-            const serverDateStr = res.headers.get('date');
-            if (serverDateStr) {
-                const parsed = new Date(serverDateStr).getTime();
-                if (!Number.isNaN(parsed)) {
-                    timeDrift = parsed - Date.now();
-                    return;
+    // Sample the server time from an ordinary, successful SDK response. A separate
+    // request to the REST API root would require access to the schema endpoint.
+    let nextClockSample=0;
+    const fetchWithServerClock = async (input,init) => {
+        const started=Date.now();
+        const response=await globalThis.fetch(input,init);
+        if(response.ok && started>=nextClockSample && Date.now()-started<2500){
+            try{
+                const url=String(response.url||input?.url||input);
+                if(url.startsWith(SUPABASE_URL_CONST+'/')){
+                    const stamp=Date.parse(response.headers.get('date')||'');
+                    if(Number.isFinite(stamp)){
+                        timeDrift=stamp-Date.now();
+                        nextClockSample=Date.now()+RC_CONFIG.TRUE_TIME_SYNC_MS;
+                    }
                 }
-            }
-        } catch (e) {
-            // Fall through quietly to local clock
+            }catch{ /* An unreadable Date header must never interrupt a data request. */ }
         }
+        return response;
     };
 
     const getNow = () => new Date(Date.now() + timeDrift);
@@ -256,9 +332,6 @@ window.attendanceApp = () => {
     const firstDayStr = getISTString(new Date(Date.UTC(todayObj.getUTCFullYear(), todayObj.getUTCMonth(), 1)));
     const lastDayStr = getISTString(new Date(Date.UTC(todayObj.getUTCFullYear(), todayObj.getUTCMonth() + 1, 0)));
 
-    if (window.__rcTrueTimeInterval) clearInterval(window.__rcTrueTimeInterval);
-    window.__rcTrueTimeInterval = setInterval(syncTrueTime, RC_CONFIG.TRUE_TIME_SYNC_MS);
-
     const isMobileDevice = () => {
         const uaMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
         const hasTouchScreen = (navigator.maxTouchPoints > 0) || ('ontouchstart' in window);
@@ -271,7 +344,9 @@ window.attendanceApp = () => {
         localStorage.removeItem('rc_admin_authenticated');
         localStorage.removeItem('rc_admin_pin');
         Object.keys(localStorage).forEach(k => {
-            if (k.startsWith('sb-') || k.startsWith('rc_hrv2_')) localStorage.removeItem(k);
+            if (k.startsWith('sb-') || k.startsWith('rc_hrv2_') || k === 'rc_production_logs') {
+                localStorage.removeItem(k);
+            }
         });
         sessionStorage.clear();
     };
@@ -313,6 +388,7 @@ window.attendanceApp = () => {
             });
         },
         splitShiftEmps: [],
+	prodExemptEmps: [],
         weekOffDays: [0, 6],
         leaveExpiryMode: 'year', // 'month' | 'year' (DOJ prorated)
         permExpiryMode: 'year',  // 'month' | 'year' (DOJ prorated)
@@ -429,13 +505,135 @@ window.attendanceApp = () => {
                 h.date === tomorrowStr && (h.dept === 'All' || !userDept || h.dept === userDept)
             );
         },
+holidayThemeEnabled: localStorage.getItem('rc_holiday_theme') !== 'false',
+holidayBannerDismissed: false,
+
+toggleHolidayTheme() {
+  this.holidayThemeEnabled = !this.holidayThemeEnabled;
+  localStorage.setItem('rc_holiday_theme', String(this.holidayThemeEnabled));
+  this.holidayBannerDismissed = false;
+},
+
+get activeHolidayTheme() {
+  if (!this.holidayThemeEnabled) return null;
+
+  const todayStr = this.initialToday || getISTString();
+  const [, mStr, dStr] = todayStr.split('-');
+  const mmdd = `${mStr}-${dStr}`;
+  const userDept = this.userSession?.dept;
+
+  // 1) Check exact match in the organization's Holiday Calendar first
+  const orgHoliday = (this.holidayList || []).find(
+    h => h.date === todayStr && (h.dept === 'All' || !userDept || h.dept === userDept)
+  );
+
+  // 2) Theme catalog (matches by keyword in holiday name OR fixed MM-DD dates)
+  const themes = [
+    {
+      id: 'christmas',
+      match: (name) => /christmas|xmas/i.test(name) || (mmdd >= '12-20' && mmdd <= '12-26'),
+      title: 'Merry Christmas & Happy Holidays!',
+      subtitle: 'Wishing you warmth, joy, and a restful holiday season.',
+      badge: 'Christmas Theme',
+      icon: '🎄',
+      decor: '❄️',
+      bgLight: 'linear-gradient(135deg, #f0fdf4 0%, #fef2f2 50%, #f8fafc 100%)',
+      bgDark: 'linear-gradient(135deg, #071912 0%, #1c0c10 55%, #070b14 100%)',
+      bannerClass: 'from-emerald-700 via-red-700 to-rose-700'
+    },
+    {
+      id: 'newyear',
+      match: (name) => /new\s*year/i.test(name) || (mmdd >= '12-29' || mmdd <= '01-03'),
+      title: 'Happy New Year!',
+      subtitle: 'Here is to a bright, productive, and successful year ahead.',
+      badge: 'New Year Theme',
+      icon: '🎆',
+      decor: '✨',
+      bgLight: 'linear-gradient(135deg, #eef2ff 0%, #fefce8 55%, #f8fafc 100%)',
+      bgDark: 'linear-gradient(135deg, #0c1228 0%, #1a1608 55%, #070b14 100%)',
+      bannerClass: 'from-indigo-700 via-violet-700 to-amber-600'
+    },
+    {
+      id: 'diwali',
+      match: (name) => /diwali|deepavali/i.test(name),
+      title: 'Happy Diwali!',
+      subtitle: 'May the festival of lights bring prosperity, peace, and happiness.',
+      badge: 'Diwali Theme',
+      icon: '🪔',
+      decor: '✨',
+      bgLight: 'linear-gradient(135deg, #fff7ed 0%, #fef3c7 55%, #faf5ff 100%)',
+      bgDark: 'linear-gradient(135deg, #1f1106 0%, #1b0f26 55%, #070b14 100%)',
+      bannerClass: 'from-amber-600 via-orange-600 to-purple-700'
+    },
+    {
+      id: 'pongal',
+      match: (name) => /pongal|sankranti|makar/i.test(name),
+      title: 'Happy Pongal / Sankranti!',
+      subtitle: 'Wishing you abundance, harvest joy, and good health.',
+      badge: 'Harvest Theme',
+      icon: '🌾',
+      decor: '☀️',
+      bgLight: 'linear-gradient(135deg, #fefce8 0%, #ecfccb 55%, #fff7ed 100%)',
+      bgDark: 'linear-gradient(135deg, #1c1705 0%, #101a08 55%, #070b14 100%)',
+      bannerClass: 'from-amber-600 via-yellow-600 to-emerald-700'
+    },
+    {
+      id: 'independence',
+      match: (name) => /independence|republic|july\s*4|4th of july/i.test(name),
+      title: 'Happy National Holiday!',
+      subtitle: 'Celebrating unity, pride, and progress together.',
+      badge: 'Patriotic Theme',
+      icon: '🇮🇳',
+      decor: '🎉',
+      bgLight: 'linear-gradient(135deg, #fff7ed 0%, #f8fafc 50%, #f0fdf4 100%)',
+      bgDark: 'linear-gradient(135deg, #1c1106 0%, #0b1220 50%, #071912 100%)',
+      bannerClass: 'from-orange-600 via-slate-700 to-emerald-700'
+    }
+  ];
+
+  const holidayName = orgHoliday?.name || '';
+  const matched = themes.find(t => t.match(holidayName));
+  if (matched) {
+    return {
+      ...matched,
+      title: orgHoliday ? `Happy ${orgHoliday.name}!` : matched.title,
+      subtitle: orgHoliday
+        ? `${orgHoliday.name} • ${orgHoliday.dept === 'All' ? 'All Departments' : orgHoliday.dept} • ${this.formatDate(orgHoliday.date)}`
+        : matched.subtitle
+    };
+  }
+
+  // Fallback for any other custom holiday entered in Master Config today
+  if (orgHoliday) {
+    return {
+      id: 'custom-holiday',
+      title: `Happy ${orgHoliday.name}!`,
+      subtitle: `${orgHoliday.dept === 'All' ? 'All Departments' : orgHoliday.dept} • ${this.formatDate(orgHoliday.date)}`,
+      badge: 'Company Holiday',
+      icon: '🎉',
+      decor: '🎊',
+      bgLight: 'linear-gradient(135deg, #f5f3ff 0%, #fdf4ff 55%, #eef2f7 100%)',
+      bgDark: 'linear-gradient(135deg, #150e26 0%, #220e21 55%, #070b14 100%)',
+      bannerClass: 'from-violet-600 to-fuchsia-600'
+    };
+  }
+
+  return null;
+},
+
+get activeHolidayBgStyle() {
+  if (!this.activeHolidayTheme) return '';
+  const bg = this.theme === 'dark' ? this.activeHolidayTheme.bgDark : this.activeHolidayTheme.bgLight;
+  return `background-image: ${bg};`;
+},
 
         async syncCalendar() {
             const targetMonthStart = `${this.calYear}-${String(this.calMonth + 1).padStart(2, '0')}-01`;
             if (targetMonthStart < this.scopeStartStr) {
                 this.scopeStartStr = targetMonthStart;
             }
-            await this.syncUserData();
+            await this.syncUserData(true);
+            if(this.refreshFailed)return this.showNote('Incomplete refresh. Check sync status.','error');
             this.showNote(`Data Synced for ${this.monthName} ${this.calYear}`, "success");
         },
 
@@ -943,8 +1141,11 @@ window.attendanceApp = () => {
         view: 'portal',
         dashboardPeriod: 'month',
         portalPeriod: 'month',
-        filterName: '',
-        filterDept: '',
+        rosterFilters:{},
+        get filterName(){return this.view==='hrsuite'?'':this.rosterFilters[this.view]?.person||''},
+        set filterName(person){this.rosterFilters[this.view]={...this.rosterFilters[this.view],person}},
+        get filterDept(){return this.view==='hrsuite'?'':this.rosterFilters[this.view]?.dept||''},
+        set filterDept(dept){this.rosterFilters[this.view]={...this.rosterFilters[this.view],dept}},
         initialToday: initialToday,
         currentDate: initialToday,
         logStartDate: initialToday,
@@ -1096,6 +1297,13 @@ window.attendanceApp = () => {
                 icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>'
             },
             {
+                id: 'prodreview',
+                label: 'Prod Log',
+                admin: true,
+                color: 'text-cyan-500 hover:text-cyan-600',
+                icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>'
+            },
+            {
                 id: 'members',
                 label: 'Roster',
                 admin: true,
@@ -1147,7 +1355,7 @@ window.attendanceApp = () => {
             this.userSession = null;
             this.localSessionToken = null;
             if (!window.__rcSupabaseClient) {
-                window.__rcSupabaseClient = supabase.createClient(this.supabaseUrl, this.supabaseKey);
+                window.__rcSupabaseClient = supabase.createClient(this.supabaseUrl, this.supabaseKey, {global:{fetch:fetchWithServerClock}});
             }
             this.supabase = window.__rcSupabaseClient;
 
@@ -1163,8 +1371,6 @@ window.attendanceApp = () => {
             });
 
             localStorage.removeItem('rc_admin_pin');
-
-            syncTrueTime();
 
             const [, sessionRes] = await Promise.all([
                 this.syncInitialConfig(),
@@ -1414,6 +1620,7 @@ window.attendanceApp = () => {
             }
 
             this.systemBroadcastChannel = this.supabase.channel('public-events')
+                .on('postgres_changes', {event:'*',schema:'public',table:'system_config',filter:'key=in.(role_access,punch_exempt_periods)'}, change=>this.applyRuleRow(change.new))
                 .on('broadcast', { event: 'send_wish' }, (payload) => {
                     if (this.userSession && payload.payload.targetId === this.userSession.id) {
                         if (!this.receivedWishes.includes(payload.payload.senderName)) {
@@ -1633,15 +1840,20 @@ window.attendanceApp = () => {
             }
         },
 
+        _queueLock: Promise.resolve(),
         enqueueFailedWrite(kind, payload) {
-            this.pendingSyncQueue = [
-                ...(this.pendingSyncQueue || []).filter(item => item.key !== `${kind}:${payload.key || ''}`),
-                { key: `${kind}:${payload.key || ''}`, kind, payload, queuedAt: Date.now() }
-            ];
-            this.syncError = true;
+            const key = `${kind}:${payload.key || ''}`;
+            this._queueLock = this._queueLock.then(() => {
+                this.pendingSyncQueue = [
+                    ...(this.pendingSyncQueue || []).filter(item => item.key !== key),
+                    { key, kind, payload, queuedAt: Date.now() }
+                ];
+                this.syncError = true;
+            });
         },
 
         async flushPendingSyncQueue() {
+            await this._queueLock;
             if (!this.pendingSyncQueue || this.pendingSyncQueue.length === 0) return;
             const queue = [...this.pendingSyncQueue];
             const remaining = [];
@@ -1671,9 +1883,9 @@ window.attendanceApp = () => {
                     remaining.push(item);
                 }
             }
-            this.pendingSyncQueue = remaining;
-            this.syncError = remaining.length > 0;
-            if (remaining.length === 0) {
+            this.pendingSyncQueue = this.pendingSyncQueue.filter(item=>!queue.includes(item)||remaining.includes(item));
+            this.syncError = this.pendingSyncQueue.length>0;
+            if(!this.syncError){
                 this.showNote('All queued changes synced to cloud', 'success');
             }
         },
@@ -1914,14 +2126,18 @@ window.attendanceApp = () => {
                             'roles',
                             'departments',
                             'shifts',
-                            'split_shift_emps',
+                            'split_shift_emps', 'punch_exempt_periods',
+			      'prod_exempt_emps', 	
                             'week_off_days',
                             'role_access',
                             'role_hierarchy',
                             'policies_note',
                             'active_broadcast',
                             'leave_expiry_mode',
-                            'perm_expiry_mode'
+                            'perm_expiry_mode',
+                            'clients',
+                            'workstreams',
+                            'target_quotas'
                         ]),
                     this.supabase
                         .from('members')
@@ -1936,10 +2152,24 @@ window.attendanceApp = () => {
                         if (row.key === 'roles') this.roles = row.value;
                         if (row.key === 'departments') this.departments = row.value;
                         if (row.key === 'shifts') this.shifts = row.value;
+                        if(row.key==='punch_exempt_periods'&&Array.isArray(row.value))this.exemptPeriods=row.value;
                         if (row.key === 'split_shift_emps') this.splitShiftEmps = row.value || [];
+                        if (row.key === 'prod_exempt_emps' && Array.isArray(row.value)) this.prodExemptEmps = row.value;
                         if (row.key === 'week_off_days' && Array.isArray(row.value)) this.weekOffDays = row.value;
                         if (row.key === 'leave_expiry_mode' && (row.value === 'month' || row.value === 'year')) this.leaveExpiryMode = row.value;
                         if (row.key === 'perm_expiry_mode' && (row.value === 'month' || row.value === 'year')) this.permExpiryMode = row.value;
+                        if (row.key === 'clients' && Array.isArray(row.value)) {
+                            this.clients = row.value;
+                            try { localStorage.setItem('rc_clients', JSON.stringify(this.clients)); } catch {}
+                        }
+                        if (row.key === 'workstreams' && Array.isArray(row.value)) {
+                            this.workstreams = row.value;
+                            try { localStorage.setItem('rc_workstreams', JSON.stringify(this.workstreams)); } catch {}
+                        }
+                        if (row.key === 'target_quotas' && row.value && typeof row.value === 'object') {
+                            this.targetQuotas = row.value;
+                            try { localStorage.setItem('rc_target_quotas', JSON.stringify(this.targetQuotas)); } catch {}
+                        }
                         if (row.key === 'role_access') this.roleAccess = row.value || {};
                         if (row.key === 'role_hierarchy' && row.value && typeof row.value === 'object') this.roleHierarchy = row.value;
                         if (row.key === 'policies_note') { this.policiesNote = row.value || ''; this.policyNoteDraft = this.policiesNote; }
@@ -1970,57 +2200,99 @@ window.attendanceApp = () => {
             }
         },
 
-        async fetchExceptionHistory() {
-            if (!this.userSession) return;
+async fetchExceptionHistory() {
+    if (!this.userSession) return;
 
-            const { data: excData } = await this.supabase
-                .from('member_exceptions_view')
-                .select('date, status')
-                .eq('member_id', this.userSession.id)
-                .order('date', { ascending: false });
+    const statusMap = new Map(this.statusOptions.map(s => [s.id, s]));
+    const exceptionCodes = new Set(['a', 'h', '1p', '2p', 'lop', 'loph', 'lop1', 'lop2', 'co', 'fh']);
+    let rows = [];
 
-            if (excData) {
-                const statusMap = new Map(this.statusOptions.map(s => [s.id, s]));
-                this.userExceptionHistory = excData.map(log => ({
+    try {
+        const { data: excData, error } = await this.supabase
+            .from('member_exceptions_view')
+            .select('date, status')
+            .eq('member_id', this.userSession.id)
+            .order('date', { ascending: false });
+
+        if (!error && Array.isArray(excData) && excData.length > 0) {
+            rows = excData
+                .map(log => ({
                     date: log.date,
                     label: this.formatDate(log.date),
                     status: statusMap.get(log.status)
-                }));
-                invalidateMemo();
-            }
-        },
+                }))
+                .filter(item => item.status);
+        }
+    } catch (_) {
+        // Fall through to attendanceData fallback
+    }
 
-        async syncUserData(silent = false) {
+    // Fallback when member_exceptions_view is empty, scoped differently, or missing a recent code (like 'h')
+    if (rows.length === 0 && this.attendanceData) {
+        const byDate = new Map();
+        const uid = this.userSession.id;
+
+        Object.entries(this.attendanceData).forEach(([date, map]) => {
+            const st = map?.[uid];
+            if (st && exceptionCodes.has(st)) {
+                byDate.set(date, st);
+            }
+        });
+
+        (this.leaveRequests || []).forEach(req => {
+            if (req.status === 'approved' && this.isSameMemberRef(req.empId) && exceptionCodes.has(req.type)) {
+                const start = req.startDate || req.start_date;
+                const end = req.endDate || req.end_date || start;
+                if (!start) return;
+                for (let d = new Date(start + 'T00:00:00Z'); d <= new Date(end + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1)) {
+                    const ds = d.toISOString().slice(0, 10);
+                    if (!byDate.has(ds)) byDate.set(ds, req.type);
+                }
+            }
+        });
+
+        rows = Array.from(byDate.entries())
+            .sort((a, b) => b[0].localeCompare(a[0]))
+            .map(([date, code]) => ({
+                date,
+                label: this.formatDate(date),
+                status: statusMap.get(code)
+            }))
+            .filter(item => item.status);
+    }
+
+    this.userExceptionHistory = rows;
+    invalidateMemo();
+},
+
+        async syncUserData(silent = false, batch=rcReadBatch(this)) {
+            this.coreReadOK=false;
+            await this.refreshAccessRules(batch);
+            if(!batch.active())return;
             this.isSyncing = true;
             try {
-                let ytdQuery = this.supabase.from('member_ytd_stats').select('*');
-                let attQuery = this.supabase.from('attendance').select('*').gte('date', this.scopeStartStr);
-                let punchQuery = this.supabase.from('punch_logs').select('*').gte('date', this.scopeStartStr);
-                let breakQuery = this.supabase.from('break_logs').select('*').gte('log_date', this.scopeStartStr);
-                let capQuery = this.supabase.from('captcha_logs').select('*').gte('log_date', this.scopeStartStr);
-
-                if (!this.isAdminAuthenticated && !this.isManagerOrLead && this.userSession) {
-                    const myId = this.userSession.id;
-                    ytdQuery = ytdQuery.eq('member_id', myId);
-                    attQuery = attQuery.eq('member_id', myId);
-                    punchQuery = punchQuery.eq('member_id', myId);
-                    breakQuery = breakQuery.eq('member_id', myId);
-                    capQuery = capQuery.eq('member_id', myId);
-                }
-
+                const mine=(!this.isAdminAuthenticated&&!this.isManagerOrLead)?this.userSession?.id:null;
+                const since=this.scopeStartStr;
+                const select=(table,dateColumn,memberScoped=false)=>batch.read(table,()=>{
+                    let q=this.supabase.from(table).select('*');
+                    if(dateColumn)q=q.gte(dateColumn,since);
+                    if(memberScoped&&mine)q=q.eq('member_id',mine);
+                    return q;
+                });
                 const [
-                    { data: lData },
-                    { data: hData },
-                    { data: vData },
-                    { data: aData },
-                    { data: pData },
-                    { data: bData },
-                    { data: capData }
+                    { data: lData, error: lDataErr6 },
+                    { data: hData, error: hDataErr6 },
+                    { data: vData, error: vDataErr6 },
+                    { data: aData, error: aDataErr6 },
+                    { data: pData, error: pDataErr6 },
+                    { data: bData, error: bDataErr6 },
+                    { data: capData, error: capDataErr6 }
                 ] = await Promise.all([
-                    this.supabase.from('leave_requests').select('*'),
-                    this.supabase.from('holidays').select('*'),
-                    ytdQuery, attQuery, punchQuery, breakQuery, capQuery
+                    select('leave_requests'),select('holidays'),select('member_ytd_stats',null,true),
+                    select('attendance','date',true),select('punch_logs','date',true),
+                    select('break_logs','log_date',true),select('captcha_logs','log_date',true)
                 ]);
+                if(!batch.active())return;
 
                 if (lData) {
                     const memberNameMap = new Map();
@@ -2061,7 +2333,7 @@ window.attendanceApp = () => {
                         };
                     }
                 }
-                this.ytdStats = newYtdStats;
+                if(vData)this.ytdStats = newYtdStats;
 
                 const newAtt = {};
                 if (aData) {
@@ -2071,7 +2343,7 @@ window.attendanceApp = () => {
                         newAtt[r.date][r.member_id] = r.status;
                     }
                 }
-                this.attendanceData = newAtt;
+                if(aData)this.attendanceData = newAtt;
 
                 const newPunch = {};
                 if (pData) {
@@ -2101,10 +2373,29 @@ window.attendanceApp = () => {
                         newPunch[c.log_date][c.member_id].captchas.push({ time: c.check_time, status: c.status, ip: c.ip_address || '' });
                     }
                 }
+                // The three feeds share a display row. A failed read is different from
+                // an empty result. Retain only failed fields from the same account.
+                if(pDataErr6||bDataErr6||capDataErr6){
+                    for(const [date,prior] of Object.entries(this.punchLogs||{})){
+                        for(const [id,row] of Object.entries(prior||{})){
+                            if(mine&&String(mine)!==id)continue;
+                            const hasPunch=pDataErr6&&(row.in||row.out||row.in_ip||row.out_ip);
+                            if(!hasPunch&&!(bDataErr6&&row.breaks?.length)&&!(capDataErr6&&row.captchas?.length))continue;
+                            const day=newPunch[date]||(newPunch[date]={});
+                            const rec=day[id]||(day[id]={in:'',out:'',in_ip:'',out_ip:'',breaks:[],captchas:[]});
+                            if(pDataErr6){
+                                const {breaks,captchas,...times}=row;
+                                Object.assign(rec,times);
+                            }
+                            if(bDataErr6)rec.breaks=row.breaks||[];
+                            if(capDataErr6)rec.captchas=row.captchas||[];
+                        }
+                    }
+                }
                 this.punchLogs = newPunch;
                 invalidateMemo();
 
-                if (this.userSession && !this.isImpersonating) {
+                if (!capDataErr6 && !pDataErr6 && this.userSession && !this.isImpersonating) {
                     const today = this.getActiveShiftDate();
                     const log = this.punchLogs[today]?.[this.userSession.id];
                     if (log && log.captchas) {
@@ -2115,19 +2406,20 @@ window.attendanceApp = () => {
                     }
                 }
 
-                this.checkExpiredCaptchas();
-                this.processAutoLopForMissingPunches();
+                if(!capDataErr6&&!pDataErr6&&!bDataErr6)this.checkExpiredCaptchas();
+                if(!this.ruleReadError&&![lDataErr6,hDataErr6,aDataErr6,pDataErr6].some(Boolean))this.processAutoLopForMissingPunches();
                 setTimeout(() => {
                     this.renderUserCharts();
                     this.renderDashboardChart();
                 }, 100);
 
                 await this.flushPendingSyncQueue();
+                if(!batch.active())return;
                 this.syncError = (this.pendingSyncQueue || []).length > 0;
-                if (!silent) this.showNote("Database Synced", "success");
+                this.coreReadOK=!this.ruleReadError&&![lDataErr6,hDataErr6,vDataErr6,aDataErr6,pDataErr6,bDataErr6,capDataErr6].some(Boolean);
             } catch (e) {
+                batch.flag('core',e);
                 logDebug("Cloud Pull Error:", e);
-                this.syncError = true;
             } finally {
                 this.isSyncing = false;
             }
@@ -2600,7 +2892,7 @@ window.attendanceApp = () => {
         get todayEvents() {
             return memoizeFrame('todayEvents', [
                 this.isAdminAuthenticated, this.userSession?.id, this.userSession?.dept,
-                this.userSession?.role, this.members, this.roleAccess
+                this.userSession?.role, this.members, this.roleAccess, getISTString()
             ], () => {
                 const curObj = getISTDateObject();
                 const curM = curObj.getUTCMonth() + 1;
@@ -2618,6 +2910,7 @@ window.attendanceApp = () => {
 
                 for (let i = 0; i < targetMembers.length; i++) {
                     const m = targetMembers[i];
+                    if (this.isExitedMember(m)) continue;
                     if (m.dob) {
                         const [, bM, bD] = m.dob.split('-').map(Number);
                         if (bM === curM && bD === curD) events.push({ id: 'bday_' + m.id, type: 'birthday', member: m, title: 'Birthday', icon: '🎂', color: 'text-pink-600', bg: 'bg-pink-100' });
@@ -2636,7 +2929,7 @@ window.attendanceApp = () => {
 
         get monthEvents() {
             return memoizeFrame('monthEvents', [
-                this.calMonth, this.calYear, this.members
+                this.calMonth, this.calYear, this.members, getISTString()
             ], () => {
                 if (!this.members) return [];
                 const currentMonth = this.calMonth;
@@ -2646,6 +2939,7 @@ window.attendanceApp = () => {
 
                 for (let i = 0; i < this.members.length; i++) {
                     const member = this.members[i];
+                    if (this.isExitedMember(member)) continue;
                     if (member.dob) {
                         const dobParts = member.dob.split('-');
                         const dobMonth = parseInt(dobParts[1], 10) - 1;
@@ -2759,7 +3053,52 @@ window.attendanceApp = () => {
             if (!idOrEmpId) return null;
             return this.members.find(m => m.id === idOrEmpId || m.empId === idOrEmpId) || null;
         },
+	
+	getApprovedLeaveForDate(session, dateStr) {
+    if (!session || !dateStr) return null;
+    const norm = (v) => String(v ?? '').trim().toUpperCase().replace(/^0+(?=\d+$)/, '');
+    const sid = norm(session.id);
+    const semp = norm(session.empId);
 
+    return (this.leaveRequests || []).find((r) => {
+        if (r.status !== 'approved') return false;
+        const rid = norm(r.empId ?? r.emp_id);
+        const matchesUser = (sid && rid === sid) || (semp && rid === semp);
+        if (!matchesUser) return false;
+        const start = r.startDate || r.start_date;
+        const end = r.endDate || r.end_date || start;
+        return start && end && dateStr >= start && dateStr <= end;
+    }) || null;
+},
+
+isSameMemberRef(reqEmpId, session = this.userSession) {
+    if (reqEmpId === undefined || reqEmpId === null || !session) return false;
+    const norm = (v) => String(v).trim().toUpperCase().replace(/^0+(?=\d+$)/, '');
+    const r = norm(reqEmpId);
+    const id = norm(session.id || '');
+    const empId = norm(session.empId || '');
+    return (id && r === id) || (empId && r === empId);
+},
+
+getMyLeaveRequestsSorted() {
+    if (!this.userSession) return [];
+    return (this.leaveRequests || [])
+        .filter(req => this.isSameMemberRef(req.empId ?? req.emp_id, this.userSession))
+        .slice()
+        .sort((a, b) => {
+            const aStart = String(a.startDate || a.start_date || '');
+            const bStart = String(b.startDate || b.start_date || '');
+            if (aStart !== bStart) return bStart.localeCompare(aStart); // newest start date first
+
+            const aEnd = String(a.endDate || a.end_date || '');
+            const bEnd = String(b.endDate || b.end_date || '');
+            if (aEnd !== bEnd) return bEnd.localeCompare(aEnd);
+
+            const aReq = new Date(a.requestedAt || a.requested_at || a.created_at || 0).getTime() || 0;
+            const bReq = new Date(b.requestedAt || b.requested_at || b.created_at || 0).getTime() || 0;
+            return bReq - aReq;
+        });
+},	
 
         getLeaveDurationDays() {
             if (!this.newLeave?.startDate || !this.newLeave?.endDate) return 0;
@@ -2787,14 +3126,21 @@ window.attendanceApp = () => {
                 if (!startTime || !endTime) return this.showNote("Start and end times are required", "error");
                 if (this.newLeave.startDate !== this.newLeave.endDate) return this.showNote("Timed requests must use the same start and end date", "error");
                 const [sh, sm] = startTime.split(':').map(Number);
-                const [eh, em] = endTime.split(':').map(Number);
-                const duration = (eh * 60 + em) - (sh * 60 + sm);
-                if (duration <= 0) return this.showNote("End time must be after start time", "error");
+const [eh, em] = endTime.split(':').map(Number);
+const startMins = sh * 60 + sm;
+let endMins = eh * 60 + em;
+if (endMins <= startMins) endMins += 1440; // overnight wrap (e.g., 11:10 PM -> 02:30 AM)
+const duration = endMins - startMins;
+
+if (duration <= 0 || duration > 720) {
+    return this.showNote("Invalid time window for half-day / permission request", "error");
+}
                 const expected = ({ '1p': 60, 'lop1': 60, '2p': 120, 'lop2': 120 })[this.newLeave.type];
                 if (expected && duration !== expected) return this.showNote(`This request must be exactly ${expected / 60} hour${expected === 60 ? '' : 's'}`, "error");
             }
             if (this.newLeave.endDate < this.newLeave.startDate) return this.showNote("End date cannot be before start date", "error");
 
+            if(this.leaveImpact.duplicate)return this.showNote('An identical request is already pending or approved.','error');
             const mMetrics = this.individualStats?.metrics;
             const ytdLeaveAvail = (mMetrics && mMetrics.remainingLeavesYTD !== undefined && mMetrics.remainingLeavesYTD !== null)
                 ? mMetrics.remainingLeavesYTD : null;
@@ -2921,7 +3267,6 @@ window.attendanceApp = () => {
                 : (this.userSession ? [this.userSession] : []);
 
             const shiftMap = new Map(this.shifts.map(s => [s.name, s]));
-            const exemptStatuses = new Set(['a', 'h', 'fh', 'co', 'w', 'lop', 'loph', 'lop1', 'lop2']);
             const approvedLeaves = this.leaveRequests.filter(l => l.status === 'approved');
 
             const datesToCheck = [];
@@ -2951,8 +3296,9 @@ window.attendanceApp = () => {
                     if (isNightShift) shiftEndMs += 86400000;
                     if (nowISTMs < shiftEndMs + TWELVE_HOURS_MS) continue;
 
+                    if (this.isDateLocked?.(dateStr)) continue;
                     const currentStatus = this.attendanceData[dateStr]?.[m.id];
-                    if (exemptStatuses.has(currentStatus)) continue;
+                    if (currentStatus && getStatusRule(currentStatus)?.protected) continue;
 
                     const isHoliday = this.holidayList.some(
                         h => h.date === dateStr && (h.dept === 'All' || h.dept === m.dept)
@@ -2960,13 +3306,13 @@ window.attendanceApp = () => {
                     if (isHoliday) continue;
 
                     const hasApprovedLeave = approvedLeaves.some(
-                        l => (l.empId === m.id || l.empId === m.empId) && l.startDate <= dateStr && l.endDate >= dateStr
+                        l => this.isSameMemberRef(l.empId, m) && l.startDate <= dateStr && l.endDate >= dateStr
                     );
                     if (hasApprovedLeave) continue;
 
                     const log = this.punchLogs[dateStr]?.[m.id];
                     const isMissingOut = Boolean(log?.in && !log?.out);
-                    const isMissingIn = !log?.in && !weekOffSet.has(dayOfWeek);
+                    const isMissingIn = !log?.in && !weekOffSet.has(dayOfWeek) && !this.punchOptional(m.id,dateStr);
 
                     if (isMissingOut || isMissingIn) {
                         if (!this.attendanceData[dateStr]) this.attendanceData[dateStr] = {};
@@ -3021,17 +3367,20 @@ window.attendanceApp = () => {
 
         async removeHoliday(id) {
             if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
-            this.holidayList = this.holidayList.filter(h => h.id !== id);
-            if (this.editingHolidayId === id) this.cancelEditHoliday();
-            invalidateMemo();
+            const holiday = this.holidayList.find(h => h.id === id);
+            if (!holiday) return;
+            if (this.isDeleteBlocked(holiday.name, await this.getHolidayUsage(holiday))) return;
             try {
                 const { error } = await this.supabase.from('holidays').delete().eq('id', id);
                 if (error) throw error;
             } catch (e) {
                 logDebug("Holiday delete error:", e);
                 this.syncError = true;
-                this.showNote("Holiday delete failed to sync", "error");
+                return this.showNote("Holiday delete failed to sync", "error");
             }
+            this.holidayList = this.holidayList.filter(h => h.id !== id);
+            if (this.editingHolidayId === id) this.cancelEditHoliday();
+            invalidateMemo();
             this.showNote("Holiday removed", "success");
         },
 
@@ -3049,16 +3398,20 @@ window.attendanceApp = () => {
 
         getActiveShiftDate() {
             if (!this.userSession) return getISTString();
-            const shiftName = this.userSession.shift || '';
+            const member = this.members.find(m => m.id === this.userSession.id) || this.userSession;
+            const shiftName = member.shift || this.userSession.shift || '';
             const shiftObj = this.shifts.find(s => s.name === shiftName) || {};
-            const currentHourIST = parseInt(getISTTime24().split(':')[0], 10);
-            const isNightShift = shiftObj.inTime && shiftObj.outTime ? (shiftObj.inTime > shiftObj.outTime) : shiftName.toLowerCase().includes('night');
+            const istNow = getISTDate();
+            const currentHourIST = istNow.getUTCHours();
+            const isNightShift = (shiftObj.inTime && shiftObj.outTime)
+                ? (shiftObj.inTime > shiftObj.outTime)
+                : (shiftName.toLowerCase().includes('night') || shiftName.toLowerCase().includes('us'));
 
-            if (isNightShift && currentHourIST < 14) {
+            if (isNightShift && currentHourIST < 16) {
                 const y = getISTDateObject(); y.setUTCDate(y.getUTCDate() - 1); return getISTString(y);
             } else if (!isNightShift && currentHourIST < 5) {
                 const y = getISTDateObject(); y.setUTCDate(y.getUTCDate() - 1);
-                if (this.punchLogs[getISTString(y)]?.[this.userSession.id]?.in && !this.punchLogs[getISTString(y)]?.[this.userSession.id]?.out) return getISTString(y);
+                if (this.punchLogs[getISTString(y)]?.[member.id]?.in && !this.punchLogs[getISTString(y)]?.[member.id]?.out) return getISTString(y);
             }
             return getISTString();
         },
@@ -3486,9 +3839,10 @@ window.attendanceApp = () => {
                 const calM = this.calMonth + 1;
                 const id = user.id;
 
-                const statusMap = new Map(this.statusOptions.map(s => [s.id, s]));
+		const statusMap = new Map(this.statusOptions.map(s => [s.id, s]));
                 const stats = { periodTotals: {}, history: [] };
                 this.statusOptions.forEach(opt => stats.periodTotals[opt.id] = 0);
+                
 
                 const userShift = this.shifts.find(s => s.name === user.shift) || { inTime: '09:00', outTime: '18:00' };
                 const totalShiftMins = this.diffInMins(userShift.inTime, userShift.outTime) || 540;
@@ -3642,8 +3996,8 @@ window.attendanceApp = () => {
 
                 return {
                     ...stats,
-                    isAnniversary: user.doj ? (user.doj.split('-').map(Number)[1] === curM && user.doj.split('-').map(Number)[2] === curD) : false,
-                    isBirthday: user.dob ? (user.dob.split('-').map(Number)[1] === curM && user.dob.split('-').map(Number)[2] === curD) : false,
+                    isAnniversary: !this.isExitedMember(user) && user.doj ? (user.doj.split('-').map(Number)[1] === curM && user.doj.split('-').map(Number)[2] === curD) : false,
+                    isBirthday: !this.isExitedMember(user) && user.dob ? (user.dob.split('-').map(Number)[1] === curM && user.dob.split('-').map(Number)[2] === curD) : false,
                     holidays: this.holidayList.filter(h => h.dept === 'All' || h.dept === user.dept),
                     metrics: {
                         presentMTD: mtd.p,
@@ -3705,7 +4059,8 @@ window.attendanceApp = () => {
         get rangeSummaryData() {
             return memoizeFrame('rangeSummaryData', [
                 this.summaryStartDate, this.summaryEndDate, this.filteredMembers,
-                this.attendanceData, this.punchLogs, this.ytdStats
+                this.attendanceData, this.punchLogs, this.ytdStats,
+                this.leaveExpiryMode, this.permExpiryMode
             ], () => {
                 const sDate = this.summaryStartDate, eDate = this.summaryEndDate;
                 const istFallback = getISTDateObject();
@@ -3775,8 +4130,13 @@ window.attendanceApp = () => {
                     const proratedLimitYTD = limitPerMonth * monthsActiveThisYear;
                     const remainingYTD = proratedLimitYTD + dbYTD.compOffs - dbYTD.leaves;
 
-                    d.availLv = Number(remainingYTD.toFixed(2));
-                    d.availPrm = ((m.allowedPerm || 0) * monthsActiveThisYear) - dbYTD.permHours;
+                    const leaveQuota = this.leaveExpiryMode === 'month' ? limitPerMonth : proratedLimitYTD;
+                    const leaveUsed = this.leaveExpiryMode === 'month' ? (d.absentMTD + d.halfMTD) : dbYTD.leaves;
+                    const leaveCo = this.leaveExpiryMode === 'month' ? d.coMTD : dbYTD.compOffs;
+                    const permQuota = this.permExpiryMode === 'month' ? (m.allowedPerm || 0) : ((m.allowedPerm || 0) * monthsActiveThisYear);
+                    const permUsed = this.permExpiryMode === 'month' ? d.prmHrsMTD : dbYTD.permHours;
+                    d.availLv = Number((leaveQuota + leaveCo - leaveUsed).toFixed(2));
+                    d.availPrm = permQuota - permUsed;
 
                     d.avgActiveMTD = mtd.days ? Math.floor(mtd.act / mtd.days) : 0;
                     d.avgBreakMTD = mtd.days ? Math.floor(mtd.brk / mtd.days) : 0;
@@ -3828,11 +4188,7 @@ window.attendanceApp = () => {
         },
 
         getRequiredActiveMinsForStatus(statusId) {
-            if (statusId === '1p' || statusId === 'lop1') return 420;
-            if (statusId === '2p' || statusId === 'lop2') return 360;
-            if (statusId === 'h' || statusId === 'loph') return 240;
-            if (['a', 'fh', 'w', 'lop'].includes(statusId)) return 0;
-            return 480;
+            return getRequiredMinsForStatusCode(statusId);
         },
 
         getLogDatesInRange() {
@@ -4225,7 +4581,7 @@ window.attendanceApp = () => {
             });
         },
 
-        handleNameFilterChange() { if (this.filterName) this.filterDept = this.members.find(m => m.id === this.filterName)?.dept; },
+        handleNameFilterChange() { if (this.filterName && this.isSuperUser) this.filterDept = this.members.find(m => m.id === this.filterName)?.dept; },
 
         markAttendance(id, s, dateKey = this.currentDate) {
             if (!this.hasWriteAccess('record')) return this.showNote("Read-only access for Log", "error");
@@ -4368,6 +4724,7 @@ window.attendanceApp = () => {
         isMarkedPortal(s) { return this.attendanceData[this.getActiveShiftDate()]?.[this.userSession?.id] === s; },
 
         async markPortalAttendance(s) {
+            if(this.noPunchToday)return this.showNote('Daily punch is not required.','info');
             if (this.isImpersonating) return this.showNote("Read-only preview mode. Exit Staff View to perform actions.", "error");
             if (!this.userSession) return;
 
@@ -4375,6 +4732,16 @@ window.attendanceApp = () => {
             const currentNet = await this.fetchDeviceAndNetworkInfo();
             this.checkSecurityFlag(currentNet, this.userSession.name);
 
+            const approvedLeave = this.getApprovedLeaveForDate?.(this.userSession, activeDate);
+            if (approvedLeave && approvedLeave.type !== s) {
+                if (this.attendanceData?.[activeDate]?.[uId] !== approvedLeave.type) {
+                    if (!this.attendanceData[activeDate]) this.attendanceData[activeDate] = {};
+                    this.attendanceData[activeDate][uId] = approvedLeave.type;
+                    this.attendanceData = { ...this.attendanceData };
+                    await this.upsertAttCloud(activeDate, uId, approvedLeave.type);
+                }
+                return this.showNote(`Approved ${approvedLeave.type.toUpperCase()} is active for ${activeDate}; manual override blocked.`, 'error');
+            }
             const hasIn = Boolean(this.punchLogs[activeDate]?.[uId]?.in);
             const res = await this.recordPunchServer(hasIn ? 'status' : 'in', s);
             if (!res) return;
@@ -4384,7 +4751,12 @@ window.attendanceApp = () => {
         },
 
         initiateLogout() {
+            if(this.noPunchToday)return;
             if (this.isImpersonating) return this.showNote("Read-only preview mode. Exit Staff View to perform actions.", "error");
+            if (!this.isProductionInfoComplete) {
+                this.showNote(this.punchOutBlockedReason, "error");
+                return;
+            }
             if (isMobileDevice()) {
                 this.showNote("Action Denied: You cannot punch out using a mobile device.", "error");
                 return;
@@ -4403,13 +4775,7 @@ window.attendanceApp = () => {
                 l.endDate >= activeDate
             );
 
-            let requiredMins = 480;
-            if (activeLeave) {
-                if (['a', 'co', 'fh'].includes(activeLeave.type)) requiredMins = 0;
-                else if (activeLeave.type === 'h') requiredMins = 240;
-                else if (activeLeave.type === '1p') requiredMins = 420;
-                else if (activeLeave.type === '2p') requiredMins = 360;
-            }
+            const requiredMins = getRequiredMinsForStatusCode(activeLeave?.type || 'p');
 
             this.logoutPenaltyWarning = null;
             if (activeMins < requiredMins) {
@@ -4424,9 +4790,14 @@ window.attendanceApp = () => {
         },
 
         async confirmLogoutPortal() {
+            if(this.noPunchToday)return;
             if (this.isImpersonating) {
                 this.showLogoutModal = false;
                 return this.showNote("Read-only preview mode.", "error");
+            }
+            if (!this.isProductionInfoComplete) {
+                this.showLogoutModal = false;
+                return this.showNote(this.punchOutBlockedReason, "error");
             }
             if (isMobileDevice()) {
                 this.showLogoutModal = false;
@@ -4461,20 +4832,9 @@ window.attendanceApp = () => {
                 l.endDate >= activeDate
             );
 
-            let requiredMins = 480;
-            if (activeLeave) {
-                if (['a', 'co', 'fh'].includes(activeLeave.type)) requiredMins = 0;
-                else if (activeLeave.type === 'h') requiredMins = 240;
-                else if (activeLeave.type === '1p') requiredMins = 420;
-                else if (activeLeave.type === '2p') requiredMins = 360;
-            }
-
-            if (finalActiveMins < requiredMins) {
-                let penaltyStatus = null;
-                if (finalActiveMins < 240) penaltyStatus = 'lop';
-                else if (finalActiveMins < 360) penaltyStatus = 'loph';
-                else if (finalActiveMins < 420) penaltyStatus = 'lop2';
-                else if (finalActiveMins < 480) penaltyStatus = 'lop1';
+            
+            const penaltyStatus = getLopPenaltyFromShortage(finalActiveMins, activeLeave?.type);
+            if (penaltyStatus && !this.isDateLocked?.(activeDate) && this.attendanceData?.[activeDate]?.[uId] !== activeLeave?.type) {
 
                 if (penaltyStatus) {
                     if (!this.attendanceData[activeDate]) this.attendanceData[activeDate] = {};
@@ -4627,18 +4987,24 @@ window.attendanceApp = () => {
             }
 
             const activeDate = this.getActiveShiftDate(), uId = this.userSession.id;
+            const approvedLeave = this.getApprovedLeaveForDate(this.userSession, activeDate);
+            const loginStatus = approvedLeave ? approvedLeave.type : 'p';
+            if(this.punchOptional(uId,activeDate) && !this.punchLogs[activeDate]?.[uId]?.in){
+                this.loginStep='id';this.loginIdInput='';this.loginPinInput='';this.tempUser=null;return;
+            }
+
             if (!this.attendanceData[activeDate]) this.attendanceData[activeDate] = {};
-            if (!this.attendanceData[activeDate][uId]) {
-                this.attendanceData[activeDate][uId] = 'p';
+            if (!this.attendanceData[activeDate][uId] || (approvedLeave && this.attendanceData[activeDate][uId] === 'p')) {
+                this.attendanceData[activeDate][uId] = loginStatus;
                 this.attendanceData = { ...this.attendanceData };
-                this.upsertAttCloud(activeDate, uId, 'p');
+                this.upsertAttCloud(activeDate, uId, loginStatus);
             }
             if (!this.punchLogs[activeDate]) this.punchLogs[activeDate] = {};
 
             if (!this.punchLogs[activeDate][uId] || !this.punchLogs[activeDate][uId].in) {
                 const currentNet = await this.fetchDeviceAndNetworkInfo();
                 this.checkSecurityFlag(currentNet, this.userSession.name);
-                await this.recordPunchServer('in', 'p');
+                await this.recordPunchServer('in', loginStatus);
             }
             invalidateMemo();
             this.loginStep = 'id'; this.loginIdInput = ''; this.loginPinInput = ''; this.tempUser = null;
@@ -4718,16 +5084,24 @@ window.attendanceApp = () => {
                 }
 
                 const activeDate = this.getActiveShiftDate(), uId = this.userSession.id;
+                const approvedLeave = this.getApprovedLeaveForDate(this.userSession, activeDate);
+                const loginStatus = approvedLeave ? approvedLeave.type : 'p';
+            if(this.punchOptional(uId,activeDate) && !this.punchLogs[activeDate]?.[uId]?.in){
+                this.loginStep='id';this.loginIdInput='';this.loginPinInput='';this.tempUser=null;return;
+            }
+
                 if (!this.attendanceData[activeDate]) this.attendanceData[activeDate] = {};
-                this.attendanceData[activeDate][uId] = 'p';
-                this.attendanceData = { ...this.attendanceData };
-                this.upsertAttCloud(activeDate, uId, 'p');
+                if (!this.attendanceData[activeDate][uId] || (approvedLeave && this.attendanceData[activeDate][uId] === 'p')) {
+                    this.attendanceData[activeDate][uId] = loginStatus;
+                    this.attendanceData = { ...this.attendanceData };
+                    this.upsertAttCloud(activeDate, uId, loginStatus);
+                }
 
                 if (!this.punchLogs[activeDate]) this.punchLogs[activeDate] = {};
                 if (!this.punchLogs[activeDate][uId] || !this.punchLogs[activeDate][uId].in) {
                     const currentNet = await this.fetchDeviceAndNetworkInfo();
                     this.checkSecurityFlag(currentNet, this.userSession.name);
-                    await this.recordPunchServer('in', 'p');
+                    await this.recordPunchServer('in', loginStatus);
                 }
                 invalidateMemo();
                 this.loginStep = 'id'; this.loginIdInput = ''; this.loginPinInput = ''; this.tempUser = null;
@@ -4898,9 +5272,147 @@ window.attendanceApp = () => {
             return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString([], { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' });
         },
 
-        getActiveAssignedCount(field, value) {
-            const today = getISTString();
-            return this.members.filter(m => (!m.doe || m.doe >= today) && m[field] === value).length;
+        // Master Config delete guard: any record (active, exited or historical) blocks removal.
+        isExitedMember(m, today = getISTString()) {
+            return Boolean(m?.doe && m.doe <= today);
+        },
+
+        // Returns { count, rows }, or null if usage could not be verified.
+        async queryUsage(table, column, filter) {
+            try {
+                const { data, count, error } = await filter(this.supabase.from(table).select(column, { count: 'exact' }));
+                if (error) {
+                    // Table/column not installed: nothing can be stored there.
+                    if (['42P01', '42703', 'PGRST204', 'PGRST205'].includes(error.code)) return { count: 0, rows: [] };
+                    throw error;
+                }
+                return { count: count ?? (data || []).length, rows: data || [] };
+            } catch (e) {
+                logDebug('Usage check failed:', table, column, e?.message || e);
+                return null;
+            }
+        },
+
+        async getConfigUsage(type, value) {
+            // [label, table, column, in-memory list (covers unsynced rows), in-memory key]
+            const sources = {
+                role: [
+                    ['job history entry', 'job_history', 'role', this.jobHistory, 'role'],
+                    ['payslip', 'payslips', 'role', this.payslips, 'role'],
+                    ['job opening', 'job_openings', 'role', this.jobOpenings, 'role'],
+                    ['candidate', 'candidates', 'role', this.candidates, 'role'],
+                    ['leave review', 'leave_requests', 'reviewed_by_role', this.leaveRequests, 'reviewedByRole'],
+                    ['punch correction review', 'punch_corrections', 'reviewed_by_role', this.punchCorrections, 'reviewedByRole'],
+                    ['comp-off review', 'comp_off_requests', 'reviewed_by_role', this.compOffRequests, 'reviewedByRole'],
+                    ['audit log entry', 'audit_logs', 'actor_role', this.auditLogs, 'actor_role']
+                ],
+                dept: [
+                    ['holiday', 'holidays', 'dept', this.holidayList, 'dept'],
+                    ['production log', 'production_logs', 'dept', this.productionLogs, 'dept'],
+                    ['punch correction', 'punch_corrections', 'dept', this.punchCorrections, 'dept'],
+                    ['comp-off claim', 'comp_off_requests', 'dept', this.compOffRequests, 'dept'],
+                    ['job history entry', 'job_history', 'dept', this.jobHistory, 'dept'],
+                    ['performance review', 'performance_reviews', 'dept', this.performanceReviews, 'dept'],
+                    ['expense claim', 'expense_claims', 'dept', this.expenseClaims, 'dept'],
+                    ['job opening', 'job_openings', 'dept', this.jobOpenings, 'dept'],
+                    ['candidate', 'candidates', 'dept', this.candidates, 'dept'],
+                    ['HR ticket', 'hr_tickets', 'dept', this.hrTickets, 'dept'],
+                    ['payslip', 'payslips', 'dept', this.payslips, 'dept'],
+                    ['shift swap', 'shift_swaps', 'dept', this.shiftSwaps, 'dept']
+                ],
+                shift: [
+                    ['shift swap (as requester)', 'shift_swaps', 'requester_shift', this.shiftSwaps, 'requesterShift'],
+                    ['shift swap (as target)', 'shift_swaps', 'target_shift', this.shiftSwaps, 'targetShift']
+                ],
+                client: [['production log', 'production_logs', 'client_name', this.productionLogs, 'client']],
+                workstream: [['production log', 'production_logs', 'workstream', this.productionLogs, 'workstream']]
+            }[type];
+
+            const usage = [];
+            let verified = true;
+            const add = (count, label) => {
+                if (count > 0) usage.push(`${count} ${count === 1 ? label : label.replace(/([^aeiou])y$/, '$1ie').replace(/^(\S.*?)( \(.*\))?$/, '$1s$2')}`);
+            };
+
+            if (['role', 'dept', 'shift'].includes(type)) {
+                const res = await this.queryUsage('members', 'id, doe', q => q.eq(type, value));
+                if (!res) verified = false;
+                const byId = new Map((res?.rows || []).map(m => [m.id, m]));
+                this.members.filter(m => m[type] === value).forEach(m => byId.set(m.id, m));
+                const today = getISTString();
+                const exited = [...byId.values()].filter(m => this.isExitedMember(m, today)).length;
+                add(byId.size - exited, 'active member');
+                add(exited, 'exited member');
+            }
+
+            const results = await Promise.all(sources.map(([, table, column]) =>
+                this.queryUsage(table, column, q => q.eq(column, value).limit(1))));
+            results.forEach((res, i) => {
+                const [label, , , list, key] = sources[i];
+                if (!res) verified = false;
+                add(Math.max(res?.count || 0, (list || []).filter(r => r[key] === value).length), label);
+            });
+
+            if (type === 'client' || type === 'workstream') {
+                const res = await this.queryUsage('system_config', 'value', q => q.eq('key', 'target_quotas'));
+                if (!res) verified = false;
+                const part = type === 'client' ? 0 : 1;
+                const quotas = { ...(res?.rows[0]?.value || {}), ...(this.targetQuotas || {}) };
+                // A quota of 0 means "no target", so it does not block.
+                add(Object.entries(quotas).filter(([k, v]) => Number(v) > 0 && k.split('::')[part] === value).length, 'target quota');
+            }
+
+            return { usage, verified };
+        },
+
+        async getHolidayUsage(holiday) {
+            const { date, dept } = holiday;
+            const scoped = dept && dept !== 'All';
+            const usage = [];
+            let verified = true;
+
+            let ids = null;
+            if (scoped) {
+                const res = await this.queryUsage('members', 'id', q => q.eq('dept', dept));
+                if (!res) verified = false;
+                ids = [...new Set([...(res?.rows || []).map(m => m.id), ...this.members.filter(m => m.dept === dept).map(m => m.id)])];
+            }
+
+            let attCount = 0;
+            if (!ids || ids.length) {
+                const res = await this.queryUsage('attendance', 'member_id', q => {
+                    q = q.eq('date', date).eq('status', 'fh');
+                    return (ids ? q.in('member_id', ids) : q).limit(1);
+                });
+                if (!res) verified = false;
+                const local = Object.entries(this.attendanceData[date] || {}).filter(([id, st]) => st === 'fh' && (!ids || ids.includes(id))).length;
+                attCount = Math.max(res?.count || 0, local);
+            }
+            if (attCount) usage.push(`${attCount} holiday attendance record${attCount === 1 ? '' : 's'}`);
+
+            const res = await this.queryUsage('comp_off_requests', 'id', q => {
+                q = q.eq('work_date', date);
+                return (scoped ? q.eq('dept', dept) : q).limit(1);
+            });
+            if (!res) verified = false;
+            const local = (this.compOffRequests || []).filter(r => r.workDate === date && (!scoped || r.dept === dept)).length;
+            const compCount = Math.max(res?.count || 0, local);
+            if (compCount) usage.push(`${compCount} comp-off/overtime claim${compCount === 1 ? '' : 's'}`);
+
+            return { usage, verified };
+        },
+
+        // Shows the reason and returns true when a delete must not proceed.
+        isDeleteBlocked(label, { usage, verified }) {
+            if (usage.length) {
+                this.showNote(`Cannot remove "${label}": used by ${usage.join(', ')}`, 'error', 9000);
+                return true;
+            }
+            if (!verified) {
+                this.showNote(`Cannot remove "${label}": usage could not be verified. Check the connection and retry.`, 'error', 9000);
+                return true;
+            }
+            return false;
         },
 
         // Master Config: Roles CRUD
@@ -4960,12 +5472,9 @@ window.attendanceApp = () => {
             this.cancelEditRole();
             this.showNote("Role updated", "success");
         },
-        removeRole(role) {
+        async removeRole(role) {
             if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
-            const assignedCount = this.getActiveAssignedCount('role', role);
-            if (assignedCount > 0) {
-                return this.showNote(`Cannot remove "${role}": ${assignedCount} active member${assignedCount > 1 ? 's' : ''} still assigned`, "error");
-            }
+            if (this.isDeleteBlocked(role, await this.getConfigUsage('role', role))) return;
             this.roles = this.roles.filter(r => r !== role);
             if (this.roleAccess[role]) {
                 delete this.roleAccess[role];
@@ -5037,12 +5546,9 @@ window.attendanceApp = () => {
             this.cancelEditDept();
             this.showNote("Department updated", "success");
         },
-        removeDept(dept) {
+        async removeDept(dept) {
             if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
-            const assignedCount = this.getActiveAssignedCount('dept', dept);
-            if (assignedCount > 0) {
-                return this.showNote(`Cannot remove "${dept}": ${assignedCount} active member${assignedCount > 1 ? 's' : ''} still assigned`, "error");
-            }
+            if (this.isDeleteBlocked(dept, await this.getConfigUsage('dept', dept))) return;
             this.departments = this.departments.filter(d => d !== dept);
             if (this.editingDept === dept) this.cancelEditDept();
             invalidateMemo();
@@ -5099,12 +5605,9 @@ window.attendanceApp = () => {
             this.cancelEditShift();
             this.showNote("Shift schedule updated", "success");
         },
-        removeShift(s) {
+        async removeShift(s) {
             if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
-            const assignedCount = this.getActiveAssignedCount('shift', s);
-            if (assignedCount > 0) {
-                return this.showNote(`Cannot remove "${s}": ${assignedCount} active member${assignedCount > 1 ? 's' : ''} still assigned`, "error");
-            }
+            if (this.isDeleteBlocked(s, await this.getConfigUsage('shift', s))) return;
             this.shifts = this.shifts.filter(x => x.name !== s);
             if (this.editingShift === s) this.cancelEditShift();
             invalidateMemo();
@@ -5112,7 +5615,7 @@ window.attendanceApp = () => {
             this.showNote("Shift removed", "success");
         },
 
-        showNote(msg, type = 'success') { this.notification = { msg, type }; setTimeout(() => this.notification = null, 4000); },
+        showNote(msg, type = 'success', ms = 4000) { const note = { msg, type }; this.notification = note; clearTimeout(this._noteTimer); this._noteTimer = setTimeout(() => this.notification = null, ms); },
 
         async exportToPDF() {
             if (!this.hasWriteAccess('summary')) return this.showNote("Read-only access for Reports", "error");
@@ -5492,6 +5995,7 @@ window.attendanceApp = () => {
         hasAccess(menuId) {
             if (this.isAdminAuthenticated) return true;
             if (menuId === 'portal' || menuId === 'hrsuite') return true;
+            if (menuId === 'prodreview') return this.isAdminAuthenticated || this.isManagerOrLead;
             const actor = this.activeAuthSession;
             if (!actor) return false;
 
@@ -5707,6 +6211,505 @@ window.attendanceApp = () => {
 
         const extensions = {
             // ================= NEW REACTIVE STATE =================
+            // Master Config: Workstream, Client, Target Quota
+            workstreams: (() => { try { return JSON.parse(localStorage.getItem('rc_workstreams')) || ['General']; } catch { return ['General']; } })(),
+            clients: (() => { try { return JSON.parse(localStorage.getItem('rc_clients')) || ['Default Client']; } catch { return ['Default Client']; } })(),
+            targetQuotas: (() => { try { return JSON.parse(localStorage.getItem('rc_target_quotas')) || {}; } catch { return {}; } })(),
+            newWorkstreamName: '',
+            newClientName: '',
+            quotaDraft: { client: '', workstream: '', quota: 0 },
+
+            // Production Log
+            productionLogs: (() => { try { return JSON.parse(localStorage.getItem('rc_production_logs')) || []; } catch { return []; } })(),
+            productionForm: { date: '', client: '', workstream: '', volume: '', hoursWorked: '', notes: '' },
+            prodRangeStart: '',
+            prodRangeEnd: '',
+            prodReviewFilter: 'all',
+            prodReviewSearch: '',
+            prodReviewDept: '',
+            prodReviewMember: '',
+            prodSelectedIds: [],
+
+            toggleProductionExemption(mId) {
+                if (!mId || !this.hasWriteAccess('members')) return this.showNote("Read-only access for Roster", "error");
+                if (!this.prodExemptEmps) this.prodExemptEmps = [];
+                const idx = this.prodExemptEmps.indexOf(mId);
+                if (idx > -1) this.prodExemptEmps.splice(idx, 1);
+                else this.prodExemptEmps.push(mId);
+
+                this.prodExemptEmps = [...this.prodExemptEmps];
+                this.upsertConfigCloud('prod_exempt_emps', this.prodExemptEmps);
+                this.showNote("Production Mandate Override Updated", "success");
+            },
+
+            isProductionMandatoryForMember(member = this.userSession) {
+                if (!member || this.isImpersonating) return false;
+                return !(this.prodExemptEmps || []).includes(member.id);
+            },
+
+            getActiveProductionLogs() {
+                if (!this.userSession) return [];
+                const activeDate = this.getActiveShiftDate();
+                return (this.productionLogs || []).filter(
+                    p => (p.memberId || p.member_id) === this.userSession.id && (p.workDate || p.work_date) === activeDate
+                );
+            },
+
+            getActiveProductionLog() {
+                return this.getActiveProductionLogs()[0] || null;
+            },
+
+            getDailyProductionTarget(logsForDay) {
+                const rows = Array.isArray(logsForDay) ? logsForDay : [];
+                if (!rows.length) return 0;
+                const totalHrs = rows.reduce((s, r) => s + Math.max(0, Number(r.hoursWorked || r.hours_worked || 0)), 0);
+                if (totalHrs > 0) {
+                    return Math.round(
+                        rows.reduce((s, r) => {
+                            const quota = Number(r.targetQuota ?? this.getTargetQuota(r.client, r.workstream) ?? 0);
+                            const hrs = Math.max(0, Number(r.hoursWorked || r.hours_worked || 0));
+                            return s + quota * (hrs / totalHrs);
+                        }, 0)
+                    );
+                }
+                return Math.round(
+                    rows.reduce((s, r) => s + Number(r.targetQuota ?? this.getTargetQuota(r.client, r.workstream) ?? 0), 0) / rows.length
+                );
+            },
+
+            get isProductionInfoComplete() {
+                if (!this.userSession || this.isImpersonating) return true;
+                if (!this.isProductionMandatoryForMember(this.userSession)) return true;
+                const logs = this.getActiveProductionLogs();
+                if (!logs.length) return false;
+                const totalVol = logs.reduce((s, r) => s + Number(r.volume || 0), 0);
+                return totalVol > 0 && logs.every(r => String(r.client || '').trim() && String(r.workstream || '').trim());
+            },
+
+            get punchOutBlockedReason() {
+                if (this.isProductionInfoComplete) return '';
+                return 'Complete Client, Workstream, and Volume in Production Log before Punch Out.';
+            },
+
+            getQuotaKey(client, workstream) {
+                return `${String(client || '').trim()}::${String(workstream || '').trim()}`;
+            },
+
+            getTargetQuota(client, workstream) {
+                const key = this.getQuotaKey(client, workstream);
+                return Number(this.targetQuotas?.[key] ?? 0);
+            },
+
+            addWorkstream() {
+                if (!this.hasWriteAccess('master')) return this.showNote('Read-only access for Master Config', 'error');
+                const name = (this.newWorkstreamName || '').trim();
+                if (!name || this.workstreams.includes(name)) return;
+                this.workstreams = [...this.workstreams, name];
+                try { localStorage.setItem('rc_workstreams', JSON.stringify(this.workstreams)); } catch {}
+                this.upsertConfigCloud('workstreams', this.workstreams);
+                this.newWorkstreamName = '';
+                this.showNote('Workstream added', 'success');
+            },
+
+            async removeWorkstream(name) {
+                if (!this.hasWriteAccess('master')) return this.showNote('Read-only access for Master Config', 'error');
+                if (this.isDeleteBlocked(name, await this.getConfigUsage('workstream', name))) return;
+                this.workstreams = this.workstreams.filter(w => w !== name);
+                try { localStorage.setItem('rc_workstreams', JSON.stringify(this.workstreams)); } catch {}
+                this.upsertConfigCloud('workstreams', this.workstreams);
+                this.showNote('Workstream removed', 'success');
+            },
+
+            addClient() {
+                if (!this.hasWriteAccess('master')) return this.showNote('Read-only access for Master Config', 'error');
+                const name = (this.newClientName || '').trim();
+                if (!name || this.clients.includes(name)) return;
+                this.clients = [...this.clients, name];
+                try { localStorage.setItem('rc_clients', JSON.stringify(this.clients)); } catch {}
+                this.upsertConfigCloud('clients', this.clients);
+                this.newClientName = '';
+                this.showNote('Client added', 'success');
+            },
+
+            async removeClient(name) {
+                if (!this.hasWriteAccess('master')) return this.showNote('Read-only access for Master Config', 'error');
+                if (this.isDeleteBlocked(name, await this.getConfigUsage('client', name))) return;
+                this.clients = this.clients.filter(c => c !== name);
+                try { localStorage.setItem('rc_clients', JSON.stringify(this.clients)); } catch {}
+                this.upsertConfigCloud('clients', this.clients);
+                this.showNote('Client removed', 'success');
+            },
+
+            saveTargetQuota() {
+                if (!this.hasWriteAccess('master')) return this.showNote('Read-only access for Master Config', 'error');
+                const { client, workstream, quota } = this.quotaDraft || {};
+                if (!client || !workstream) return this.showNote('Select both Client and Workstream', 'error');
+                const key = this.getQuotaKey(client, workstream);
+                this.targetQuotas = { ...this.targetQuotas, [key]: Math.max(0, Number(quota || 0)) };
+                try { localStorage.setItem('rc_target_quotas', JSON.stringify(this.targetQuotas)); } catch {}
+                this.upsertConfigCloud('target_quotas', this.targetQuotas);
+                this.showNote('Target quota saved', 'success');
+            },
+
+            async submitProductionLog() {
+                if (!this.userSession || this.isImpersonating) return;
+                const f = this.productionForm || {};
+                const workDate = this.getActiveShiftDate();
+                this.productionForm.date = workDate;
+                const unitsCompleted = Math.round(Number(f.volume));
+                if (!f.client || !f.workstream || !Number.isFinite(unitsCompleted) || unitsCompleted <= 0) {
+                    return this.showNote('Client, Workstream, and positive Volume are required', 'error');
+                }
+                const rawQuota = Number(this.getTargetQuota(f.client, f.workstream) || 0);
+                const targetUnits = Math.max(1, Math.round(rawQuota));
+                const rawAccuracy = rawQuota > 0 ? (unitsCompleted / rawQuota) * 100 : 0;
+                const accuracyPct = Number(Math.min(100, Math.max(0, rawAccuracy)).toFixed(2));
+                const manualHrs = Number(f.hoursWorked || 0);
+                const hoursWorked = manualHrs > 0 ? Number(manualHrs.toFixed(2)) : Number(((this.liveActiveMins || 0) / 60).toFixed(2));
+                const existing = (this.productionLogs || []).find(
+                    p => (p.memberId || p.member_id) === this.userSession.id &&
+                         (p.workDate || p.work_date) === workDate &&
+                         String(p.client || '') === String(f.client || '') &&
+                         String(p.workstream || '') === String(f.workstream || '')
+                );
+                const uuidFallback = () => {
+                    if (window.RCUtils?.generateId) return window.RCUtils.generateId();
+                    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+                    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+                        const r = (Math.random() * 16) | 0;
+                        return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+                    });
+                };
+                const id = (existing?.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(existing.id))
+                    ? existing.id
+                    : uuidFallback();
+                const createdAt = existing?.createdAt || new Date().toISOString();
+
+                const entry = {
+                    id,
+                    memberId: this.userSession.id,
+                    empId: this.userSession.empId,
+                    memberName: this.userSession.name,
+                    dept: this.userSession.dept || 'General',
+                    workDate,
+                    client: f.client,
+                    workstream: f.workstream,
+                    volume: unitsCompleted,
+                    targetQuota: targetUnits,
+                    accuracyPct,
+                    hoursWorked,
+                    notes: (f.notes || '').trim(),
+                    status: existing?.status || 'pending',
+                    managerRemark: existing?.managerRemark || '',
+                    reviewedByName: existing?.reviewedByName || '',
+                    reviewedAt: existing?.reviewedAt || '',
+                    createdAt
+                };
+
+                try {
+                    const { error } = await this.supabase.from('production_logs').upsert({
+                        id: entry.id,
+                        member_id: entry.memberId,
+                        emp_id: entry.empId,
+                        member_name: entry.memberName,
+                        dept: entry.dept,
+                        work_date: entry.workDate,
+                        workstream: entry.workstream,
+                        client_name: entry.client,
+                        units_completed: entry.volume,
+                        target_units: entry.targetQuota,
+                        accuracy_pct: entry.accuracyPct,
+                        hours_worked: entry.hoursWorked,
+                        notes: entry.notes,
+                        created_at: entry.createdAt,
+                        status: entry.status
+                    }, { onConflict: 'id' });
+                    if (error) throw error;
+
+                    this.productionLogs = [
+                        entry,
+                        ...(this.productionLogs || []).filter(p =>
+                            p.id !== entry.id &&
+                            !(
+                                (p.memberId || p.member_id) === entry.memberId &&
+                                (p.workDate || p.work_date) === entry.workDate &&
+                                String(p.client || '') === String(entry.client || '') &&
+                                String(p.workstream || '') === String(entry.workstream || '')
+                            )
+                        )
+                    ];
+                    try { localStorage.setItem('rc_production_logs', JSON.stringify(this.productionLogs)); } catch {}
+                    this.syncError = false;
+                    this.showNote('Production log saved — Punch Out is now enabled', 'success');
+                } catch (e) {
+                    logDebug('production_logs upsert failed:', e?.message);
+                    this.syncError = true;
+                    this.showNote(`Failed to save production log: ${e?.message || 'Check console'}`, 'error');
+                }
+            },
+
+            async fetchProductionLogs(batch=rcReadBatch(this)) {
+                try {
+                    const {data,error}=await batch.read('production_logs',()=>{
+                        let q = this.supabase
+                            .from('production_logs')
+                            .select('*')
+                            .order('work_date', { ascending: false })
+                            .limit(300);
+
+                        if (!this.isAdminAuthenticated && !this.isManagerOrLead && this.userSession) {
+                            q = q.eq('member_id', this.userSession.id);
+                        }
+
+                        return q;
+                    });
+                    if(!batch.active())return;
+                    if (error) {this.extendedFailed=true;return}
+                    this.productionLogs = (data || []).map(p => ({
+                        id: p.id,
+                        memberId: p.member_id,
+                        empId: p.emp_id,
+                        memberName: p.member_name,
+                        dept: p.dept,
+                        workDate: p.work_date,
+                        client: p.client_name,
+                        workstream: p.workstream,
+                        volume: Number(p.units_completed || 0),
+                        targetQuota: Number(p.target_units || 0),
+                        accuracyPct: Number(p.accuracy_pct || 0),
+                        hoursWorked: Number(p.hours_worked || 0),
+                        notes: p.notes || '',
+                        status: p.status || 'pending',
+                        managerRemark: p.manager_remark || '',
+                        reviewedByName: p.reviewed_by_name || '',
+                        reviewedAt: p.reviewed_at || '',
+                        createdAt: p.created_at
+                    }));
+                    try { localStorage.setItem('rc_production_logs', JSON.stringify(this.productionLogs)); } catch {}
+                } catch (e) {
+                    this.extendedFailed=true;batch.flag('production_logs',e);logDebug('fetchProductionLogs error:', e?.message);
+                }
+            },
+
+            get myProductionLogs() {
+                if (!this.userSession) return [];
+                return (this.productionLogs || [])
+                    .filter(p => (p.memberId || p.member_id) === this.userSession.id)
+                    .sort((a, b) => String(b.workDate || '').localeCompare(String(a.workDate || '')));
+            },
+
+            get teamProductionLogs() {
+                const actor = this.activeAuthSession;
+                return (this.productionLogs || [])
+                    .filter(p => {
+                        if (this.isAdminAuthenticated || this.isSuperUser) return true;
+                        return p.dept === actor?.dept;
+                    })
+                    .sort((a, b) => String(b.workDate || '').localeCompare(String(a.workDate || '')));
+            },
+
+            get filteredMyProductionLogs() {
+                const start = this.prodRangeStart || '';
+                const end = this.prodRangeEnd || '';
+                return (this.myProductionLogs || []).filter(p => {
+                    const d = String(p.workDate || '');
+                    if (start && d < start) return false;
+                    if (end && d > end) return false;
+                    return true;
+                });
+            },
+
+            get filteredTeamProductionLogs() {
+                const start = this.prodRangeStart || '';
+                const end = this.prodRangeEnd || '';
+                const statusFilter = this.prodReviewFilter || 'all';
+                const deptFilter = String(this.prodReviewDept || '').trim();
+                const memberFilter = String(this.prodReviewMember || '').trim();
+                const q = String(this.prodReviewSearch || '').trim().toLowerCase();
+                return (this.teamProductionLogs || []).filter(p => {
+                    const d = String(p.workDate || '');
+                    if (start && d < start) return false;
+                    if (end && d > end) return false;
+                    if (deptFilter && String(p.dept || '') !== deptFilter) return false;
+                    if (memberFilter && (p.memberId || p.member_id) !== memberFilter) return false;
+                    const st = String(p.status || 'pending').toLowerCase();
+                    if (statusFilter !== 'all' && st !== statusFilter) return false;
+                    if (q) {
+                        const hay = [p.memberName, p.empId, p.client, p.workstream, p.notes, p.managerRemark, p.dept]
+                            .map(v => String(v || '').toLowerCase())
+                            .join(' ');
+                        if (!hay.includes(q)) return false;
+                    }
+                    return true;
+                });
+            },
+
+            get myProdKpis() {
+                const rows = this.filteredMyProductionLogs || [];
+                let totalVolume = 0;
+                let totalTarget = 0;
+                let accSum = 0;
+                let accCount = 0;
+
+                for (const p of rows) {
+                    const vol = Number(p.volume || 0);
+                    const tgt = Number(p.targetQuota || 0);
+                    totalVolume += vol;
+                    totalTarget += tgt;
+                    if (p.accuracyPct !== undefined && p.accuracyPct !== null && !Number.isNaN(Number(p.accuracyPct))) {
+                        accSum += Number(p.accuracyPct);
+                        accCount++;
+                    }
+                }
+
+                const avgTargetPct = totalTarget > 0 ? Number(((totalVolume / totalTarget) * 100).toFixed(1)) : 0;
+                return {
+                    totalLogs: rows.length,
+                    totalVolume,
+                    totalTarget,
+                    avgTargetPct,
+                    avgAccuracy: accCount > 0 ? Number((accSum / accCount).toFixed(1)) : 0
+                };
+            },
+
+            get prodReviewKpis() {
+                const rows = this.filteredTeamProductionLogs || [];
+                let totalVolume = 0;
+                let totalTarget = 0;
+                let pendingCount = 0;
+                let approvedCount = 0;
+                let rejectedCount = 0;
+                let accSum = 0;
+                let accCount = 0;
+
+                for (const p of rows) {
+                    const vol = Number(p.volume || 0);
+                    const tgt = Number(p.targetQuota || 0);
+                    totalVolume += vol;
+                    totalTarget += tgt;
+                    const st = String(p.status || 'pending').toLowerCase();
+                    if (st === 'approved') approvedCount++;
+                    else if (st === 'rejected') rejectedCount++;
+                    else pendingCount++;
+                    if (p.accuracyPct !== undefined && p.accuracyPct !== null && !Number.isNaN(Number(p.accuracyPct))) {
+                        accSum += Number(p.accuracyPct);
+                        accCount++;
+                    }
+                }
+
+                const avgTargetPct = totalTarget > 0 ? Number(((totalVolume / totalTarget) * 100).toFixed(1)) : 0;
+                return {
+                    totalLogs: rows.length,
+                    pendingCount,
+                    approvedCount,
+                    rejectedCount,
+                    totalVolume,
+                    totalTarget,
+                    avgTargetPct,
+                    avgAccuracy: accCount > 0 ? Number((accSum / accCount).toFixed(1)) : 0
+                };
+            },
+
+	async exportProdLogExcel() {
+                const rows = this.filteredTeamProductionLogs || [];
+                if (!rows.length) return this.showNote('No production logs to export', 'error');
+                if (!(await ensureXLSX())) return this.showNote('Failed to load Excel engine', 'error');
+                const exportRows = rows.map(p => ({
+                    'Date': p.workDate,
+                    'Emp ID': p.empId || '',
+                    'Employee': p.memberName || '',
+                    'Department': p.dept || '',
+                    'Client': p.client || '',
+                    'Workstream': p.workstream || '',
+                    'Volume': Number(p.volume || 0),
+                    'Target': Number(p.targetQuota || 0),
+                    'Target %': p.targetQuota ? Number(((Number(p.volume || 0) / Number(p.targetQuota)) * 100).toFixed(1)) : 0,
+                    'Accuracy %': Number(p.accuracyPct || 0),
+                    'Status': (p.status || 'pending').toUpperCase(),
+                    'User Remark': p.notes || '',
+                    'Manager Remark': p.managerRemark || ''
+                }));
+                const wb = XLSX.utils.book_new();
+                const ws = XLSX.utils.json_to_sheet(exportRows);
+                XLSX.utils.book_append_sheet(wb, ws, 'Prod_Log');
+                XLSX.writeFile(wb, `Prod_Log_${this.prodRangeStart || 'all'}_to_${this.prodRangeEnd || 'all'}.xlsx`);
+                this.showNote(`Exported ${exportRows.length} production log(s)`, 'success');
+            },	
+
+            async bulkReviewProductionLogs(status, managerRemark = '') {
+                if (!this.isAdminAuthenticated && !this.isManagerOrLead) {
+                    return this.showNote('Manager permission required', 'error');
+                }
+                const ids = Array.isArray(this.prodSelectedIds) ? [...this.prodSelectedIds] : [];
+                if (!ids.length) {
+                    return this.showNote('Select at least one production log', 'error');
+                }
+                const reviewer = this.getLeaveReviewerInfo();
+                const reviewedAt = new Date().toISOString();
+                const idSet = new Set(ids);
+
+                this.productionLogs = (this.productionLogs || []).map(p =>
+                    idSet.has(p.id)
+                        ? { ...p, status, managerRemark: managerRemark || p.managerRemark || '', reviewedByName: reviewer.name, reviewedAt }
+                        : p
+                );
+                try { localStorage.setItem('rc_production_logs', JSON.stringify(this.productionLogs)); } catch {}
+
+                try {
+                    const patch = {
+                        status,
+                        reviewed_by_name: reviewer.name,
+                        reviewed_at: reviewedAt
+                    };
+                    if (managerRemark) patch.manager_remark = managerRemark;
+                    const { error } = await this.supabase
+                        .from('production_logs')
+                        .update(patch)
+                        .in('id', ids);
+                    if (error) throw error;
+                    this.prodSelectedIds = [];
+                    this.syncError = false;
+                    this.showNote(`Bulk ${status} applied to ${ids.length} log(s)`, 'success');
+                } catch (e) {
+                    logDebug('bulkReviewProductionLogs error:', e?.message);
+                    this.syncError = true;
+                    this.showNote(`Bulk saved locally, cloud sync failed: ${e?.message || 'check RLS/columns'}`, 'error');
+                }
+            },
+
+            async reviewProductionLog(logId, status, managerRemark = '') {
+                if (!this.isAdminAuthenticated && !this.isManagerOrLead) {
+                    return this.showNote('Manager permission required', 'error');
+                }
+                const reviewer = this.getLeaveReviewerInfo();
+                const reviewedAt = new Date().toISOString();
+
+                this.productionLogs = (this.productionLogs || []).map(p =>
+                    p.id === logId
+                        ? { ...p, status, managerRemark, reviewedByName: reviewer.name, reviewedAt }
+                        : p
+                );
+                try { localStorage.setItem('rc_production_logs', JSON.stringify(this.productionLogs)); } catch {}
+
+                try {
+                    const { error } = await this.supabase
+                        .from('production_logs')
+                        .update({
+                            status,
+                            manager_remark: managerRemark,
+                            reviewed_by_name: reviewer.name,
+                            reviewed_at: reviewedAt
+                        })
+                        .eq('id', logId);
+                    if (error) throw error;
+                    this.showNote(`Production log ${status}`, 'success');
+                } catch (e) {
+                    logDebug('reviewProductionLog error:', e?.message);
+                    this.syncError = true;
+                    this.showNote(`Saved locally, cloud sync failed: ${e?.message || 'check RLS/columns'}`, 'error');
+                }
+            },
+
             punchCorrections: [],
             showCorrectionModal: false,
             correctionForm: { date: '', inTime: '09:00', outTime: '18:00', reason: '' },
@@ -5758,8 +6761,6 @@ window.attendanceApp = () => {
                     + ((this.userSession && !this.isImpersonating && this.policiesNote && !this.hasAcknowledgedPolicy) ? 1 : 0);
                 if (this.isAdminAuthenticated || this.isManagerOrLead) {
                     count += (this.pendingLeaveCount || 0)
-                        + (this.pendingCorrectionRequests || []).length
-                        + (this.pendingCompOffRequests || []).length
                         + (this.offenderAlerts || []).length;
                 }
                 return count;
@@ -6580,61 +7581,61 @@ window.attendanceApp = () => {
             },
 
             // ================= EXTENDED DATA SYNC =================
-            async syncExtendedHRData() {
-                const safeFetch = async (table, orderCol = null) => {
-                    try {
-                        let q = this.supabase.from(table).select('*');
-                        if (orderCol) q = q.order(orderCol, { ascending: false }).limit(200);
-                        const { data, error } = await q;
-                        return error ? [] : (data || []);
-                    } catch { return []; }
+            async syncExtendedHRData(batch=rcReadBatch(this)) {
+                this.extendedFailed=false;
+                const safeFetch=async(table,orderCol=null,enabled=true)=>{
+                    if(!enabled)return [];
+                    const {data,error}=await batch.read(table,()=>{
+                        let q=this.supabase.from(table).select('*');
+                        return orderCol?q.order(orderCol,{ascending:false}).limit(200):q;
+                    });
+                    if(error&&batch.active())this.extendedFailed=true;
+                    return data;
                 };
 
-                const [corrs, audits, comps, docs, checks, kudos, acks] = await Promise.all([
-                    safeFetch('punch_corrections', 'requested_at'),
-                    safeFetch('audit_logs', 'created_at'),
-                    safeFetch('comp_off_requests', 'requested_at'),
-                    safeFetch('employee_documents', 'created_at'),
-                    safeFetch('employee_checklists'),
-                    safeFetch('kudos_feed', 'created_at'),
-                    safeFetch('policy_acknowledgements', 'acknowledged_at')
+                // The removed correction form has no refresh dependency. Only pay
+                // reviewers need the historical approved hours for pay calculations.
+                const [audits,comps,docs,checks,kudos,acks]=await Promise.all([
+                    safeFetch('audit_logs','created_at',this.feature('audit')),
+                    safeFetch('comp_off_requests','requested_at',this.payrollAllowed),
+                    safeFetch('employee_documents','created_at',this.feature('documents')),
+                    safeFetch('employee_checklists',null,this.feature('checklists')),
+                    safeFetch('kudos_feed','created_at',this.feature('recognition')),
+                    safeFetch('policy_acknowledgements','acknowledged_at',this.feature('policies'))
                 ]);
+                if(!batch.active())return;
+                if(!this.isImpersonating)this.payHistoryReadError=comps===null;
+                if(audits)this.auditLogs=audits;
 
-                this.punchCorrections = corrs.map(c => ({
-                    id: c.id, memberId: c.member_id, empId: c.emp_id, memberName: c.member_name,
-                    dept: c.dept, logDate: c.log_date, requestedIn: c.requested_in, requestedOut: c.requested_out,
-                    reason: c.reason, status: c.status, requestedAt: c.requested_at,
-                    reviewedAt: c.reviewed_at, reviewedByName: c.reviewed_by_name
-                }));
-
-                this.auditLogs = audits;
-
-                this.compOffRequests = comps.map(r => ({
+                if(comps&&!this.isImpersonating)this.compOffRequests = comps.map(r => ({
                     id: r.id, memberId: r.member_id, empId: r.emp_id, memberName: r.member_name,
                     dept: r.dept, workDate: r.work_date, requestKind: r.request_kind, hours: r.hours,
                     reason: r.reason, status: r.status, requestedAt: r.requested_at,
                     reviewedAt: r.reviewed_at, reviewedByName: r.reviewed_by_name
                 }));
 
-                this.employeeDocuments = docs.map(d => ({
+                if(docs)this.employeeDocuments = docs.map(d => ({
                     id: d.id, memberId: d.member_id, memberName: d.member_name, title: d.title,
                     category: d.category, fileUrl: d.file_url, expiryDate: d.expiry_date || '',
                     uploadedBy: d.uploaded_by, createdAt: d.created_at
                 }));
 
-                if (checks.length) {
+                if (checks?.length) {
                     const map = { ...this.employeeChecklists };
                     checks.forEach(row => { map[row.member_id] = row.tasks || []; });
                     this.employeeChecklists = map;
                 }
 
-                this.kudosFeed = kudos.map(k => ({
+                if(kudos)this.kudosFeed = kudos.map(k => ({
                     id: k.id, fromMemberId: k.from_member_id, fromName: k.from_name,
                     toMemberId: k.to_member_id, toName: k.to_name, badge: k.badge,
                     message: k.message, createdAt: k.created_at
                 }));
 
-                this.policyAcknowledgements = acks.map(a => ({
+                await this.fetchProductionLogs(batch);
+                if(!batch.active())return;
+
+                if(acks)this.policyAcknowledgements = acks.map(a => ({
                     id: a.id, memberId: a.member_id, memberName: a.member_name,
                     policyVersion: a.policy_version, acknowledgedAt: a.acknowledged_at
                 }));
@@ -6696,9 +7697,11 @@ window.attendanceApp = () => {
             }
         };
 
-        app.syncUserData = async function (silent = false) {
-            await orig.syncUserData.call(this, silent);
-            await this.syncExtendedHRData();
+        app.syncUserData = async function (silent = false,batch=rcReadBatch(this)) {
+            await orig.syncUserData.call(this,silent,batch);
+            if(!batch.active())return;
+            await this.syncExtendedHRData(batch);
+            if(!batch.active())return;
             Object.keys(this.punchLogs).forEach(dk => {
                 Object.keys(this.punchLogs[dk] || {}).forEach(uid => {
                     const log = this.punchLogs[dk][uid];
@@ -6709,11 +7712,11 @@ window.attendanceApp = () => {
             });
         };
 
-        app.upsertMemberCloud = async function (m) {
+        app.upsertMemberCloud = async function (m,isRetry=false) {
             const list = this.normalizeManagerIds(m);
             m.managerIds = list;
             m.managerId = list[0] || '';
-            await orig.upsertMemberCloud.call(this, m);
+            if(!await orig.upsertMemberCloud.call(this, m,isRetry))return false;
             try {
                 const { error } = await this.supabase
                     .from('members')
@@ -6722,29 +7725,32 @@ window.attendanceApp = () => {
                 if (error) throw error;
 
                 // Persist full multi-manager list in system_config (`member_managers`) since `public.members` uses single `manager_id`
-                const { data: existingCfg } = await this.supabase
+                const { data: existingCfg,error:readError } = await this.supabase
                     .from('system_config')
                     .select('value')
                     .eq('key', 'member_managers')
                     .maybeSingle();
+                if(readError)throw readError;
                 const currentMap = (existingCfg?.value && typeof existingCfg.value === 'object') ? { ...existingCfg.value } : {};
                 currentMap[m.id] = list;
-                await this.supabase
-                    .from('system_config')
-                    .upsert({ key: 'member_managers', value: currentMap }, { onConflict: 'key' });
+                const {error:writeError}=await this.supabase.from('system_config').upsert({key:'member_managers',value:currentMap},{onConflict:'key'});
+                if(writeError)throw writeError;
                 this.members = this.members.map(item =>
                     item.id === m.id ? { ...item, managerIds: [...list], managerId: list[0] || '' } : item
                 );
             } catch (e) {
+                if(!isRetry)this.enqueueFailedWrite('member',{key:m.id,m});
                 logDebug('Manager IDs update failed:', e);
                 this.syncError = true;
+                return false;
             }
+            return true;
         };
 
-        app.upsertPunchCloud = async function (date, mId) {
+        app.upsertPunchCloud = async function (date, mId,isRetry=false) {
             const log = this.punchLogs[date]?.[mId];
             if (log && log.in_ip) log.work_mode = this.detectWorkMode(log.in_ip);
-            await orig.upsertPunchCloud.call(this, date, mId);
+            if(!await orig.upsertPunchCloud.call(this, date, mId,isRetry))return false;
             if (log) {
                 try {
                     const { error } = await this.supabase.from('punch_logs').update({
@@ -6755,9 +7761,12 @@ window.attendanceApp = () => {
                     if (error) throw error;
                 } catch (e) {
                     logDebug('Punch metadata sync failed:', e);
-                    this.syncError = true;
+                    if(!isRetry)this.enqueueFailedWrite('punch',{key:date+'_'+mId,date,mId});
+                    this.syncError=true;
+                    return false;
                 }
             }
+            return true;
         };
 
         app.markAttendance = function (id, s, dateKey = this.currentDate) {
@@ -6793,7 +7802,9 @@ window.attendanceApp = () => {
 
         app.approveLeave = function (reqId) {
             const req = this.leaveRequests.find(r => r.id === reqId);
-            if (req && this.isDateLocked(req.startDate)) return this.showNote('Cannot approve leave in a locked payroll month', 'error');
+            if (req && this.isRangeLocked(req.startDate, req.endDate || req.startDate)) {
+                return this.showNote('Cannot approve leave in a locked payroll month', 'error');
+            }
             orig.approveLeave.call(this, reqId);
             if (req) this.recordAuditLog('LEAVE_APPROVED', this.resolveMember(req.empId), 'leave_request', 'pending', `${req.type} (${req.startDate}..${req.endDate})`, req.startDate);
         };
@@ -7326,6 +8337,7 @@ window.attendanceApp = () => {
                     return true;
                 } catch (e) {
                     const reason = [e?.code, e?.message].filter(Boolean).join(': ') || 'Unknown error';
+                    if(['member_profiles','ctc_schedules'].includes(table))this.profileSaveFailed=true;
                     logDebug(`[HR Hub Supabase Error] ${table} (${mode}):`, reason, e);
                     this.syncError = true;
                     this.showNote(`Supabase save failed (${table}): ${reason}`, 'error');
@@ -7354,6 +8366,7 @@ window.attendanceApp = () => {
                     return true;
                 } catch (e) {
                     const reason = [e?.code, e?.message].filter(Boolean).join(': ') || 'Unknown error';
+                    if(['member_profiles','ctc_schedules'].includes(table))this.profileSaveFailed=true;
                     logDebug(`[HR Hub Supabase Error] ${table} (update):`, reason, e);
                     this.syncError = true;
                     this.showNote(`Supabase update failed (${table}): ${reason}`, 'error');
@@ -7710,6 +8723,7 @@ window.attendanceApp = () => {
             },
 
             async saveMemberProfile() {
+                this.profileSaveFailed=false;
                 const targetId = this.selectedProfileMemberId || this.userSession?.id;
                 if (!targetId) return;
                 const isHR = this.hasHRWriteAccess('members');
@@ -7741,7 +8755,7 @@ window.attendanceApp = () => {
                 this.memberProfiles = { ...this.memberProfiles, [targetId]: clean };
                 writeLocal('member_profiles', this.memberProfiles);
 
-                if (isHR && (Number(this.profileForm.baseSalary || 0) > 0 || Number(this.profileForm.basicPay || 0) > 0 || this.editingCtcScheduleId)) {
+                if (isHR && this.feature('compensation',true) && (Number(this.profileForm.baseSalary || 0) > 0 || Number(this.profileForm.basicPay || 0) > 0 || this.editingCtcScheduleId)) {
                     const savedSched = await this.saveCtcScheduleEntry(targetId, this.profileForm, {
                         editId: this.editingCtcScheduleId || ''
                     });
@@ -7770,7 +8784,12 @@ window.attendanceApp = () => {
                     });
                 }
 
-                this.showNote('Employee profile & effective-dated CTC saved', 'success');
+                if(this.profileSaveFailed){
+                    this.memberProfiles={...this.memberProfiles,[targetId]:prevProf};writeLocal('member_profiles',this.memberProfiles);
+                    this.showNote('Profile changes were not confirmed. Review your edits and retry.','error');return false;
+                }
+                this.editingOwn=false;
+                this.showNote('Employee profile & effective-dated CTC saved', 'success');return true;
             },
 
             async addJobHistoryEntry() {
@@ -8576,7 +9595,7 @@ window.attendanceApp = () => {
                 };
             },
 
-            async buildAndSavePayslip(m, startDate, endDate, rawData) {
+            calculatePayslip(m, startDate, endDate, rawData) {
                 const isINR = (rawData.currency || 'INR') === 'INR';
                 const round = (v) => isINR ? Math.round(Number(v || 0)) : Number(Number(v || 0).toFixed(2));
 
@@ -8650,7 +9669,11 @@ window.attendanceApp = () => {
                     generatedAt: new Date().toISOString()
                 };
 
-                await this.persistTable('payslips', {
+                return slip;
+            },
+            async buildAndSavePayslip(m,startDate,endDate,rawData) {
+                const slip=this.calculatePayslip(m,startDate,endDate,rawData);
+                const saved=await this.persistTable('payslips', {
                     id: slip.id, month: slip.month, start_date: slip.startDate, end_date: slip.endDate,
                     ctc_effective_from: slip.ctcEffectiveFrom || null, ctc_effective_to: slip.ctcEffectiveTo || null,
                     matched_slab_summary: slip.matchedSlabSummary || null,
@@ -8670,89 +9693,153 @@ window.attendanceApp = () => {
                     net_pay: slip.netPay, currency: slip.currency, status: 'published', generated_at: slip.generatedAt
                 });
 
-                return slip;
+                return saved?slip:null;
             },
 
-            async generatePayslipFromFeeder() {
-                if (!this.hasHRWriteAccess('summary') && !this.hasWriteAccess('master')) {
-                    return this.showNote('Payroll write access required', 'error');
-                }
-                const f = this.payslipFeeder;
-                const m = this.resolveMember(f.memberId);
-                if (!m) return this.showNote('Please select an employee in the data feeder', 'error');
-                if (!f.startDate || !f.endDate || f.endDate < f.startDate) {
-                    return this.showNote('Please select a valid From and To date range', 'error');
-                }
-                if (this.isRangeLocked(f.startDate, f.endDate)) {
-                    return this.showNote('Selected date range overlaps a locked payroll month. Unlock the month first to generate or edit payslips.', 'error');
-                }
-
-                const slip = await this.buildAndSavePayslip(m, f.startDate, f.endDate, f);
-                const keep = this.payslips.filter(p => p.id !== slip.id);
-                this.payslips = [slip, ...keep];
-                writeLocal('payslips', this.payslips);
-
-                await this.recordAuditLog(
-                    'PAYSLIP_GENERATED',
-                    m,
-                    'payslips',
-                    '',
-                    `${f.startDate} to ${f.endDate} · Net ${this.formatMoney(slip.netPay, slip.currency)}`,
-                    f.startDate
-                );
-                this.activePayslipModal = slip;
-                this.showNote(`Payslip generated for ${m.name} (${f.startDate} to ${f.endDate})`, 'success');
+            batchPayInputs(m,startDate,endDate){
+                const resolvedCtc = this.resolveCtcForDateRange(m.id, startDate, endDate) || this.memberProfiles[m.id] || {};
+                const currency = resolvedCtc.currency || 'INR';
+                const baseSalary = Number(resolvedCtc.baseSalary || 0);
+                const metrics = this.getDateRangeAttendanceMetrics(m.id, startDate, endDate, baseSalary, currency);
+                return {
+                    currency,
+                    effectiveFrom: resolvedCtc.effectiveFrom || startDate,
+                    effectiveTo: resolvedCtc.effectiveTo || '',
+                    matchedSlabSummary: resolvedCtc.matchedSlabSummary || '',
+                    baseSalary,
+                    basicPay: Number(resolvedCtc.basicPay || 0),
+                    hraPay: Number(resolvedCtc.hraPay || 0),
+                    specialAllowance: Number(resolvedCtc.specialAllowance || 0),
+                    otherAllowance: Number(resolvedCtc.otherAllowance || 0),
+                    employerContribution: Number(resolvedCtc.employerContribution || 0),
+                    pfDeduction: Number(resolvedCtc.pfDeduction || 0),
+                    esiDeduction: Number(resolvedCtc.esiDeduction || 0),
+                    ptDeduction: Number(resolvedCtc.ptDeduction || 0),
+                    tdsDeduction: Number(resolvedCtc.tdsDeduction || 0),
+                    otherDeduction: Number(resolvedCtc.otherDeduction || 0),
+                    ...metrics
+                };
             },
-
-            async generateBatchPayslipsForRange() {
-                if (!this.hasHRWriteAccess('summary') && !this.hasWriteAccess('master')) {
-                    return this.showNote('Payroll write access required', 'error');
+            payReview:null,payBusy:false,payWindowPending:false,
+            async selectPayWindow(){
+                if(!this.payrollAllowed||this.payWindowPending)return;
+                const f=this.payslipFeeder,start=f.startDate;
+                if(!start||!f.endDate||f.endDate<start)return;
+                if(this.scopeStartStr&&start<this.scopeStartStr){
+                    const prior=this.scopeStartStr,owner=this.sessionScope;
+                    this.payWindowPending=true;
+                    try{
+                        if(this._syncInFlight)await this._syncInFlight;
+                        if(owner!==this.sessionScope)return;
+                        this.scopeStartStr=start;
+                        await this.syncUserData(true);
+                        if(owner!==this.sessionScope||!this.coreReadOK){
+                            this.scopeStartStr=prior;return;
+                        }
+                    }finally{this.payWindowPending=false}
                 }
-                const { startDate, endDate } = this.payslipFeeder;
-                if (!startDate || !endDate || endDate < startDate) {
-                    return this.showNote('Please select a valid From and To date range', 'error');
+                this.syncFeederDateMetrics();
+            },
+            get payrollAllowed(){
+                return this.feature('runpay')&&!this.isImpersonating&&(this.hasHRWriteAccess('summary')||this.hasWriteAccess('master'));
+            },
+            get payRoster(){
+                if(!this.payrollAllowed)return [];
+                const {startDate,endDate}=this.payslipFeeder;
+                return this.members.filter(m=>(this.isSuperUser||m.dept===this.activeAuthSession?.dept)&&(!m.doe||m.doe>=startDate)&&(!m.doj||m.doj<=endDate));
+            },
+            get payIssue(){
+                const {startDate:a,endDate:b}=this.payslipFeeder;
+                if(!this.payrollAllowed)return 'Payroll access required.';
+                if(!a||!b||b<a||!isFinite(Date.parse(a))||!isFinite(Date.parse(b)))return 'Choose a valid date range.';
+                if(this.isRangeLocked(a,b))return 'This period includes a locked month.';
+                if(this.payWindowPending||this.fullSync)return 'Waiting for payroll data to refresh.';
+                if(this.payHistoryReadError)return 'Refresh payroll history before reviewing.';
+                if(this.payReadError||this.refreshFailed&&!this.coreReadOK)return 'Refresh payroll and attendance before reviewing.';
+                if(this.scopeStartStr&&a<this.scopeStartStr)return 'Load attendance for this period before reviewing.';
+                return '';
+            },
+            checkPay(m,a,b,input){
+                const slip=this.calculatePayslip(m,a,b,input),issues=[];
+                if(!(slip.baseSalary>0||slip.basicPay+slip.hraPay+slip.specialAllowance+slip.otherAllowance>0))issues.push('Salary missing');
+                const leaves=this.leaveRequests.filter(l=>this.isSameMemberRef(l.empId??l.emp_id,m)&&l.startDate<=b&&(l.endDate||l.startDate)>=a);
+                const waiting=leaves.filter(l=>l.status==='pending').length;
+                if(waiting)issues.push(waiting+' pending leave request'+(waiting===1?'':'s'));
+                const days=[];
+                const off=new Set(this.weekOffDays||[0,6]);
+                const holidays=new Set(this.holidayList.filter(h=>h.dept==='All'||h.dept===m.dept).map(h=>h.date));
+                const first=m.doj&&m.doj>a?m.doj:a,last=m.doe&&m.doe<b?m.doe:b;
+                for(let d=new Date(first+'T00:00Z'),end=Math.min(Date.parse(last)+86400000,Date.parse(this.initialToday));+d<end;d.setUTCDate(d.getUTCDate()+1)){
+                    const key=d.toISOString().slice(0,10),log=this.punchLogs[key]?.[m.id],code=this.attendanceData[key]?.[m.id];
+                    if(log?.in&&log?.out||this.isLiveLogForMember(m,log,key))continue;
+                    if(!log?.in&&!log?.out&&(this.punchOptional(m.id,key)||holidays.has(key)||off.has(d.getUTCDay())||
+                        ['w','fh','a','lop'].includes(code)||leaves.some(l=>l.status==='approved'&&['a','lop'].includes(l.type)&&l.startDate<=key&&(l.endDate||l.startDate)>=key)))continue;
+                    days.push(key);
                 }
-                if (this.isRangeLocked(startDate, endDate)) {
-                    return this.showNote('Selected date range overlaps a locked payroll month. Unlock the month first to batch generate payslips.', 'error');
+                if(days.length)issues.push(days.length+' incomplete '+(days.length===1?'day':'days')+' ('+days.slice(0,3).map(x=>x.slice(5)).join(', ')+(days.length>3?'…':'')+')');
+                const prev=new Date(Date.parse(a.slice(0,7)+'-01')-86400000).toISOString().slice(0,7);
+                const matches=this.payslips.filter(p=>p.memberId===m.id&&(p.month||p.startDate?.slice(0,7))===prev&&p.status==='published'&&p.currency===slip.currency);
+                const before=matches.length===1?matches[0]:null,fmt=n=>this.formatMoney(n,slip.currency);
+                const compare=get=>{
+                    const amount=get(slip),prior=before&&get(before),delta=prior==null?null:Number((amount-prior).toFixed(2));
+                    return {now:fmt(amount),prev:prior==null?'—':fmt(prior),change:delta==null?'—':(delta>0?'+':'')+fmt(delta)};
+                };
+                const comparisons=[compare(s=>s.baseSalary),compare(s=>s.totalDeductions??Number(s.taxDeduction||0)+Number(s.lopDeduction||0)),compare(s=>s.netPay)];
+                const existing=this.payslips.find(p=>p.id===slip.id);
+                return {id:m.id,slip,issues,comparisons,existing:!!existing,
+                    stamp:JSON.stringify([{...slip,generatedAt:null},issues,days,comparisons,existing?.generatedAt])};
+            },
+            prepareReview(mode){
+                const f=this.payslipFeeder,team=mode==='batch'?this.payRoster:this.payRoster.filter(m=>m.id===f.memberId);
+                const rows=team.map(m=>this.checkPay(m,f.startDate,f.endDate,mode==='batch'?this.batchPayInputs(m,f.startDate,f.endDate):{...f}));
+                return {mode,owner:this.sessionScope,start:f.startDate,end:f.endDate,rows,count:rows.length,roster:team.map(m=>m.id).sort().join('|'),failed:false};
+            },
+            startReview(mode){
+                if(this.payBusy)return;
+                if(this.payIssue)return this.showNote(this.payIssue,'error');
+                const review=this.prepareReview(mode);
+                if(!review.rows.length)return this.showNote(mode==='batch'?'No active employees in this period':'Select an eligible employee','error');
+                this.payReview=review;
+                requestAnimationFrame(()=>document.querySelector('.v6-review')?.focus());
+            },
+            generatePayslipFromFeeder(){this.startReview('single')},
+            generateBatchPayslipsForRange(){this.startReview('batch')},
+            async publishPayReview(){
+                const rev=this.payReview;
+                if(!rev||this.payBusy||rev.owner!==this.sessionScope||!this.feature('runpay',true)||!this.payrollAllowed)return;
+                if(this.payIssue)return this.showNote(this.payIssue,'error');
+                const fresh=this.prepareReview(rev.mode);
+                if(fresh.roster!==rev.roster||fresh.start!==rev.start||fresh.end!==rev.end||
+                    rev.rows.some(r=>fresh.rows.find(x=>r.id===x.id)?.stamp!==r.stamp)){
+                    this.payReview=null;
+                    return this.showNote('Payroll data changed. Review the current figures again.','error');
                 }
-
-                const activeMembers = this.filteredMembers.filter(m => !m.doe || m.doe >= startDate);
-                if (!activeMembers.length) return this.showNote('No active employees in selected filter', 'error');
-
-                const created = [];
-                for (const m of activeMembers) {
-                    const resolvedCtc = this.resolveCtcForDateRange(m.id, startDate, endDate) || this.memberProfiles[m.id] || {};
-                    const currency = resolvedCtc.currency || 'INR';
-                    const baseSalary = Number(resolvedCtc.baseSalary || 0);
-                    const metrics = this.getDateRangeAttendanceMetrics(m.id, startDate, endDate, baseSalary, currency);
-                    const slip = await this.buildAndSavePayslip(m, startDate, endDate, {
-                        currency,
-                        effectiveFrom: resolvedCtc.effectiveFrom || startDate,
-                        effectiveTo: resolvedCtc.effectiveTo || '',
-                        matchedSlabSummary: resolvedCtc.matchedSlabSummary || '',
-                        baseSalary,
-                        basicPay: Number(resolvedCtc.basicPay || 0),
-                        hraPay: Number(resolvedCtc.hraPay || 0),
-                        specialAllowance: Number(resolvedCtc.specialAllowance || 0),
-                        otherAllowance: Number(resolvedCtc.otherAllowance || 0),
-                        employerContribution: Number(resolvedCtc.employerContribution || 0),
-                        pfDeduction: Number(resolvedCtc.pfDeduction || 0),
-                        esiDeduction: Number(resolvedCtc.esiDeduction || 0),
-                        ptDeduction: Number(resolvedCtc.ptDeduction || 0),
-                        tdsDeduction: Number(resolvedCtc.tdsDeduction || 0),
-                        otherDeduction: Number(resolvedCtc.otherDeduction || 0),
-                        ...metrics
-                    });
-                    created.push(slip);
-                }
-
-                const createdIds = new Set(created.map(c => c.id));
-                const keep = this.payslips.filter(p => !createdIds.has(p.id));
-                this.payslips = [...created, ...keep];
-                writeLocal('payslips', this.payslips);
-
-                await this.recordAuditLog('PAYSLIPS_BATCH_GENERATED', { id: 'PAYROLL', name: `${startDate} to ${endDate}` }, 'payslips', '', `${created.length} slips published`, startDate);
-                this.showNote(`Generated ${created.length} payslip(s) for ${startDate} to ${endDate}`, 'success');
+                const batch=rev.mode==='batch',done=[],failed=[];
+                this.payBusy=true;
+                try{
+                    for(const row of rev.rows){
+                        if(rev.owner!==this.sessionScope||rev!==this.payReview)return;
+                        const m=this.payRoster.find(x=>x.id===row.id);
+                        if(!m||this.payIssue||!this.feature('runpay',true)){failed.push(row);continue}
+                        const input=batch?this.batchPayInputs(m,rev.start,rev.end):{...this.payslipFeeder};
+                        if(row.stamp!==this.checkPay(m,rev.start,rev.end,input).stamp){failed.push(row);continue}
+                        const slip=await this.buildAndSavePayslip(m,rev.start,rev.end,input);
+                        if(rev.owner!==this.sessionScope)return;
+                        if(!slip){failed.push(row);continue}
+                        done.push(slip);
+                        this.payslips=[slip,...this.payslips.filter(p=>p.id!==slip.id)];
+                        writeLocal('payslips',this.payslips);
+                    }
+                    this.payReview=failed.length?{...rev,rows:failed,failed:true}:null;
+                    if(done.length){
+                        const person=batch?{id:'PAYROLL',name:rev.start+' to '+rev.end}:this.resolveMember(done[0].memberId);
+                        await this.recordAuditLog(batch?'PAYSLIPS_BATCH_GENERATED':'PAYSLIP_GENERATED',person,'payslips','',
+                            batch?done.length+' slips published':rev.start+' to '+rev.end+' · Net '+this.formatMoney(done[0].netPay,done[0].currency),rev.start);
+                        if(!batch&&rev.owner===this.sessionScope)this.activePayslipModal=done[0];
+                    }
+                    if(failed.length)this.showNote((rev.count-failed.length)+' of '+rev.count+' confirmed. Retry the unconfirmed payslips.','error');
+                    else this.showNote(rev.count+' payslip'+(rev.count>1?'s':'')+' published','success');
+                }finally{this.payBusy=false}
             },
 
             get visiblePayslips() {
@@ -8765,45 +9852,185 @@ window.attendanceApp = () => {
                 );
             },
 
-            async submitShiftSwap() {
-                if (!this.userSession || this.isImpersonating) return;
-                const f = this.swapForm;
-                const target = this.resolveMember(f.targetId);
-                if (!target || !f.swapDate || !f.reason.trim()) return this.showNote('Select teammate, date, and reason', 'error');
-
-                const rec = {
-                    id: uid(),
-                    requesterId: this.userSession.id,
-                    requesterName: this.userSession.name,
-                    targetId: target.id,
-                    targetName: target.name,
-                    dept: this.userSession.dept || 'General',
-                    swapDate: f.swapDate,
-                    requesterShift: this.userSession.shift || 'Standard',
-                    targetShift: target.shift || 'Standard',
-                    reason: f.reason.trim(),
-                    status: 'pending',
-                    reviewedByName: '',
-                    reviewedAt: null,
-                    createdAt: new Date().toISOString()
-                };
-                this.shiftSwaps = [rec, ...this.shiftSwaps];
-                writeLocal('shift_swaps', this.shiftSwaps);
-
-                const saved = await this.persistTable('shift_swaps', {
-                    id: rec.id, requester_id: rec.requesterId, requester_name: rec.requesterName,
-                    target_id: rec.targetId, target_name: rec.targetName, dept: rec.dept,
-                    swap_date: rec.swapDate, requester_shift: rec.requesterShift, target_shift: rec.targetShift,
-                    reason: rec.reason, status: 'pending', created_at: rec.createdAt
-                }, 'insert');
-
-                this.swapForm = { targetId: '', swapDate: '', reason: '' };
-                if (saved) {
-                    if (this.webhookConfig?.enabled && this.webhookConfig?.notifyLeaves) {
-                        this.sendWebhookAlert('Shift Swap Request', `${rec.requesterName} requested to swap shifts with ${rec.targetName} on ${rec.swapDate}. Reason: ${rec.reason}`);
-                    }
-                    this.showNote('Shift swap request sent to teammate & manager', 'success');
+            hrEpoch:0,profileRead:'idle',hrReadError:false,payReadError:false,profileSaveFailed:false,
+            lastSyncAttempt:0,syncIssues:[],payHistoryReadError:false,
+            reportRefresh(){
+                if(this.refreshFailed){
+                    const first=this.syncIssues[0];
+                    const subject=first?(this.syncIssues.length===1?first.section:this.syncIssues.length+' sections'):'Workspace';
+                    return this.showNote(subject+' could not be refreshed. Open Sync status for details.','error');
                 }
+                if(this.pendingSyncQueue.length)return this.showNote('Data refreshed. Some changes are still waiting to sync.','error');
+                this.showNote('Workspace refreshed','success');
+            },
+            editingOwn:false,extendedFailed:false,coreReadOK:false,fullSync:false,refreshFailed:false,lastSync:0,
+            get sessionScope(){
+                return [this.isAdminAuthenticated?'admin':'user',this.activeAuthSession?.id||'',this.userSession?.id||'',this.isImpersonating?'preview':'live'].join('|');
+            },
+            get leaveImpact(){
+                const f=this.newLeave,m=this.userSession, blank={duplicate:false,count:0,balance:''};
+                if(!m||!f.startDate||!f.endDate||f.endDate<f.startDate)return blank;
+                const span=r=>{
+                    const timed=['h','loph','1p','2p','lop1','lop2'].includes(r.type);
+                    const day=r.startDate||r.start_date,last=r.endDate||r.end_date||day;
+                    const time=t=>String(t||'00:00').slice(0,5);
+                    const start=Date.parse(day+'T'+time(timed&&(r.startTime||r.start_time))+'Z');
+                    let end=Date.parse(last+'T'+time(timed&&(r.endTime||r.end_time))+'Z');
+                    if(!timed||end<=start)end+=86400000;
+                    return [start,end];
+                };
+                const [a,b]=span(f),seen=new Set();
+                const queued=this.pendingSyncQueue.filter(q=>q.kind==='leave').map(q=>q.payload?.req).filter(r=>r&&this.isSameMemberRef(r.empId??r.emp_id,m));
+                for(const r of [...this.getMyLeaveRequestsSorted(),...queued]){
+                    if(!['approved','pending'].includes(r.status))continue;
+                    const [c,d]=span(r);
+                    if(c===a&&d===b&&f.type===r.type)blank.duplicate=true;
+                    if(a<d&&c<b)seen.add(r.id||[c,d,r.type].join());
+                }
+                blank.count=seen.size;
+                const hrs=['1p','2p'].includes(f.type),met=this.individualStats?.metrics;
+                const balance=hrs?met?.prmAvailYTD:met?.remainingLeavesYTD;
+                const amount=hrs?Number(f.type[0]):this.getLeaveDurationDays();
+                if(f.type==='wfh'||f.type.startsWith('lop'))blank.balance='No paid leave used';
+                else if(balance!=null&&Number.isFinite(+balance))blank.balance='Estimated balance  '+balance+' → '+Number((balance-amount).toFixed(2))+(hrs?' hours':' days');
+                else blank.balance='Balance unavailable';
+                return blank;
+            },
+            swapSending:false, swapDraft:null, swapFailure:false,
+            async submitShiftSwap(){
+                if(this.swapSending||!this.userSession||this.isImpersonating)return;
+                const f=this.swapForm,m=this.userSession,target=this.resolveMember(f.targetId),owner=this.sessionScope;
+                if(!target||!f.swapDate||!f.reason.trim())return this.showNote('Select teammate, date, and reason','error');
+                const key=JSON.stringify([owner,target.id,f.swapDate,f.reason.trim()]);
+                const retry=this.swapDraft?.key===key;
+                const rec=retry?this.swapDraft.rec:{
+                    id:uid(),requesterId:m.id,requesterName:m.name,targetId:target.id,targetName:target.name,
+                    dept:m.dept||'General',swapDate:f.swapDate,requesterShift:m.shift||'Standard',targetShift:target.shift||'Standard',
+                    reason:f.reason.trim(),status:'pending',reviewedByName:'',reviewedAt:null,createdAt:new Date().toISOString()
+                };
+                this.swapDraft={key,rec};this.swapSending=true;
+                try{
+                    let found=this.shiftSwaps.find(x=>x.id===rec.id);
+                    if(!found&&retry){
+                        try{
+                            const {data}=await this.supabase.from('shift_swaps').select('*').eq('id',rec.id).maybeSingle();
+                            if(data&&data.requester_id===m.id)found={...rec,status:data.status,reviewedAt:data.reviewed_at,reviewedByName:data.reviewed_by_name};
+                        }catch{}
+                    }
+                    if(this.sessionScope!==owner)return;
+                    const ok=found||await this.persistTable('shift_swaps',{
+                        id:rec.id,requester_id:rec.requesterId,requester_name:rec.requesterName,
+                        target_id:rec.targetId,target_name:rec.targetName,dept:rec.dept,swap_date:rec.swapDate,
+                        requester_shift:rec.requesterShift,target_shift:rec.targetShift,reason:rec.reason,status:'pending',created_at:rec.createdAt
+                    },'insert');
+                    if(this.sessionScope!==owner)return;
+                    if(!ok){this.swapFailure=true;return this.showNote('Shift swap unconfirmed. Your details are ready to retry.','error')}
+                    this.shiftSwaps=[found||rec,...this.shiftSwaps.filter(r=>r.id!==rec.id)];
+                    writeLocal('shift_swaps',this.shiftSwaps);
+                    this.swapForm={targetId:'',swapDate:'',reason:''};this.swapDraft=null;this.swapFailure=false;
+                    if(!found&&this.webhookConfig?.enabled&&this.webhookConfig?.notifyLeaves)this.sendWebhookAlert('Shift Swap Request',rec.requesterName+' requested to swap shifts with '+rec.targetName+' on '+rec.swapDate+'. Reason: '+rec.reason);
+                    this.showNote('Shift swap request confirmed','success');
+                }finally{this.swapSending=false}
+            },
+
+            applyingBulk:false,ruleReadError:false,exemptPeriods:[],punchSaving:'',securitySaving:false,
+            punchOptional(id,date=this.initialToday){
+                return !!id && this.exemptPeriods.some(p=>p.id===id && p.start<=date&&(!p.end||date<p.end));
+            },
+            get noPunchToday(){
+                const date=this.getActiveShiftDate(),id=this.userSession?.id;
+                return !!id&&!this.punchLogs[date]?.[id]?.in&&this.punchOptional(id,date);
+            },
+            async toggleDailyPunch(id){
+                const member=this.resolveMember(id),today=this.initialToday;
+                if(this.ruleReadError)return this.showNote('Refresh your workspace before changing punch rules.','error');
+                if(!member||!this.hasWriteAccess('members')||!this.feature('exempt',true)||this.punchSaving||this.isImpersonating)return;
+                if(this.isManagerOrLead&&!this.isSuperUser&&member.dept!==this.activeAuthSession?.dept)return;
+                const on=this.punchOptional(id,today);
+                if(!window.confirm((on?'Require a daily punch for ':'Exempt from daily punch-in for ')+member.name+' from '+today+'? Existing punches will stay in place.'))return;
+                this.punchSaving=id;
+                try{
+                    const next=on?this.exemptPeriods.map(p=>p.id===id&&!p.end?{...p,end:today}:p).filter(p=>p.start!==p.end):[...this.exemptPeriods,{id,start:today,end:''}];
+                    if(!await this.upsertConfigCloud('punch_exempt_periods',next,true))return this.showNote('Could not save the punch rule. No change applied.','error');
+                    this.exemptPeriods=next;
+                    this.showNote(on?'Daily punch required':'Daily punch exemption saved');
+                    await this.recordAuditLog('DAILY_PUNCH_RULE',member,'daily_punch',on?'exempt':'required',on?'required':'exempt',today);
+                }finally{this.punchSaving=''}
+            },
+            // The original module keys still determine module grants and department boundaries.
+            // Extra v6 entries are restrictions for the section and its individual features.
+            permissionGroups:[
+                ['attendance','My attendance',[['breaks','Break log',true],['leave','Leave requests'],['swaps','Shift swaps']]],
+                ['personal','Production & company',[['entry','Production logs'],['policies','Company policies'],['company','Calendar and wishes'],['recognition','Team kudos']]],
+                ['services','Employee services',[['myprofile','My profile'],['documents','Documents'],['expenses','Expenses'],['performance','Performance'],['training','Training'],['assets','Equipment'],['engage','HR helpdesk'],['payslips','Personal payslips',true]]],
+                ['record','Team attendance',[['logedit','Attendance and time edits'],['bulk','Bulk changes'],['auditlog','Audit and verification'],['attExport','Attendance export',true]]],
+                ['approvals','Approvals',[['leaveApproval','Leave decisions'],['expenseApproval','Expense decisions'],['swapApproval','Shift decisions']]],
+                ['members','Employee directory',[['roster','Employee records'],['split','Split shifts'],['exempt','Daily punch exemptions'],['prodRule','Production requirements'],['identity','PIN and verification'],['checklists','Employee checklists'],['compensation','Compensation records']]],
+                ['prodreview','Production review',[['reviewWork','Review production logs'],['prodExport','Production export',true]]],
+                ['payroll','Payroll',[['runpay','Review and publish payslips'],['register','Payslip register'],['paylock','Month lock']]],
+                ['summary','Reports',[['reportExports','Report exports',true]]],
+                ['dashboard','Workforce analytics',[]],
+                ['hrsuite','HR administration',[['recruiting','Recruitment']]],
+                ['master','Settings',[['security','Person security'],['org','Departments'],['schedule','Shifts and holidays'],['celebrations','Celebration themes'],['comms','Communications and security'],['catalog','Production settings'],['audit','Audit history',true]]]
+            ],
+            permissionLevel(role,id,source=this.roleAccess){
+                const grants=source[role]||[], group=this.permissionGroups.find(g=>g[0]===id||g[2].some(f=>f[0]===id));
+                if(!group)return 0;
+                const key=group[0],legacy=['record','members','master','dashboard','summary','hrsuite'].includes(key);
+                const base=!Object.keys(source).length&&/manager|lead|admin|hr/i.test(role);
+                const cap=k=>grants.includes('v6:'+k+':off')?0:grants.includes('v6:'+k+':read')?1:2;
+                let level=legacy?(base||grants.includes(key+'_write')?2:grants.includes(key)?1:0):2;
+                if(key==='prodreview'&&!base&&!grants.some(g=>['record','members','master','summary','dashboard','superuser','prodreview'].includes(g)||g.endsWith('_write')))level=0;
+                if(key==='payroll'&&!base&&!grants.some(g=>['hrsuite_write','summary_write','master_write','superuser'].includes(g)))level=0;
+                if(key==='approvals'&&!base&&!grants.some(g=>['hrsuite_write','record_write','members_write','superuser'].includes(g)))level=0;
+                return Math.min(level,cap(key),cap(id),group[2].find(f=>f[0]===id)?.[2]?1:2);
+            },
+            feature(id,write=false){
+                if(this.isImpersonating&&write)return false;
+                if(this.isAdminAuthenticated)return true;
+                const actor=this.activeAuthSession;
+                if(!actor)return false;
+                return this.permissionLevel(actor.role,id)>=(write?2:1);
+            },
+            pageAllowed(key){
+                const item=({time:'attendance',annual:'attendance',requests:'leave',production:'entry',payrun:'runpay',kudos:'recognition',hire:'roster',prodreview:'reviewWork'})[key]||key;
+                if(key==='master'&&!this.permissionGroups.find(g=>g[0]==='master')[2].some(f=>this.feature(f[0])))return false;
+                if(['day','inbox'].includes(key))return true;
+                return this.feature(item,['kudos','hire','entry','leave'].includes(key));
+            },
+            accessSnapshot(){
+                if(Object.keys(this.roleAccess).length)return Object.fromEntries(Object.entries(this.roleAccess).map(([r,list])=>[r,[...list]]));
+                const defaults=['record','members','master','dashboard','summary','hrsuite'].flatMap(k=>[k,k+'_write']);
+                return Object.fromEntries([...new Set([...this.roles,...this.members.map(m=>m.role),this.activeAuthSession?.role].filter(Boolean))].map(r=>[r,/manager|lead|admin|hr/i.test(r)?[...defaults]:[]]));
+            },
+            async commitPermissions(role,values){
+                if(this.ruleReadError){this.showNote('Refresh your workspace before changing access.','error');return false}
+                if(!this.hasWriteAccess('master')||!this.feature('security',true)||this.securitySaving||!this.rankedRoles.includes(role))return false;
+                if(!this.isAdminAuthenticated&&role===this.activeAuthSession?.role){this.showNote('Use the master account to change your own settings permissions.','error');return false}
+                const next={...this.accessSnapshot(),[role]:[...new Set(values)]};
+                this.securitySaving=true;
+                try{
+                    const ok=await this.upsertConfigCloud('role_access',next,true);
+                    if(!ok){this.showNote('Unable to save permissions. Your edits are still open.','error');return false}
+                    this.roleAccess=next;
+                    this.showNote('Permissions saved for '+role);
+                    await this.recordAuditLog('ROLE_ACCESS_UPDATED',{id:role,name:role},'role_access','','Permissions updated',this.initialToday);
+                    return true;
+                }finally{this.securitySaving=false}
+            },
+            applyRuleRow(row){
+                if(row?.key==='punch_exempt_periods'&&Array.isArray(row.value))this.exemptPeriods=row.value;
+                if(row?.key==='role_access'&&row.value&&typeof row.value==='object'&&!Array.isArray(row.value))this.roleAccess=row.value;
+            },
+            async refreshAccessRules(batch=rcReadBatch(this)){
+                const owner=this.sessionScope;
+                try{
+                    const {data,error}=await batch.read('rules',()=>this.supabase.from('system_config').select('key,value').in('key',['role_access','punch_exempt_periods']));
+                    if(error||!Array.isArray(data))throw new Error('Access rules unavailable');
+                    if(owner!==this.sessionScope)return;
+                    for(const row of data)if(!this.securitySaving&&!this.punchSaving)this.applyRuleRow(row);
+                    this.ruleReadError=false;
+                }catch{if(batch.active())this.ruleReadError=true}
             },
 
             get pendingShiftSwaps() {
@@ -9099,16 +10326,17 @@ ${markup}
             },
 
             // ================= CLOUD SYNC FOR HR SUITE V2 =================
-            async syncHRSuiteV2() {
+            async syncHRSuiteV2(batch=rcReadBatch(this)) {
+                const owner=this.sessionScope,run=++this.hrEpoch;
                 const isPrivileged = this.hasHRHubAdminAccess() || this.hasWriteAccess('members') || this.hasWriteAccess('summary');
                 const myId = this.userSession?.id || '';
 
                 const pull = async (table, orderCol = null, scopeMode = null) => {
-                    try {
-                        if (!isPrivileged) {
-                            if (scopeMode === 'skip') return [];
-                            if (scopeMode && !myId) return [];
-                        }
+                    if (!isPrivileged) {
+                        if (scopeMode === 'skip') return [];
+                        if (scopeMode && !myId) return [];
+                    }
+                    const {data}=await batch.read(table,()=>{
                         let q = this.supabase.from(table).select('*');
                         if (!isPrivileged && scopeMode && myId) {
                             if (scopeMode === 'swap') {
@@ -9118,11 +10346,9 @@ ${markup}
                             }
                         }
                         if (orderCol) q = q.order(orderCol, { ascending: false }).limit(200);
-                        const { data, error } = await q;
-                        return error ? null : (data || []);
-                    } catch {
-                        return null;
-                    }
+                        return q;
+                    });
+                    return data;
                 };
 
                 const pullConfigFallback = async () => {
@@ -9165,6 +10391,13 @@ ${markup}
                     pull('shift_swaps', 'created_at', 'swap')
                 ]);
 
+                if(this.sessionScope!==owner||this.hrEpoch!==run)return;
+                this.profileRead=profs===null?'failed':profs.some(p=>p.member_id===myId)?'ready':'missing';
+                this.payReadError=[profs,ctcScheds,slips,exps].some(x=>x===null);
+                this.hrReadError=this.payReadError||[hist,goals,revs,assets,jobs,cands,trns,survs,resps,tix,swaps].some(x=>x===null);
+                if(myId&&this.profileRead==='missing'&&!cfgMap.hrv2_member_profiles?.[myId]){
+                    const next={...this.memberProfiles};delete next[myId];this.memberProfiles=next;writeLocal('member_profiles',next);
+                }
                 const applyList = (table, prop, dbRows, mapper, scopeFilter = null) => {
                     if (Array.isArray(dbRows) && dbRows.length > 0) {
                         this[prop] = dbRows.map(mapper);
@@ -9345,18 +10578,61 @@ ${markup}
                     status: s.status, reviewedByName: s.reviewed_by_name || ''
                 }), s => s.requesterId === myId || s.targetId === myId);
 
-                this.loadProfileForm(this.userSession?.id);
-                this.initPayslipFeeder(this.userSession?.id);
+                if(!this.editingOwn)this.loadProfileForm(this.userSession?.id);
+                if(this.view!=='hrsuite'||this.hrTab!=='payslips')this.initPayslipFeeder(this.userSession?.id);
                 if (!this.hasHRHubAdminAccess() && !this.hasWriteAccess('members') && this.hrTab === 'profile') this.hrTab = 'myprofile';
             }
         };
 
         Object.defineProperties(app, Object.getOwnPropertyDescriptors(suite));
 
-        // Chain syncUserData
+        // Join a refresh only when it belongs to this account.
         app.syncUserData = async function (silent = false) {
-            await prev.syncUserData.call(this, silent);
-            await this.syncHRSuiteV2();
+            const owner=this.sessionScope;
+            if(this._syncInFlight){
+                if(this._syncOwner===owner)return this._syncInFlight;
+                await this._syncInFlight;
+                if(this.sessionScope!==owner)return;
+                return this.syncUserData(silent);
+            }
+            const epoch=++this._syncEpoch, batch=rcReadBatch(this);
+            const account=this.isAdminAuthenticated?'admin':'user-'+(this.activeAuthSession?.id||'');
+            if(this._readAccount && this._readAccount!==account){
+                // A new login on a shared device cannot reuse the previous user's data.
+                this.lastSync=0;this.lastSyncAttempt=0;this.syncIssues=[];
+                this.attendanceData={};this.punchLogs={};this.ytdStats={};
+                this.leaveRequests=[];this.employeeDocuments=[];this.employeeChecklists={};
+                this.policyAcknowledgements=[];this.auditLogs=[];this.kudosFeed=[];
+                this.compOffRequests=[];this.productionLogs=[];this.memberProfiles={};
+                for(const property of ['ctcSchedules','jobHistory','performanceGoals','performanceReviews',
+                    'expenseClaims','companyAssets','jobOpenings','candidates','trainingAssignments',
+                    'pulseSurveys','pulseResponses','hrTickets','payslips','shiftSwaps'])this[property]=[];
+            }
+            this._readAccount=account;
+            this._syncOwner=owner;
+            this.fullSync=true;
+            this._syncInFlight=(async()=>{
+                try{
+                    await prev.syncUserData.call(this,silent,batch);
+                    if(!batch.active()||this._syncEpoch!==epoch)return;
+                    await this.syncHRSuiteV2(batch);
+                }catch(e){
+                    batch.flag('workspace',e);
+                    this.coreReadOK=false;
+                }finally{
+                    if(this._syncEpoch===epoch){
+                        this._syncInFlight=null;this.fullSync=false;
+                        if(batch.active()){
+                            this.syncIssues=batch.problems();
+                            this.refreshFailed=!this.coreReadOK||this.hrReadError||this.extendedFailed||this.syncIssues.length>0;
+                            this.lastSyncAttempt=Date.now();
+                            if(!this.refreshFailed)this.lastSync=this.lastSyncAttempt;
+                            if(!silent)this.reportRefresh();
+                        }
+                    }
+                }
+            })();
+            return this._syncInFlight;
         };
 
         // Extend Inbox alert badge count only for actionable items the user has permission to handle
@@ -9382,3 +10658,4 @@ ${markup}
         return app;
     };
 })();
+
