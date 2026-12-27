@@ -1930,3 +1930,373 @@ body .ra-search input:focus{border:none!important;box-shadow:none!important;outl
  .sv-files-head{gap:8px}
  .sv-file-fields input[type=date],.sv-swap-form input[type=date]{max-width:100%;width:100%}
 }
+
+/* ==========================================================================
+   WORKSPACE LAYOUT CONSISTENCY, CARD RESIZING & INTERNAL SCROLLING
+   (Scoped strictly to .ws-content & modals — right-side name menu untouched)
+   ========================================================================== */
+
+/* 1. Consistent Page Widths & Section Spacing */
+.ws-content .ws-wrap {
+  max-width: 1680px;
+  padding: 20px var(--gutter) 32px;
+}
+
+.ws-content .ws-day-width,
+.ws-content .ws-wrap:has(.ws-hr:not([style*="display: none"])),
+.ws-content .ws-wrap:has(.at-view),
+.ws-content .ws-wrap:has(.rc-break-view),
+.ws-content .ws-wrap:has(.rc-planner),
+.ws-content .ws-wrap:has(.ws-admin-landing:not([style*="display: none"])) {
+  max-width: 1460px;
+}
+
+.ws-content .ws-page-heading {
+  margin-bottom: 16px;
+}
+
+.ws-content .ws-page-heading .ws-tabs {
+  margin: 10px 0 0;
+}
+
+/* 2. Admin Landing — Symmetrical 3x2 Grid */
+.ws-content .ws-admin-landing {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.ws-content .ws-admin-landing .rc-card {
+  padding: 18px 20px;
+  min-height: 104px;
+  align-content: space-between;
+}
+
+.ws-content .ws-admin-landing b {
+  font-size: 28px;
+  line-height: 1.15;
+}
+
+@media (max-width: 900px) {
+  .ws-content .ws-admin-landing {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .ws-content .ws-admin-landing {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 3. My Day — Balanced Cards & Scrollable Recent Requests */
+.ws-content .ws-grid {
+  align-items: stretch;
+}
+
+.ws-content .ws-recent .ws-requests {
+  max-height: 270px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+
+.ws-content .ws-holiday-note {
+  max-height: 128px;
+  min-height: 92px;
+  margin-top: auto;
+}
+
+.ws-content .rc-shoutouts .rc-recognition {
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+/* 4. My Production History — Vertical Scroll + Sticky Header */
+.ws-content #log-history .overflow-x-auto {
+  max-height: min(460px, calc(100dvh - 340px));
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.ws-content #log-history thead {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+/* 5. Attendance Overview — Proportional Calendar & Equal Chart Heights */
+.ws-content .at-grid {
+  grid-auto-rows: minmax(52px, 72px);
+}
+
+.ws-content #attendance-charts > .rc-card > div:last-child {
+  height: 185px !important;
+  flex: none;
+}
+
+/* 6. Break Log — Scrollable Sessions & Equal Bottom Cards */
+.ws-content .rc-log-lines {
+  max-height: 340px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.ws-content .rc-log-bottom {
+  align-items: stretch;
+}
+
+.ws-content .rc-log-bottom > section {
+  display: flex;
+  flex-direction: column;
+}
+
+.ws-content .rc-log-bottom .rc-list {
+  flex: 1;
+  max-height: 310px;
+}
+
+/* 7. HR Hub — Uniform Padding & Scrollable Record Lists */
+.ws-content .ws-hr .rc-card {
+  padding: clamp(16px, 1.4vw, 22px);
+}
+
+.ws-content .ws-hr section > .space-y-2\.5,
+.ws-content .ws-hr section > .space-y-3 {
+  max-height: 380px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+
+.ws-content .ws-hr .overflow-x-auto:has(table.ws-payslips) {
+  max-height: min(480px, calc(100dvh - 300px));
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.ws-content .ws-hr table.ws-payslips thead {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+}
+
+.ws-content .ws-hr .flex.flex-wrap.gap-2:has(> span.rounded-xl) {
+  max-height: 160px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+
+/* 8. Team Overview (Dashboard) — Resize Oversized KPI & Health Cards */
+.ws-content [x-show*="view === 'dashboard'"] .exec-kpi-hero,
+.ws-content [x-show*="view === 'dashboard'"] .grid.xl\:grid-cols-4 > .rc-card {
+  min-height: 110px;
+  padding: 16px 18px;
+}
+
+.ws-content [x-show*="view === 'dashboard'"] .grid.xl\:grid-cols-4 h3.text-5xl {
+  font-size: 2rem;
+  line-height: 1.15;
+}
+
+.ws-content [x-show*="view === 'dashboard'"] .max-h-\[calc\(100dvh-340px\)\] {
+  max-height: min(400px, calc(100dvh - 340px));
+}
+
+.ws-content [x-show*="view === 'dashboard'"] .max-h-\[290px\] {
+  max-height: 235px;
+}
+
+.ws-content [x-show*="view === 'dashboard'"] .w-48.h-48 {
+  width: 156px;
+  height: 156px;
+  margin-block: 8px;
+}
+
+.ws-content [x-show*="view === 'dashboard'"] .w-48.h-48 .text-4xl {
+  font-size: 1.75rem;
+}
+
+/* 9. Team Attendance Log — Eliminate Double Vertical Scrollbar */
+.ws-content [x-show*="view === 'record'"] .max-h-\[calc\(100dvh-148px\)\] {
+  max-height: calc(100dvh - 250px);
+  min-height: 360px;
+}
+
+/* 10. Team Production Review — Uniform KPI Tiles & Viewport-Fit Table */
+.ws-content .ws-review-stats > .rc-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 76px;
+}
+
+.ws-content .ws-review-holder > .overflow-x-auto {
+  max-height: min(540px, calc(100dvh - 330px));
+}
+
+/* 11. Roster (Card, Table & Org Chart Views) */
+.ws-content [x-show*="view === 'members'"] article.rc-card {
+  padding: 15px;
+  gap: 12px;
+}
+
+.ws-content [x-show*="view === 'members'"] article.rc-card > div:last-child {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ws-content [x-show*="view === 'members'"] article.rc-card > div:last-child > button:first-child {
+  min-width: 120px;
+}
+
+.ws-content [x-show*="view === 'members'"] article.rc-card > div:last-child > button.w-9.h-9 {
+  width: 32px;
+  height: 32px;
+}
+
+.ws-content [x-show*="rosterView === 'table'"] {
+  max-height: calc(100dvh - 275px);
+  min-height: 340px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.ws-content [x-show*="rosterView === 'table'"] thead {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.ws-content [x-show*="rosterView === 'table'"] td:nth-child(6) > div {
+  flex-wrap: wrap;
+}
+
+.ws-content [x-show*="rosterView === 'org'"] > .grid {
+  max-height: calc(100dvh - 320px);
+  overflow-y: auto;
+  padding-right: 4px;
+  align-items: start;
+  scrollbar-width: thin;
+}
+
+.ws-content [x-show*="rosterView === 'org'"] .border-l-2.space-y-2 {
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+
+/* 12. Reports (Summary) — Compact Hero, Aligned Toolbar & Clean Table Scroll */
+.ws-content [x-show*="view === 'summary'"] > div:first-child {
+  padding: 16px 20px;
+}
+
+.ws-content [x-show*="view === 'summary'"] > div:first-child .grid > div {
+  padding: 8px 12px;
+}
+
+.ws-content [x-show*="view === 'summary'"] > div:first-child .text-2xl {
+  font-size: 1.25rem;
+  line-height: 1.2;
+}
+
+.ws-content [x-show*="view === 'summary'"] .rc-card.z-30 :is(button, input[type="text"], select) {
+  min-height: 40px;
+}
+
+.ws-content #summary-content > div:first-child {
+  padding: 14px 18px;
+}
+
+.ws-content #audit-table-scroll {
+  max-height: calc(100dvh - 340px);
+  min-height: 340px;
+}
+
+/* 13. Master Config — Multi-Column Departments, Balanced Tabs & Scroll Caps */
+.ws-content [x-show*="masterSection === 'org'"] .max-h-\[360px\] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: 8px;
+  max-height: 400px;
+}
+
+.ws-content [x-show*="masterSection === 'org'"] .max-h-\[360px\] > * {
+  margin-top: 0 !important;
+}
+
+.ws-content .v6-security {
+  align-items: stretch;
+}
+
+.ws-content .v6-roles .max-h-\[520px\] {
+  max-height: calc(100dvh - 360px);
+}
+
+.ws-content .v6-matrix {
+  max-height: calc(100dvh - 235px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.ws-content [x-show*="masterSection === 'schedule'"] > .grid,
+.ws-content [x-show*="masterSection === 'production'"] {
+  align-items: stretch;
+}
+
+.ws-content [x-show*="masterSection === 'schedule'"] > .grid > .rc-card,
+.ws-content [x-show*="masterSection === 'production'"] > .rc-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.ws-content [x-show*="masterSection === 'production'"] .max-h-72,
+.ws-content [x-show*="masterSection === 'production'"] .max-h-56 {
+  max-height: 260px;
+  flex: 1;
+}
+
+.ws-content .ct-plan {
+  max-height: 460px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.ws-content [x-show*="masterSection === 'audit'"] .max-h-\[420px\] {
+  max-height: clamp(340px, calc(100dvh - 300px), 560px);
+}
+
+.ws-content [x-show*="masterSection === 'audit'"] thead {
+  z-index: 10;
+}
+
+/* 14. Modals — Internal Scroll Caps so Actions & Forms Stay Accessible */
+[x-show="showNotifications"] [x-collapse] {
+  max-height: 260px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+[x-show="showDocModal"] .space-y-2:has(> h4) {
+  max-height: 240px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+
+[x-show="showChecklistModal"] .space-y-2 {
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+
+/* Print Safety: never clip payslips or audit reports */
+@media print {
+  .ws-content #audit-table-scroll,
+  [x-show="activePayslipModal"] > div:last-child {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+}
