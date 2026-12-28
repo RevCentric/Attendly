@@ -1,0 +1,22 @@
+{
+  "name": "RevCentric Solutions · Employee workspace",
+  "short_name": "RevCentric",
+  "lang": "en",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#0f4c81",
+  "background_color": "#eef2f7",
+  "icons": [
+    {
+      "src": "assets/icon-192.png",
+      "type": "image/png",
+      "sizes": "192x192"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "type": "image/png",
+      "sizes": "512x512"
+    }
+  ]
+}

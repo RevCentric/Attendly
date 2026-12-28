@@ -1,3 +1,4 @@
+/* RevCentric Workday | 1 of 4 | app.js */
 // A fresh batch belongs to one signed-in user. Only SELECT queries use this helper.
 // No raw server messages, request URLs or personal data are kept in the status panel.
 function rcReadBatch(model) {
@@ -1620,6 +1621,9 @@ get activeHolidayBgStyle() {
             }
 
             this.systemBroadcastChannel = this.supabase.channel('public-events')
+                .on('postgres_changes',{event:'*',schema:'public',table:'leave_requests'},()=>{
+                    if(this.feature('leaveApproval'))this.refreshLeaveInbox();
+                })
                 .on('postgres_changes', {event:'*',schema:'public',table:'system_config',filter:'key=in.(role_access,punch_exempt_periods)'}, change=>this.applyRuleRow(change.new))
                 .on('broadcast', { event: 'send_wish' }, (payload) => {
                     if (this.userSession && payload.payload.targetId === this.userSession.id) {
@@ -1930,9 +1934,22 @@ get activeHolidayBgStyle() {
         },
 
         async upsertConfigCloud(key, value, isRetry = false) {
+            const owner=this.sessionScope;
             try {
                 const { error } = await this.supabase.from('system_config').upsert({ key, value }, { onConflict: 'key' });
                 if (error) throw error;
+                const actions={
+                    'departments':'DEPARTMENTS_UPDATED','roles':'ROLES_UPDATED','role_hierarchy':'ROLE_RANK_UPDATED',
+                    'shifts':'SHIFTS_UPDATED','week_off_days':'WEEK_OFF_UPDATED','leave_expiry_mode':'LEAVE_RULE_UPDATED',
+                    'perm_expiry_mode':'PERMISSION_RULE_UPDATED','clients':'CLIENTS_UPDATED','workstreams':'WORKSTREAMS_UPDATED',
+                    'target_quotas':'QUOTAS_UPDATED','prod_exempt_emps':'PRODUCTION_EXEMPTIONS_UPDATED',
+                    'split_shift_emps':'SPLIT_SHIFT_UPDATED','active_broadcast':'BROADCAST_SENT','trusted_office_ips':'OFFICE_NETWORK_UPDATED',
+                    'webhook_config':'WEBHOOK_SETTINGS_UPDATED','policies_note':'POLICY_UPDATED','company_address':'COMPANY_ADDRESS_UPDATED'
+                };
+                const action=actions[key]||(!isRetry&&key==='role_access'?'ROLE_ACCESS_UPDATED':'');
+                if(owner===this.sessionScope&&action&&(this.isAdminAuthenticated||this.activeAuthSession)){
+                    await this.recordAuditLog(action,{id:'SYSTEM',name:key.replaceAll('_',' ')},key,'','Updated');
+                }
                 if (!isRetry) this.syncError = (this.pendingSyncQueue || []).length > 0;
                 return true;
             } catch (e) {
@@ -2272,7 +2289,7 @@ async fetchExceptionHistory() {
             this.isSyncing = true;
             try {
                 const mine=(!this.isAdminAuthenticated&&!this.isManagerOrLead)?this.userSession?.id:null;
-                const since=this.scopeStartStr;
+                const since=this.scopeStartStr,leaveEpoch=this.leaveEpoch;
                 const select=(table,dateColumn,memberScoped=false)=>batch.read(table,()=>{
                     let q=this.supabase.from(table).select('*');
                     if(dateColumn)q=q.gte(dateColumn,since);
@@ -2294,31 +2311,10 @@ async fetchExceptionHistory() {
                 ]);
                 if(!batch.active())return;
 
-                if (lData) {
-                    const memberNameMap = new Map();
-                    for (let i = 0; i < this.members.length; i++) {
-                        const m = this.members[i];
-                        memberNameMap.set(m.id, m.name);
-                        if (m.empId) memberNameMap.set(m.empId, m.name);
-                    }
-                    this.leaveRequests = lData.map(l => {
-                        const snap = parseLeaveSnapshot(l);
-                        return {
-                            id: l.id, empId: l.emp_id, type: l.type, startDate: l.start_date,
-                            endDate: l.end_date, startTime: l.start_time || '', endTime: l.end_time || '',
-                            reason: snap.cleanReason, status: l.status,
-                            ytdLeaveAvail: snap.ytdLeaveAvail,
-                            ytdPermAvail: snap.ytdPermAvail,
-                            requestedAt: l.requested_at || l.created_at || null,
-                            approvedAt: l.approved_at || l.reviewed_at || null,
-                            reviewedAt: l.reviewed_at || l.approved_at || null,
-                            reviewedByName: l.reviewed_by_name || '',
-                            reviewedByRole: l.reviewed_by_role || '',
-                            reviewedByEmpId: l.reviewed_by_emp_id || '',
-                            name: memberNameMap.get(l.emp_id) || ''
-                        };
-                    });
-                }
+                if (lData && leaveEpoch===this.leaveEpoch && !this.reviewingLeave.length) {
+                    this.leaveRequests=this.parseLeaveRows(lData);
+                    this.leaveReadIssue='';
+                }else if(lDataErr6)this.leaveReadIssue='Leave requests could not be loaded. Please refresh.';
 
                 if (hData) this.holidayList = hData;
 
@@ -2862,29 +2858,76 @@ async fetchExceptionHistory() {
             });
         },
 
+        // Leave has its own permission. Do not reuse generic HR/roster write access.
+        leaveOwner(ref) {
+            const norm=v=>String(v??'').trim().toUpperCase();
+            if(!norm(ref))return null;
+            const exact=this.members.filter(m=>norm(m.id)===norm(ref)||norm(m.empId)===norm(ref));
+            const candidates=exact.length ? exact : this.members.filter(m=>this.isSameMemberRef(ref,m));
+            return candidates.length===1?candidates[0]:null;
+        },
+        canReviewLeave(req,write=false) {
+            if(!req || this.isImpersonating || !this.feature('leaveApproval',write))return false;
+            if(write&&(this.ruleReadError||String(req.status).toLowerCase()!=='pending'))return false;
+            const person=this.leaveOwner(req.empId??req.emp_id),actor=this.activeAuthSession;
+            if(!person || (actor && (this.isSameMemberRef(person.id,actor)||this.isSameMemberRef(person.empId,actor))))return false;
+            if(this.isSuperUser)return true;
+            if(!actor?.role || !person.role)return false;
+            const norm=s=>String(s||'').trim().toLowerCase();
+            if(!norm(actor.dept)||norm(actor.dept)!==norm(person.dept))return false;
+            if(this.getRoleRank(actor.role)>this.getRoleRank(person.role))return false;
+            // A departmental Lead can review eligible staff even with another line manager.
+            if(/(^|[\s_-])lead$/i.test(actor.role.trim()))return true;
+            const assigned=this.normalizeManagerIds(person);
+            return !assigned.length || assigned.some(id=>this.isSameMemberRef(id,actor));
+        },
         get pendingLeaveRequests() {
-            const actor = this.activeAuthSession;
-            return this.leaveRequests.filter(r => {
-                if (r.status !== 'pending') return false;
-                if (this.isManagerOrLead && !this.isSuperUser) {
-                    const reqMember = this.resolveMember(r.empId);
-                    if (reqMember && reqMember.dept !== actor?.dept) return false;
-                }
-                return true;
+            if(!this.feature('leaveApproval')||this.isImpersonating)return [];
+            return this.leaveRequests.filter(r=>String(r.status).toLowerCase()==='pending'&&this.canReviewLeave(r));
+        },
+        reviewingLeave:[],leaveLoading:false,leaveReadIssue:'',leaveEpoch:0,
+        parseLeaveRows(rows) {
+            const names=new Map();
+            for(const m of this.members){
+                names.set(m.id,m.name);
+                if(m.empId)names.set(m.empId,m.name);
+            }
+            return rows.map(l=>{
+                const snap=parseLeaveSnapshot(l);
+                return {id:l.id,empId:l.emp_id,type:l.type,startDate:l.start_date,endDate:l.end_date||l.start_date,
+                    startTime:l.start_time||'',endTime:l.end_time||'',reason:snap.cleanReason,
+                    status:String(l.status||'').trim().toLowerCase(),rawStatus:l.status,
+                    ytdLeaveAvail:snap.ytdLeaveAvail,ytdPermAvail:snap.ytdPermAvail,
+                    requestedAt:l.requested_at||l.created_at||null,approvedAt:l.approved_at||l.reviewed_at||null,
+                    reviewedAt:l.reviewed_at||l.approved_at||null,reviewedByName:l.reviewed_by_name||'',
+                    reviewedByRole:l.reviewed_by_role||'',reviewedByEmpId:l.reviewed_by_emp_id||'',
+                    name:names.get(l.emp_id)||this.leaveOwner(l.emp_id)?.name||''};
             });
+        },
+        async refreshLeaveInbox() {
+            if(!this.feature('leaveApproval')||this.isImpersonating||this.leaveLoading||this.reviewingLeave.length||!this.supabase)return;
+            const owner=this.sessionScope;
+            if(this._syncInFlight)await this._syncInFlight;
+            if(this.sessionScope!==owner||this.reviewingLeave.length||this.leaveLoading||!this.feature('leaveApproval'))return;
+            this.leaveLoading=true;
+            const epoch=this.leaveEpoch;
+            try{
+                const {data,error}=await this.supabase.from('leave_requests').select('*').ilike('status','pending');
+                if(this.sessionScope!==owner||epoch!==this.leaveEpoch||!this.feature('leaveApproval'))return;
+                if(error||!Array.isArray(data))throw error||new Error();
+                const pending=this.parseLeaveRows(data).filter(r=>this.canReviewLeave(r));
+                const keep=this.leaveRequests.filter(r=>r.status!=='pending'||!this.canReviewLeave(r));
+                const ids=new Set(pending.map(r=>r.id));
+                this.leaveRequests=[...pending,...keep.filter(r=>!ids.has(r.id))];
+                this.leaveReadIssue='';
+            }catch{
+                if(this.sessionScope===owner)this.leaveReadIssue='Unable to refresh pending leave. Check access and try again.';
+            }finally{if(this.sessionScope===owner)this.leaveLoading=false}
         },
         get pendingLeaveCount() { return this.pendingLeaveRequests.length; },
 
         get reviewedLeaveRequests() {
-            if (!this.isManagerOrLead) return [];
-            const actor = this.activeAuthSession;
-            return this.leaveRequests
-                .filter(r => r.status !== 'pending' && (r.reviewedAt || r.approvedAt))
-                .filter(r => {
-                    if (this.isSuperUser) return true;
-                    const reqMember = this.resolveMember(r.empId);
-                    return !reqMember || reqMember.dept === actor?.dept;
-                })
+            return this.leaveRequests.filter(r=>r.status!=='pending'&&(r.reviewedAt||r.approvedAt)&&this.canReviewLeave(r))
                 .sort((a, b) => new Date(b.reviewedAt || b.approvedAt || 0) - new Date(a.reviewedAt || a.approvedAt || 0))
                 .slice(0, 8);
         },
@@ -3190,51 +3233,54 @@ if (duration <= 0 || duration > 720) {
             return { name: 'Authorized Approver', role: 'Approver', empId: '' };
         },
 
-        recordLeaveReview(req, status) {
-            const reviewer = this.getLeaveReviewerInfo();
-            const reviewedAt = getNow().toISOString();
-            req.status = status;
-            req.approvedAt = reviewedAt;
-            req.reviewedAt = reviewedAt;
-            req.reviewedByName = reviewer.name;
-            req.reviewedByRole = reviewer.role;
-            req.reviewedByEmpId = reviewer.empId;
-            this.upsertLeaveCloud(req);
-        },
-
-        approveLeave(reqId) {
-            if (!this.hasWriteAccess('record') && !this.hasWriteAccess('members')) {
-                return this.showNote("Read-only access: approval requires write permission", "error");
-            }
-            const req = this.leaveRequests.find(r => r.id === reqId);
-            if (!req) return;
-            this.recordLeaveReview(req, 'approved');
-
-            const targetMember = this.resolveMember(req.empId);
-            const targetId = targetMember ? targetMember.id : req.empId;
-
-            for (let d = new Date(req.startDate + 'T00:00:00Z'); d <= new Date(req.endDate + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1)) {
-                const dStr = d.toISOString().slice(0, 10);
-                if (!this.attendanceData[dStr]) this.attendanceData[dStr] = {};
-                this.attendanceData[dStr][targetId] = req.type;
-                this.upsertAttCloud(dStr, targetId, req.type);
-            }
-            this.attendanceData = { ...this.attendanceData };
-            invalidateMemo();
-            this.showNote(`Approved leave for ${req.name}`);
-        },
-
-        rejectLeave(reqId) {
-            if (!this.hasWriteAccess('record') && !this.hasWriteAccess('members')) {
-                return this.showNote("Read-only access: rejection requires write permission", "error");
-            }
-            const req = this.leaveRequests.find(r => r.id === reqId);
-            if (req) {
-                this.recordLeaveReview(req, 'rejected');
+        async decideLeave(reqId,status) {
+            if(!['approved','rejected'].includes(status)||this.reviewingLeave.includes(reqId))return;
+            const req=this.leaveRequests.find(r=>r.id===reqId);
+            if(!this.canReviewLeave(req,true))return this.showNote('This request is unavailable or read-only. Refresh the inbox.','error');
+            const target=this.leaveOwner(req.empId), end=req.endDate||req.startDate;
+            if(!req.startDate||end<req.startDate)return this.showNote('Invalid request dates.','error');
+            if(status==='approved'&&this.isRangeLocked(req.startDate,end))return this.showNote('Cannot approve leave in a locked payroll month','error');
+            const reviewer=this.getLeaveReviewerInfo(), at=getNow().toISOString(),owner=this.sessionScope;
+            const patch={status,approved_at:at,reviewed_at:at,reviewed_by_name:reviewer.name,reviewed_by_role:reviewer.role,reviewed_by_emp_id:reviewer.empId||null};
+            this.reviewingLeave.push(reqId);
+            this.leaveEpoch++;
+            try{
+                // A concurrent decision or a refused write must never result in attendance changes.
+                const {error,data}=await this.supabase.from('leave_requests').update(patch)
+                    .eq('id',reqId).eq('emp_id',req.empId).eq('status',req.rawStatus||req.status)
+                    .eq('start_date',req.startDate).eq('type',req.type).select('id,status');
+                if(owner!==this.sessionScope)return;
+                if(error||data?.length!==1||data[0].status!==status||String(data[0].id)!==String(reqId)){
+                    this.showNote('Decision not confirmed. Check the request and your access, then refresh.','error');
+                    return false;
+                }
+                this.leaveRequests=this.leaveRequests.map(r=>r.id!==reqId?r:{...r,status,rawStatus:status,approvedAt:at,reviewedAt:at,
+                    reviewedByName:reviewer.name,reviewedByRole:reviewer.role,reviewedByEmpId:reviewer.empId});
                 invalidateMemo();
-                this.showNote(`Rejected leave for ${req.name}`, "error");
+                const log=this.recordAuditLog('LEAVE_'+status.toUpperCase(),target,'leave_request','pending',req.type+' ('+req.startDate+' to '+end+')',req.startDate);
+                let synced=true;
+                if(status==='approved'){
+                    for(let d=new Date(req.startDate+'T00:00:00Z');d<=new Date(end+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+1)){
+                        if(owner!==this.sessionScope)return;
+                        const day=d.toISOString().slice(0,10);
+                        this.attendanceData[day]={...this.attendanceData[day],[target.id]:req.type};
+                        if(!await this.upsertAttCloud(day,target.id,req.type))synced=false;
+                    }
+                    if(owner!==this.sessionScope)return;
+                    this.attendanceData={...this.attendanceData};invalidateMemo();
+                }
+                const logged=await log;
+                if(owner===this.sessionScope)this.showNote('Leave '+status+' for '+target.name+(!synced?'. Attendance sync pending.':'')+(!logged?'. Audit save unconfirmed.':''),synced&&logged?'success':'error');
+                return true;
+            }catch{
+                if(owner===this.sessionScope)this.showNote('Could not confirm all changes. Refresh before trying again.','error');
+                return false;
+            }finally{
+                if(owner===this.sessionScope){this.leaveEpoch++;this.reviewingLeave=this.reviewingLeave.filter(id=>id!==reqId)}
             }
         },
+        approveLeave(id){return this.decideLeave(id,'approved')},
+        rejectLeave(id){return this.decideLeave(id,'rejected')},
 
         processAutoHolidays() {
             const bulkRecords = [];
@@ -3335,7 +3381,8 @@ if (duration <= 0 || duration > 720) {
             const h = { ...this.newHoliday, name: this.newHoliday.name.trim(), id: generateSecureId() };
             this.holidayList.push(h);
             this.holidayList = [...this.holidayList];
-            this.upsertHolidayCloud(h);
+            const owner=this.sessionScope;
+            this.upsertHolidayCloud(h).then(ok=>{if(ok&&owner===this.sessionScope)this.recordAuditLog('HOLIDAY_ADDED',h,'schedule','',h.date,h.date)});
             invalidateMemo();
             this.newHoliday = { name: '', date: '', dept: 'All' };
             this.showNote("Holiday Processed Successfully");
@@ -3359,7 +3406,8 @@ if (duration <= 0 || duration > 720) {
             if (!id || !name || !date) return this.showNote("Holiday name and date are required", "error");
             const updated = { id, name, date, dept };
             this.holidayList = this.holidayList.map(h => h.id === id ? updated : h);
-            await this.upsertHolidayCloud(updated);
+            if(!await this.upsertHolidayCloud(updated))return;
+            await this.recordAuditLog('HOLIDAY_UPDATED',updated,'schedule','',date,date);
             invalidateMemo();
             this.cancelEditHoliday();
             this.showNote("Holiday updated", "success");
@@ -3378,6 +3426,7 @@ if (duration <= 0 || duration > 720) {
                 this.syncError = true;
                 return this.showNote("Holiday delete failed to sync", "error");
             }
+            await this.recordAuditLog('HOLIDAY_REMOVED',holiday,'schedule',holiday.date,'',holiday.date);
             this.holidayList = this.holidayList.filter(h => h.id !== id);
             if (this.editingHolidayId === id) this.cancelEditHoliday();
             invalidateMemo();
@@ -4314,12 +4363,11 @@ if (duration <= 0 || duration > 720) {
 
         getVisibleRecordRows(logSearch = '', quickFilter = 'all', sortField = 'name', sortAsc = true) {
             const base = this.getBaseRecordRows(logSearch);
-            const list = quickFilter === 'all' ? base : base.filter(r => {
-                if (quickFilter === 'active') return r.isActiveDuty;
-                if (quickFilter === 'punchedout') return !!r.log?.out;
-                if (quickFilter === 'break') return r.onBreak;
-                return true;
-            });
+            const list = quickFilter === 'all' ? base : base.filter(r =>
+                (rcIncludes(quickFilter,'active') && r.isActiveDuty) ||
+                (rcIncludes(quickFilter,'punchedout') && !!r.log?.out) ||
+                (rcIncludes(quickFilter,'break') && r.onBreak)
+            );
 
             if (!sortField) return list;
 
@@ -4546,7 +4594,7 @@ if (duration <= 0 || duration > 720) {
                 scoped = activeOnly.filter(m => m.dept === actor?.dept);
             }
 
-            return (this.filterDept && this.isSuperUser) ? scoped.filter(m => m.dept === this.filterDept) : scoped;
+            return (this.filterDept && this.isSuperUser) ? scoped.filter(m => rcMatch(this.filterDept,m.dept)) : scoped;
         },
 
         get filteredMembers() {
@@ -4557,12 +4605,12 @@ if (duration <= 0 || duration > 720) {
                 this.isManagerOrLead, this.isSuperUser, actor?.dept
             ], () => {
                 return this.members.filter(m => {
-                    if (this.filterName && m.id !== this.filterName) return false;
+                    if (!rcMatch(this.filterName,m.id)) return false;
 
                     if (this.isManagerOrLead && !this.isSuperUser) {
                         if (m.dept !== actor?.dept) return false;
                     } else {
-                        if (this.filterDept && m.dept !== this.filterDept) return false;
+                        if (!rcMatch(this.filterDept,m.dept)) return false;
                     }
 
                     if (this.view === 'record') {
@@ -4581,15 +4629,13 @@ if (duration <= 0 || duration > 720) {
             });
         },
 
-        handleNameFilterChange() { if (this.filterName && this.isSuperUser) this.filterDept = this.members.find(m => m.id === this.filterName)?.dept; },
-
         markAttendance(id, s, dateKey = this.currentDate) {
             if (!this.hasWriteAccess('record')) return this.showNote("Read-only access for Log", "error");
             if (!this.attendanceData[dateKey]) this.attendanceData[dateKey] = {};
             this.attendanceData[dateKey][id] = s;
             this.attendanceData = { ...this.attendanceData };
             invalidateMemo();
-            this.upsertAttCloud(dateKey, id, s);
+            return this.upsertAttCloud(dateKey, id, s);
         },
 
         isMarked(id, s, dateKey = this.currentDate) { return this.attendanceData[dateKey]?.[id] === s; },
@@ -5254,7 +5300,10 @@ if (duration <= 0 || duration > 720) {
             this.members = [...this.members];
             invalidateMemo();
 
-            this.upsertMemberCloud(cleanMember);
+            const action=this.isEditing?'MEMBER_UPDATED':'MEMBER_ADDED', owner=this.sessionScope;
+            this.upsertMemberCloud(cleanMember).then(ok=>{
+                if(ok&&owner===this.sessionScope)this.recordAuditLog(action,cleanMember,'roster','','Saved');
+            });
             this.resetMemberForm();
             this.showNote("Personnel profile saved", "success");
         },
@@ -5800,10 +5849,10 @@ if (duration <= 0 || duration > 720) {
 
         async exportRosterExcel() {
             if (!this.hasWriteAccess('summary')) return this.showNote("Read-only access for Reports", "error");
-            if (!this.members || this.members.length === 0) return this.showNote("No personnel data", "error");
+            if (!this.filteredMembers.length) return this.showNote("No personnel match the filters", "error");
             if (!(await ensureXLSX())) return this.showNote("Failed to load Excel engine", "error");
 
-            const detailedRows = this.members.map(m => ({
+            const detailedRows = this.filteredMembers.map(m => ({
                 'Emp ID': m.empId,
                 'Full Name': m.name,
                 'Department': m.dept,
@@ -6113,6 +6162,7 @@ if (duration <= 0 || duration > 720) {
                     "success"
                 );
                 this.closePinResetModal();
+                await this.recordAuditLog(mode==='set'?'PIN_RESET':'AUTH_CLEARED',member,'authentication','','Updated');
             } catch (e) {
                 logDebug("Edge function reset-member-pin failed:", e);
                 this.showNote(e?.message || "Failed to update member PIN via Edge Function", "error");
@@ -6519,21 +6569,24 @@ if (duration <= 0 || duration > 720) {
                 });
             },
 
+            get productionPeople(){
+                return this.members.filter(m=>this.isSuperUser?rcMatch(this.prodReviewDept,m.dept):m.dept===this.activeAuthSession?.dept);
+            },
             get filteredTeamProductionLogs() {
                 const start = this.prodRangeStart || '';
                 const end = this.prodRangeEnd || '';
                 const statusFilter = this.prodReviewFilter || 'all';
-                const deptFilter = String(this.prodReviewDept || '').trim();
-                const memberFilter = String(this.prodReviewMember || '').trim();
+                const deptFilter = this.isSuperUser ? this.prodReviewDept : '';
+                const memberFilter = this.prodReviewMember;
                 const q = String(this.prodReviewSearch || '').trim().toLowerCase();
                 return (this.teamProductionLogs || []).filter(p => {
                     const d = String(p.workDate || '');
                     if (start && d < start) return false;
                     if (end && d > end) return false;
-                    if (deptFilter && String(p.dept || '') !== deptFilter) return false;
-                    if (memberFilter && (p.memberId || p.member_id) !== memberFilter) return false;
+                    if (!rcMatch(deptFilter,p.dept)) return false;
+                    if (!rcMatch(memberFilter,p.memberId||p.member_id)) return false;
                     const st = String(p.status || 'pending').toLowerCase();
-                    if (statusFilter !== 'all' && st !== statusFilter) return false;
+                    if (!rcMatch(statusFilter,st)) return false;
                     if (q) {
                         const hay = [p.memberName, p.empId, p.client, p.workstream, p.notes, p.managerRemark, p.dept]
                             .map(v => String(v || '').toLowerCase())
@@ -6640,7 +6693,8 @@ if (duration <= 0 || duration > 720) {
                 if (!this.isAdminAuthenticated && !this.isManagerOrLead) {
                     return this.showNote('Manager permission required', 'error');
                 }
-                const ids = Array.isArray(this.prodSelectedIds) ? [...this.prodSelectedIds] : [];
+                const visible=new Set(this.filteredTeamProductionLogs.map(p=>p.id));
+                const ids = this.prodSelectedIds.filter(id=>visible.has(id));
                 if (!ids.length) {
                     return this.showNote('Select at least one production log', 'error');
                 }
@@ -6667,6 +6721,7 @@ if (duration <= 0 || duration > 720) {
                         .update(patch)
                         .in('id', ids);
                     if (error) throw error;
+                    await this.recordAuditLog('PRODUCTION_BULK_REVIEW',{id:'PRODUCTION',name:ids.length+' production logs'},'status','',status);
                     this.prodSelectedIds = [];
                     this.syncError = false;
                     this.showNote(`Bulk ${status} applied to ${ids.length} log(s)`, 'success');
@@ -6702,6 +6757,8 @@ if (duration <= 0 || duration > 720) {
                         })
                         .eq('id', logId);
                     if (error) throw error;
+                    const row=this.productionLogs.find(p=>p.id===logId);
+                    await this.recordAuditLog('PRODUCTION_REVIEW',{id:row?.memberId||logId,name:row?.memberName||'Production log'},'status','',status,row?.workDate);
                     this.showNote(`Production log ${status}`, 'success');
                 } catch (e) {
                     logDebug('reviewProductionLog error:', e?.message);
@@ -6926,7 +6983,7 @@ if (duration <= 0 || duration > 720) {
                 this.lockedMonths = exists
                     ? this.lockedMonths.filter(m => m !== targetYM)
                     : [...this.lockedMonths, targetYM].sort();
-                await this.upsertConfigCloud('locked_months', this.lockedMonths);
+                if(!await this.upsertConfigCloud('locked_months',this.lockedMonths))return;
                 await this.recordAuditLog(
                     exists ? 'PAYROLL_UNLOCK' : 'PAYROLL_LOCK',
                     { id: 'SYSTEM', name: `Month ${targetYM}` },
@@ -6979,38 +7036,110 @@ if (duration <= 0 || duration > 720) {
             },
 
             // ================= 4. IMMUTABLE ADMIN AUDIT TRAIL =================
-            async recordAuditLog(action, targetMember, fieldChanged, oldVal, newVal, logDate = '') {
-                const actor = this.getLeaveReviewerInfo();
-                const entry = {
-                    id: genId(),
-                    actor_id: actor.empId || this.activeAuthSession?.id || 'ADMIN',
-                    actor_name: actor.name,
-                    actor_role: actor.role,
-                    target_member_id: targetMember?.id || '',
-                    target_name: targetMember?.name || '',
-                    action,
-                    field_changed: fieldChanged || '',
-                    old_value: String(oldVal ?? ''),
-                    new_value: String(newVal ?? ''),
-                    log_date: logDate || this.currentDate || this.initialToday,
-                    created_at: new Date().toISOString()
+            auditBusy:false,auditReadIssue:'',auditFailures:[],auditActions:'',auditActors:'',auditVersion:0,auditReadToken:0,
+            resetAuditState(keepFailures=false){
+                this.auditVersion++;this.auditReadToken++;this.auditBusy=false;
+                this.auditLogs=[];this.auditReadIssue='';if(!keepFailures)this.auditFailures=[];
+                this.auditActions='';this.auditActors='';this.auditSearch='';
+            },
+            get mayReadAudit(){return !this.isImpersonating&&this.feature('audit')},
+            auditMessage(error){
+                const code=String(error?.code||'');
+                const reason=({
+                    '42501':'Access denied. Check database permissions for audit_logs.',
+                    'PGRST205':'The audit_logs table is unavailable.',
+                    '42P01':'The audit_logs table is unavailable.',
+                    'PGRST204':'The audit_logs columns do not match this app.',
+                    '42703':'The audit_logs columns do not match this app.',
+                    '22P02':'An audit field has the wrong database type.',
+                    '23502':'A required audit field is missing.',
+                    '23503':'An audit reference was rejected.',
+                    '23505':'An entry already exists. Refresh to verify it.'
+                })[code]||'Check the connection and audit table settings.';
+                return reason+(/^(?:[0-9A-Z]{5}|PGRST\d+)$/.test(code)?' ('+code+')':'');
+            },
+            async refreshAudit(batch=rcReadBatch(this)){
+                if(!this.mayReadAudit){this.resetAuditState(true);return true}
+                const token=++this.auditReadToken,version=this.auditVersion;
+                this.auditBusy=true;
+                try{
+                    const {data,error}=await batch.read('audit_logs',()=>this.supabase.from('audit_logs').select('*').order('created_at',{ascending:false}).limit(200));
+                    if(!batch.active()||token!==this.auditReadToken||!this.mayReadAudit)return false;
+                    if(error||!Array.isArray(data)){
+                        this.auditReadIssue='Unable to load audit history. '+this.auditMessage(error);
+                        return false;
+                    }
+                    // A slower list response must not overwrite a newer confirmed insert.
+                    if(version!==this.auditVersion)return this.refreshAudit(batch);
+                    this.auditReadIssue=!data.length&&this.auditLogs.length?'Previously saved entries are no longer visible. Check audit read permissions.':'';
+                    this.auditLogs=data;
+                    const ids=new Set(data.map(row=>String(row.id)));
+                    this.auditFailures=this.auditFailures.filter(f=>!ids.has(String(f.entry.id)));
+                    return true;
+                }finally{if(token===this.auditReadToken)this.auditBusy=false}
+            },
+            async recordAuditLog(action,targetMember,fieldChanged,oldVal,newVal,logDate=''){
+                if(this.isImpersonating||(!this.activeAuthSession&&!this.isAdminAuthenticated))return false;
+                const actor=this.getLeaveReviewerInfo();
+                let day=logDate||this.currentDate||this.initialToday;
+                if(/^\d{4}-\d{2}$/.test(day))day+='-01';
+                const entry={
+                    id:genId(),actor_id:actor.empId||this.activeAuthSession?.id||'ADMIN',
+                    actor_name:actor.name,actor_role:actor.role,target_member_id:targetMember?.id||'',
+                    target_name:targetMember?.name||'',action,field_changed:fieldChanged||'',
+                    old_value:String(oldVal??''),new_value:String(newVal??''),log_date:day,
+                    created_at:new Date().toISOString()
                 };
-                this.auditLogs = [entry, ...this.auditLogs].slice(0, 300);
-                try {
-                    const { error } = await this.supabase.from('audit_logs').insert(entry);
-                    if (error) throw error;
-                } catch (e) {
-                    logDebug('audit_logs insert failed:', e?.message);
+                return this.writeAuditEntry(entry);
+            },
+            async writeAuditEntry(entry){
+                const owner=this.sessionScope;
+                try{
+                    let {error}=await this.supabase.from('audit_logs').insert(entry);
+                    // Some deployments use an identity column instead of app-generated IDs.
+                    const identity=error?.code==='428C9'||(error?.code==='22P02'&&/integer|bigint/i.test(error.message||'')&&String(error.message).includes(entry.id));
+                    if(identity){
+                        const {id,...row}=entry;
+                        const response=await this.supabase.from('audit_logs').insert(row);
+                        error=response.error;
+                    }
+                    if(error)throw error;
+                    if(this.sessionScope!==owner)return true;
+                    this.auditFailures=this.auditFailures.filter(f=>f.entry.id!==entry.id);
+                    if(this.mayReadAudit){
+                        this.auditVersion++;
+                        if(identity)await this.refreshAudit();
+                        else this.auditLogs=[entry,...this.auditLogs.filter(a=>a.id!==entry.id)].slice(0,200);
+                    }
+                    return true;
+                }catch(err){
+                    if(this.sessionScope!==owner)return false;
+                    const message=this.auditMessage(err);
+                    this.auditFailures=[...this.auditFailures.filter(f=>f.entry.id!==entry.id),{entry,message}];
+                    this.showNote('Audit save unconfirmed. '+message,'error');
+                    return false;
                 }
             },
-
-            get filteredAuditLogs() {
-                const q = (this.auditSearch || '').trim().toLowerCase();
-                if (!q) return this.auditLogs;
-                return this.auditLogs.filter(a =>
-                    [a.actor_name, a.target_name, a.action, a.field_changed, a.old_value, a.new_value, a.log_date]
-                        .some(v => String(v || '').toLowerCase().includes(q))
-                );
+            auditRetrying:false,
+            async retryAudit(){
+                if(this.auditRetrying||this.isImpersonating||(!this.activeAuthSession&&!this.isAdminAuthenticated))return;
+                const owner=this.sessionScope;
+                this.auditRetrying=true;
+                try{
+                    if(this.mayReadAudit)await this.refreshAudit();
+                    for(const f of [...this.auditFailures]){
+                        if(owner!==this.sessionScope||this.isImpersonating)return;
+                        if(!await this.writeAuditEntry(f.entry))break;
+                    }
+                    if(this.sessionScope===owner&&!this.auditFailures.length)this.showNote('Audit changes saved','success',2000);
+                }finally{this.auditRetrying=false}
+            },
+            get filteredAuditLogs(){
+                if(!this.mayReadAudit)return [];
+                const q=this.auditSearch.trim().toLowerCase();
+                return this.auditLogs.filter(a=>rcMatch(this.auditActions,a.action)&&rcMatch(this.auditActors,a.actor_name)&&
+                    (!q||[a.actor_name,a.actor_role,a.target_name,a.action,a.field_changed,a.old_value,a.new_value,a.log_date]
+                        .some(v=>String(v??'').toLowerCase().includes(q))));
             },
 
             // ================= 5. VISUAL DAILY TIMELINE BAR =================
@@ -7052,15 +7181,13 @@ if (duration <= 0 || duration > 720) {
             // ================= 6. LEAVE CONFLICT / OVERLAP WARNINGS =================
             getLeaveOverlaps(req) {
                 if (!req) return [];
-                const reqMember = this.resolveMember(req.empId);
-                const dept = reqMember?.dept;
-                return this.leaveRequests.filter(other => {
-                    if (other.id === req.id || other.status !== 'approved') return false;
-                    if (other.empId === req.empId) return false;
-                    const om = this.resolveMember(other.empId);
-                    if (dept && om?.dept && om.dept !== dept) return false;
-                    return other.startDate <= req.endDate && other.endDate >= req.startDate;
-                }).map(o => o.name || this.resolveMember(o.empId)?.name || o.empId);
+                const member=this.leaveOwner(req.empId), dept=String(member?.dept||'').trim().toLowerCase();
+                if(!dept||!this.canReviewLeave(req))return [];
+                return this.leaveRequests.flatMap(other=>{
+                    if(other.id===req.id||other.status!=='approved'||other.startDate>req.endDate||other.endDate<req.startDate)return [];
+                    const person=this.leaveOwner(other.empId);
+                    return person&&person.id!==member.id&&String(person.dept||'').trim().toLowerCase()===dept?[person.name]:[];
+                });
             },
 
             // ================= 7. PUNCH CORRECTION / REGULARIZATION =================
@@ -7608,7 +7735,7 @@ if (duration <= 0 || duration > 720) {
                 // The removed correction form has no refresh dependency. Only pay
                 // reviewers need the historical approved hours for pay calculations.
                 const [audits,comps,docs,checks,kudos,acks]=await Promise.all([
-                    safeFetch('audit_logs','created_at',this.feature('audit')),
+                    this.refreshAudit(batch),
                     safeFetch('comp_off_requests','requested_at',this.payrollAllowed),
                     safeFetch('employee_documents','created_at',this.feature('documents')),
                     safeFetch('employee_checklists',null,this.feature('checklists')),
@@ -7617,7 +7744,7 @@ if (duration <= 0 || duration > 720) {
                 ]);
                 if(!batch.active())return;
                 if(!this.isImpersonating)this.payHistoryReadError=comps===null;
-                if(audits)this.auditLogs=audits;
+                if(!audits&&this.mayReadAudit)this.extendedFailed=true;
 
                 if(comps&&!this.isImpersonating)this.compOffRequests = comps.map(r => ({
                     id: r.id, memberId: r.member_id, empId: r.emp_id, memberName: r.member_name,
@@ -7781,12 +7908,13 @@ if (duration <= 0 || duration > 720) {
             return true;
         };
 
-        app.markAttendance = function (id, s, dateKey = this.currentDate) {
+        app.markAttendance = async function (id, s, dateKey = this.currentDate) {
             if (this.isDateLocked(dateKey)) return this.showNote(`Month ${String(dateKey).slice(0, 7)} is locked for payroll`, 'error');
             const prev = this.attendanceData[dateKey]?.[id] || '';
-            orig.markAttendance.call(this, id, s, dateKey);
-            if (prev !== s) {
-                this.recordAuditLog('ATTENDANCE_EDIT', this.resolveMember(id), 'status', prev || 'none', s || 'cleared', dateKey);
+            const owner=this.sessionScope;
+            const ok=await orig.markAttendance.call(this, id, s, dateKey);
+            if (ok===true && owner===this.sessionScope && prev !== s) {
+                await this.recordAuditLog('ATTENDANCE_EDIT', this.resolveMember(id), 'status', prev || 'none', s || 'cleared', dateKey);
             }
         };
 
@@ -7812,21 +7940,6 @@ if (duration <= 0 || duration > 720) {
             return orig.adminToggleBreak.call(this, mId, dateKey);
         };
 
-        app.approveLeave = function (reqId) {
-            const req = this.leaveRequests.find(r => r.id === reqId);
-            if (req && this.isRangeLocked(req.startDate, req.endDate || req.startDate)) {
-                return this.showNote('Cannot approve leave in a locked payroll month', 'error');
-            }
-            orig.approveLeave.call(this, reqId);
-            if (req) this.recordAuditLog('LEAVE_APPROVED', this.resolveMember(req.empId), 'leave_request', 'pending', `${req.type} (${req.startDate}..${req.endDate})`, req.startDate);
-        };
-
-        app.rejectLeave = function (reqId) {
-            const req = this.leaveRequests.find(r => r.id === reqId);
-            orig.rejectLeave.call(this, reqId);
-            if (req) this.recordAuditLog('LEAVE_REJECTED', this.resolveMember(req.empId), 'leave_request', 'pending', 'rejected', req.startDate);
-        };
-
         app.submitLeave = function () {
             const beforeLen = this.leaveRequests.length;
             orig.submitLeave.call(this);
@@ -7834,12 +7947,6 @@ if (duration <= 0 || duration > 720) {
                 const req = this.leaveRequests[0];
                 this.sendWebhookAlert('New Time-Off Request', `${req.name} requested ${req.type.toUpperCase()} (${req.startDate} to ${req.endDate}). Reason: ${req.reason}`);
             }
-        };
-
-        app.resetUserPin = async function (id) {
-            const m = this.resolveMember(id);
-            await orig.resetUserPin.call(this, id);
-            if (m) this.recordAuditLog('PIN_RESET', m, 'pin', 'set', 'reset');
         };
 
         app.handleBreakUnlock = async function () {
@@ -7891,7 +7998,7 @@ if (duration <= 0 || duration > 720) {
             orig.savePoliciesNote.call(this);
             this.policyVersion = 'v_' + Date.now();
             this.upsertConfigCloud('policy_version', this.policyVersion);
-            this.recordAuditLog('POLICY_UPDATED', { id: 'ALL', name: 'Company Policies' }, 'policies_note', '', this.policyVersion);
+
         };
 
         app.openNewMemberForm = function () {
@@ -7905,16 +8012,6 @@ if (duration <= 0 || duration > 720) {
             this.newMember.managerIds = [];
             this.newMember.managerId = '';
         };
-
-        Object.defineProperty(app, 'pendingLeaveRequests', {
-            configurable: true,
-            get() {
-                return this.leaveRequests.filter(r => {
-                    if (r.status !== 'pending') return false;
-                    return this.canReviewMemberRequest(this.resolveMember(r.empId));
-                });
-            }
-        });
 
         return app;
     };
@@ -9043,7 +9140,7 @@ if (duration <= 0 || duration > 720) {
                 writeLocal('expense_claims', this.expenseClaims);
 
                 const saved = await this.updateTable('expense_claims', id, { status: newStatus, reviewed_by_name: reviewer, reviewed_at: now });
-                await this.recordAuditLog(`EXPENSE_${newStatus.toUpperCase()}`, { id: claim.memberId, name: claim.memberName }, 'expense_claims', 'pending', `${newStatus} (${claim.currency} ${claim.amount})`, claim.expenseDate);
+                if(saved)await this.recordAuditLog(`EXPENSE_${newStatus.toUpperCase()}`, { id: claim.memberId, name: claim.memberName }, 'expense_claims', 'pending', `${newStatus} (${claim.currency} ${claim.amount})`, claim.expenseDate);
                 if (saved) this.showNote(`Expense ${newStatus} for ${claim.memberName}`, newStatus === 'approved' ? 'success' : 'error');
             },
 
@@ -9986,7 +10083,9 @@ if (duration <= 0 || duration > 720) {
                 ['master','Settings',[['security','Person security'],['org','Departments'],['schedule','Shifts and holidays'],['celebrations','Celebration themes'],['comms','Communications and security'],['catalog','Production settings'],['audit','Audit history',true]]]
             ],
             permissionLevel(role,id,source=this.roleAccess){
-                const grants=source[role]||[], group=this.permissionGroups.find(g=>g[0]===id||g[2].some(f=>f[0]===id));
+                const matchingRoles=Object.keys(source).filter(r=>r.trim().toLowerCase()===String(role||'').trim().toLowerCase());
+                const fallback=['approvals','leaveApproval'].includes(id)&&matchingRoles.length===1?source[matchingRoles[0]]:[];
+                const grants=source[role]||fallback, group=this.permissionGroups.find(g=>g[0]===id||g[2].some(f=>f[0]===id));
                 if(!group)return 0;
                 const key=group[0],legacy=['record','members','master','dashboard','summary','hrsuite'].includes(key);
                 const base=!Object.keys(source).length&&/manager|lead|admin|hr/i.test(role);
@@ -9994,7 +10093,11 @@ if (duration <= 0 || duration > 720) {
                 let level=legacy?(base||grants.includes(key+'_write')?2:grants.includes(key)?1:0):2;
                 if(key==='prodreview'&&!base&&!grants.some(g=>['record','members','master','summary','dashboard','superuser','prodreview'].includes(g)||g.endsWith('_write')))level=0;
                 if(key==='payroll'&&!base&&!grants.some(g=>['hrsuite_write','summary_write','master_write','superuser'].includes(g)))level=0;
-                if(key==='approvals'&&!base&&!grants.some(g=>['hrsuite_write','record_write','members_write','superuser'].includes(g)))level=0;
+                if(key==='approvals'&&!base&&!grants.some(g=>['hrsuite_write','record_write','members_write','superuser'].includes(g))){
+                    const lead=/(^|[\s_-])lead$/i.test(String(role||'').trim());
+                    const leaveOnly=lead&&['approvals','leaveApproval'].includes(id);
+                    level=!leaveOnly?0:grants.includes('v6:approvals:enabled')||grants.includes('approvals_write')?2:grants.includes('approvals')?1:0;
+                }
                 return Math.min(level,cap(key),cap(id),group[2].find(f=>f[0]===id)?.[2]?1:2);
             },
             feature(id,write=false){
@@ -10068,7 +10171,7 @@ if (duration <= 0 || duration > 720) {
                 writeLocal('shift_swaps', this.shiftSwaps);
 
                 const saved = await this.updateTable('shift_swaps', id, { status: newStatus, reviewed_by_name: reviewer, reviewed_at: now });
-                await this.recordAuditLog(`SHIFT_SWAP_${newStatus.toUpperCase()}`, { id: swap.requesterId, name: swap.requesterName }, 'shift_swaps', swap.requesterShift, `Swapped with ${swap.targetName}`, swap.swapDate);
+                if(saved)await this.recordAuditLog(`SHIFT_SWAP_${newStatus.toUpperCase()}`, { id: swap.requesterId, name: swap.requesterName }, 'shift_swaps', swap.requesterShift, `Swapped with ${swap.targetName}`, swap.swapDate);
                 if (saved) this.showNote(`Shift swap ${newStatus}`, newStatus === 'approved' ? 'success' : 'error');
             },
 
@@ -10671,3 +10774,2265 @@ ${markup}
     };
 })();
 
+
+;
+/* RevCentric Workday | 2 of 4 | celebrations.js */
+/* RevCentric 6.1 — one schedule for sign-in and workspace, evaluated on the app's IST calendar. */
+window.RevCelebrations=(()=>{
+  'use strict';
+  const MAX=5*1024*1024,day=86400000;
+  const areas={login:'Sign-in',workspace:'Workspace',both:'Both screens'};
+  const editorMarkup="<div class=\"ct-panel\">\n  <header class=\"ct-top\">\n    <div><h2>Celebration themes</h2><p>Schedule a background for a company milestone, festival or special day.</p></div>\n    <div class=\"ct-zone\"><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <circle cx=\"12\" cy=\"12\" r=\"10\" />\n  <path d=\"M12 6v6h4\" />\n</svg> India time <span data-today></span></div>\n  </header>\n  <div class=\"ct-demo\" hidden>\n    <!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0\" />\n  <circle cx=\"12\" cy=\"12\" r=\"3\" />\n</svg> <span>Select <strong>Schedule theme</strong> below, then try a test date on either screen. Reloading clears this preview.</span>\n    <label>Test date <input type=\"date\" data-testday aria-label=\"Test date\"></label>\n    <button type=\"button\" data-action=\"login\">View sign-in <!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M7 7h10v10\" />\n  <path d=\"M7 17 17 7\" />\n</svg></button>\n    <button type=\"button\" data-action=\"day\">View My day <!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M7 7h10v10\" />\n  <path d=\"M7 17 17 7\" />\n</svg></button>\n  </div>\n  <p data-readonly hidden>View only. A role with Celebrations write access can change this schedule.</p>\n  <p role=\"status\" data-offline hidden></p>\n  <div class=\"ct-layout\">\n    <form class=\"ct-edit rc-card\" novalidate>\n      <div class=\"ct-sub\"><h3 data-heading>New celebration</h3><button type=\"button\" class=\"ct-text\" data-action=\"reset\">Reset</button></div>\n      <fieldset>\n        <label class=\"ct-field\">Celebration name<input type=\"text\" name=\"ctTitle\" autocomplete=\"off\" maxlength=\"70\" placeholder=\"Company anniversary\" required></label>\n        <div class=\"ct-days\">\n          <label class=\"ct-field\">Start date<input type=\"date\" min=\"1900-01-01\" max=\"9999-12-31\" name=\"ctStart\" required></label>\n          <label class=\"ct-field\">End date <small>Optional</small><input type=\"date\" min=\"1900-01-01\" max=\"9999-12-31\" name=\"ctEnd\"></label>\n        </div>\n        <div class=\"ct-repeat\">\n          <label><input type=\"checkbox\" name=\"ctYearly\"> Repeat every year</label>\n          <span data-days></span>\n        </div>\n        <div class=\"ct-field\"><span>Show on</span>\n          <div class=\"ct-choice\" role=\"radiogroup\" aria-label=\"Where to show the celebration\">\n            <label><input type=\"radio\" name=\"ctArea\" value=\"both\" checked>Both</label>\n            <label><input type=\"radio\" name=\"ctArea\" value=\"login\">Sign-in</label>\n            <label><input type=\"radio\" name=\"ctArea\" value=\"workspace\">Workspace</label>\n          </div>\n        </div>\n        <div class=\"ct-field\">Background\n          <label class=\"ct-drop\">\n            <input type=\"file\" name=\"ctFile\" accept=\"image/jpeg,image/png,image/webp,image/gif\" aria-label=\"Upload an image or GIF\">\n            <span class=\"ct-fileicon\"><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M10.3 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10l-3.1-3.1a2 2 0 0 0-2.814.014L6 21\" />\n  <path d=\"m14 19.5 3-3 3 3\" />\n  <path d=\"M17 22v-5.5\" />\n  <circle cx=\"9\" cy=\"9\" r=\"2\" />\n</svg></span>\n            <span><b data-file>Choose an image or drop it here</b><small data-size>JPG, PNG, WebP or GIF · Up to 5 MB</small></span>\n            <span class=\"ct-browse\">Browse</span>\n          </label>\n        </div>\n        <p class=\"ct-info\">Use artwork approved for public display. The sign-in page is visible before login.</p>\n        <label class=\"ct-fit\">Image fit\n          <select name=\"ctFit\" aria-label=\"Image fit\"><option value=\"cover\">Fill and crop</option><option value=\"contain\">Show full image</option></select>\n        </label>\n      </fieldset>\n      <p class=\"ct-message\" data-message role=\"status\" hidden></p>\n      <div class=\"ct-actions\">\n        <button class=\"ct-secondary\" type=\"button\" data-action=\"reset\">Cancel</button>\n        <button type=\"submit\" class=\"ct-primary\"><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M8 2v3\" />\n  <path d=\"M16 2v3\" />\n  <rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\" />\n  <path d=\"M3 9h18\" />\n  <path d=\"m9 15 2 2 4-4\" />\n</svg> <span data-submit>Schedule theme</span></button>\n      </div>\n    </form>\n    <section class=\"ct-preview rc-card\">\n      <div class=\"ct-sub\"><h3>Live preview</h3>\n        <div class=\"ct-segments\" aria-label=\"Preview surface\">\n          <button type=\"button\" data-view=\"login\" aria-pressed=\"true\">Sign-in</button>\n          <button type=\"button\" data-view=\"workspace\" aria-pressed=\"false\">Workspace</button>\n        </div>\n      </div>\n      <div class=\"ct-picture\" data-screen=\"login\">\n        <img data-art alt=\"Background preview\">\n        <div class=\"ct-preview-login\">\n          <div class=\"ct-title\"><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M10 2.015a3 3 0 0 1 .836 3.216\" />\n  <path d=\"M14.53 8.849c0-.798.37-1.596 1.755-1.596 1.126 0 1.855-.515 1.855-1.684C18.153 2.948 20.6 2 22 2\" />\n  <path d=\"M15 2h.01\" />\n  <path d=\"M21 16h.01\" />\n  <path d=\"M22 11.764a3 3 0 0 0-4.246.247\" />\n  <path d=\"M22 7h.01\" />\n  <path d=\"M3.828 15.828 8.13 20.13\" />\n  <path d=\"m5.46 11.462 7.001 7\" />\n  <path d=\"M6 3h.01\" />\n  <path d=\"M6.591 8.465a1 1 0 0 1 1.585-.249l7.595 7.454a1 1 0 0 1-.341 1.646l-12.134 4.68A1 1 0 0 1 2 20.713L6.54 8.579z\" />\n</svg> <span data-label></span></div>\n          <div class=\"ct-preview-time\"><b data-date></b><div>India <span>New York</span> Chicago</div></div>\n        </div>\n        <div class=\"ct-preview-work\" aria-hidden=\"true\">\n          <div class=\"ct-minihead\"><b>My day</b> <span data-worklabel></span></div>\n          <div><section><b>On duty</b><i>04:18</i><em>Active time</em></section>\n          <section><b>Last 7 days</b><div class=\"ct-miniweek\"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><em>Attendance</em></section></div>\n          <div><section><b>Log production</b><hr><hr></section><section><b>Recent requests</b><hr><hr></section></div>\n        </div>\n      </div>\n      <div class=\"ct-meta\"><span><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M8 2v3\" />\n  <path d=\"M16 2v3\" />\n  <rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\" />\n  <path d=\"M3 9h18\" />\n  <path d=\"M8 13h.01\" />\n  <path d=\"M12 13h.01\" />\n  <path d=\"M16 13h.01\" />\n  <path d=\"M8 17h.01\" />\n  <path d=\"M12 17h.01\" />\n  <path d=\"M16 17h.01\" />\n</svg> <b data-when></b></span><span data-where></span>\n        <button type=\"button\" hidden data-action=\"motion\" class=\"ct-motion\">Pause GIF</button>\n      </div>\n      <p class=\"ct-info\" data-preview-note></p>\n    </section>\n  </div>\n  <section class=\"ct-plan rc-card\">\n    <div class=\"ct-sub\"><h3>Theme schedule <span data-count></span></h3><button type=\"button\" class=\"ct-text\" data-action=\"refresh\"><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\" />\n  <path d=\"M21 3v5h-5\" />\n  <path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\" />\n  <path d=\"M8 16H3v5\" />\n</svg> Refresh</button></div>\n    <div data-rows></div>\n    <div class=\"ct-zero\" data-empty><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M16 18h6\" />\n  <path d=\"M16 2v3\" />\n  <path d=\"M19 15v6\" />\n  <path d=\"M21 11.5V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8.3\" />\n  <path d=\"M3 9h18\" />\n  <path d=\"M8 2v3\" />\n</svg> <div><b>No celebrations scheduled</b><p>The five sign-in pictures and normal workspace colours will continue as usual.</p></div></div>\n  </section>\n</div>\n";
+  const format=(s,full=false)=>validDate(s)?new Date(s+'T00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:full?'long':'short',year:'numeric',timeZone:'UTC'}):'';
+  const validDate=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\d$/.test(s)&&s>='1900-01-01'&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+  const year=s=>Number(s.slice(0,4));
+  const uid=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+  const span=(r,y)=>{
+    if(!r.yearly)return [r.start,r.end];
+    if(y<year(r.start)||y>9999)return null;
+    const a=y+r.start.slice(4);
+    if(a.endsWith('-02-29')&&!validDate(a))return null;
+    let b=(y+year(r.end)-year(r.start))+r.end.slice(4);
+    if(b.endsWith('-02-29')&&!validDate(b))b=b.slice(0,8)+'28';
+    if(year(b)<year(a))b='9999-12-31';
+    return [a,b];
+  };
+  function next(r,date){
+    if(!r.yearly)return r.end<date?null:[r.start,r.end];
+    const y0=Math.max(year(r.start),year(date)-1);
+    for(let y=y0;y<=y0+9;y++){
+      const range=span(r,y);
+      if(range&&range[1]>=date)return range;
+    }
+    return null;
+  }
+  function current(rows,date,area){
+    if(!validDate(date))return;
+    return rows.find(r=>{
+      if(!r.enabled||!(r.area===area||r.area==='both'))return false;
+      const when=next(r,date);return !!when&&when[0]<=date;
+    });
+  }
+  function overlaps(a,b){
+    if(!a.enabled||!b.enabled||a.id===b.id||(a.area!==b.area&&a.area!=='both'&&b.area!=='both'))return false;
+    if(!a.yearly||!b.yearly){
+      if(a.yearly)[a,b]=[b,a];
+      const upcoming=next(b,a.start);return !!upcoming&&upcoming[0]<=a.end;
+    }
+    // A Gregorian calendar repeats after 400 years, including leap year exceptions.
+    const y0=Math.max(year(a.start),year(b.start))-1;
+    for(let y=y0;y<=Math.min(y0+401,9999);y++){
+      const range=span(a,y);
+      if(!range)continue;
+      const other=next(b,range[0]);if(other&&other[0]<=range[1])return true;
+    }
+    return false;
+  }
+  function issue(row,rows){
+    if(!row.title||row.title.length>70)return 'Add a celebration name of up to 70 characters.';
+    if(!validDate(row.start)||!validDate(row.end))return 'Choose a valid start and end date.';
+    if(row.start>row.end)return 'The end date must be on or after the start date.';
+    if(row.yearly&&year(row.start)<9999&&row.end>=String(year(row.start)+1)+row.start.slice(4))return 'A yearly celebration must end before its next anniversary.';
+    if(!Object.hasOwn(areas,row.area)||!['cover','contain'].includes(row.fit))return 'Choose where and how the picture should appear.';
+    const conflict=rows.find(other=>overlaps(row,other));
+    if(conflict)return 'These dates overlap “'+conflict.title+'” on the same screen. Change the dates or pause the other theme.';
+    return '';
+  }
+  function checkIndex(value){
+    const token=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
+    const fail=()=>{throw Error('The saved schedule could not be read. Its settings have been left unchanged.')};
+    if(!value||!token(value.revision)||!Array.isArray(value.entries))fail();
+    const ids=new Set();
+    for(const row of value.entries){
+      if(!row||!token(row.id)||ids.has(row.id)||!token(row.art)||typeof row.title!=='string'||typeof row.enabled!=='boolean'||typeof row.yearly!=='boolean'||issue(row,[]))fail();
+      ids.add(row.id);
+    }
+    return value;
+  }
+  function inspect(src){
+    if(typeof src!=='string'||src.length>4*Math.ceil(MAX/3)+48||!/^data:image\/(jpeg|png|webp|gif);base64,/.test(src))throw Error('Choose a JPG, PNG, WebP or GIF up to 5 MB.');
+    const head=atob(src.split(',')[1].slice(0,24));
+    const type=head.startsWith('\xff\xd8\xff')?'jpeg':head.startsWith('\x89PNG\r\n\x1a\n')?'png':/^GIF8[79]a/.test(head)?'gif':head.startsWith('RIFF')&&head.slice(8,12)==='WEBP'?'webp':'';
+    if(!type||!src.startsWith('data:image/'+type+';base64,'))throw Error('The picture does not match its file type.');
+    return type;
+  }
+  async function picture(src){
+    const type=inspect(src),img=new Image();
+    img.src=src;
+    try{await img.decode()}catch{throw Error('This image could not be opened. Choose another file.')}
+    const w=img.naturalWidth,h=img.naturalHeight;
+    if(!w||!h||w*h>32000000||Math.max(w,h)>12000)throw Error('Choose a smaller image up to 32 megapixels and 12,000 pixels per side.');
+    let still=src;
+    if(type==='gif'||type==='webp'||type==='png'){
+      // A static frame for viewers who prefer reduced motion. Keep the uploaded bytes intact.
+      const scale=Math.min(1,1920/Math.max(w,h)),canvas=document.createElement('canvas');
+      canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+      const bytes=type==='gif'?'':atob(src.split(',')[1].slice(0,65536));
+      if(type==='gif'||bytes.includes('ANIM')||bytes.includes('acTL')){
+        canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
+        still=canvas.toDataURL('image/png');
+      }
+    }
+    return {src,still,animated:src!==still,type,w,h};
+  }
+  async function readFile(file){
+    if(!file||!file.size||file.size>MAX)throw Error('Choose a non-empty image or GIF up to 5 MB.');
+    if(!['image/jpeg','image/png','image/webp','image/gif'].includes(file.type))throw Error('Choose JPG, PNG, WebP or GIF.');
+    const src=await new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onerror=()=>reject(Error('The selected file could not be read.'));
+      reader.onload=()=>resolve(reader.result);
+      reader.readAsDataURL(file);
+    });
+    return picture(src);
+  }
+  function create(adapter,options){
+    let data={entries:[],revision:''},busy=false,seq=0,loaded=false,failed='',artError='',live=null,liveArt=null;
+    let currentPanel=null,loading=null;
+    function loadArtwork(id){
+      if(loading?.id===id)return loading.result;
+      const request={id};
+      request.result=Promise.resolve().then(()=>adapter.art(id)).then(picture).finally(()=>{
+        if(loading===request)loading=null;
+      });
+      loading=request;
+      return request.result;
+    }
+    const fmtRange=(a,b)=>format(a)+(a===b?'':' – '+format(b));
+    const draw=()=>{if(currentPanel?.host.isConnected)currentPanel.render();else if(!options.demo)currentPanel=null};
+    function clear(){live=liveArt=null;options.display(null)}
+    async function apply(){
+      const date=options.today(),area=options.area(),entry=current(data.entries,date,area);
+      const token=++seq;
+      artError='';
+      if(!entry){clear();draw();return}
+      if(live?.art!==entry.art)clear();
+      try{
+        const media=live?.art===entry.art&&liveArt?liveArt:await loadArtwork(entry.art);
+        if(token!==seq||date!==options.today()||area!==options.area())return;
+        live=entry;liveArt=media;
+        options.display({entry,media,date,area});
+      }catch{
+        if(token!==seq)return;
+        clear();artError='The scheduled image could not be displayed. The default background is in use.';
+      }
+      draw();
+    }
+    let pull=0;
+    async function refresh(){
+      if(busy)return;
+      const token=++pull;
+      try{
+        const remote=await adapter.read();
+        if(token!==pull||busy)return;
+        data=remote===null?{entries:[],revision:''}:checkIndex(remote);
+        failed='';loaded=true;
+      }catch{
+        if(token!==pull)return;
+        failed='Could not refresh the celebration schedule. Check your connection and refresh before editing.';
+      }
+      await apply();
+    }
+    async function update({row,remove=false,media=null,original='',action}){
+      if(!options.write()||busy)throw Error('You need Celebrations write access to change this schedule.');
+      if(!loaded||failed)throw Error('Refresh the schedule before editing.');
+      const actor=options.actor(),canWrite=()=>options.write()&&actor===options.actor();
+      const before=data.entries.find(r=>r.id===row.id);
+      if((before?JSON.stringify(before):'')!==original)throw Error('This celebration has changed. Reopen it and review the latest version.');
+      if(!remove){
+        const msg=issue(row,data.entries);
+        if(msg)throw Error(msg);
+        if(!row.art&&!media)throw Error('Choose an image or GIF before scheduling.');
+      }
+      busy=true;pull++;draw();
+      try{
+        const saved={...row,art:media?uid():row.art};
+        const entries=data.entries.filter(r=>r.id!==saved.id);
+        if(!remove)entries.push(saved);
+        const nextIndex=checkIndex({entries,revision:uid()});
+        const warnings=await adapter.save({before,revision:data.revision,nextIndex,media,record:saved,remove,canWrite});
+        data=nextIndex;failed='';
+        await apply();
+        if(canWrite())try{await options.audit(action,saved)}catch{}
+        return warnings;
+      }finally{busy=false;draw()}
+    }
+    function attach(host){
+      if(!host)return;
+      if(currentPanel?.host===host){draw();return}
+      currentPanel=editor(host);draw();
+      if(!loaded||failed)refresh();
+    }
+
+    function editor(host){
+      host.innerHTML=editorMarkup;
+      const el=sel=>host.querySelector(sel),all=sel=>Array.from(host.querySelectorAll(sel));
+      const form=el('.ct-edit'),f=form.elements;
+      let editing=null,selected=null,changed=false,fileTicket=0,reading=false,paused=matchMedia('(prefers-reduced-motion: reduce)').matches,view='login',fileLabel='',fileError=false,dirty=false;
+      const say=(str='',kind='error')=>{const line=el('[data-message]');line.hidden=!str;line.textContent=str;line.dataset.kind=kind};
+      const notice=(str,kind='error')=>{say(str,kind);el('[data-message]').scrollIntoView({block:'nearest'})};
+      const getRow=()=>({
+        id:editing?.id||'',title:f.ctTitle.value.trim(),start:f.ctStart.value,end:f.ctEnd.value||f.ctStart.value,
+        yearly:f.ctYearly.checked,area:f.ctArea.value,fit:f.ctFit.value,
+        enabled:editing?.enabled??true,art:editing?.art||''
+      });
+      function preview(){
+        const r=getRow(),area=r.area;
+        if(area!=='both')view=area;
+        const src=selected?(paused?selected.still:selected.src):options.scene(validDate(r.start)?r.start:options.today());
+        const artwork=el('[data-art]');
+        if(artwork.getAttribute('src')!==src)artwork.src=src;
+        artwork.style.objectFit=r.fit;
+        el('.ct-picture').dataset.screen=view;
+        for(const b of all('[data-view]')){
+          b.setAttribute('aria-pressed',String(view===b.dataset.view));
+          b.disabled=area!=='both'&&view!==b.dataset.view;
+        }
+        el('[data-label]').textContent=el('[data-worklabel]').textContent=r.title||'Your celebration';
+        el('[data-date]').textContent=validDate(r.start)?format(r.start,true):'Select a date';
+        el('[data-when]').textContent=validDate(r.start)&&validDate(r.end)?fmtRange(r.start,r.end):'Choose dates';
+        el('[data-where]').textContent=areas[r.area];
+        const days=Math.round((Date.parse(r.end)-Date.parse(r.start))/day)+1;
+        el('[data-days]').textContent=days>0?(days===1?'1 day':days+' days')+' · IST':'Check dates';
+        el('[data-file]').textContent=reading?'Loading image…':selected?fileLabel||'Saved background':'Choose an image or drop it here';
+        el('[data-size]').textContent=selected?selected.type.toUpperCase()+' · '+selected.w+' × '+selected.h+' px':'JPG, PNG, WebP or GIF · Up to 5 MB';
+        el('[data-preview-note]').textContent=!selected?'The default sign-in illustration is shown until you upload a picture.':view==='workspace'?'A light or dark overlay keeps employee data readable. The original theme returns after the celebration.':'The picture replaces the daily sign-in illustration on the selected dates. The usual rotation resumes automatically.';
+        const motion=el('[data-action=motion]');motion.hidden=!selected?.animated;motion.textContent=paused?'Play animation':'Pause animation';
+        el('[data-heading]').textContent=editing?(options.write()?'Edit celebration':'Celebration details'):'New celebration';
+        el('[data-submit]').textContent=busy?'Saving…':editing?'Save changes':'Schedule theme';
+        el('[data-action=reset].ct-secondary').hidden=!editing&&!dirty;
+        form.querySelector('fieldset').disabled=!options.write()||busy;
+        el('.ct-actions').hidden=!options.write();
+        el('[type=submit]').disabled=busy||reading||!loaded||!!failed||fileError;
+        for(const button of all('[data-action=reset]'))button.disabled=busy;
+        el('[data-readonly]').hidden=options.write();
+      }
+      function reset(){
+        fileTicket++;form.reset();editing=selected=null;fileLabel='';dirty=changed=reading=fileError=false;view='login';
+        f.ctStart.value=options.today();say();preview();
+      }
+      function populate(row){
+        f.ctTitle.value=row.title;f.ctStart.value=row.start;f.ctEnd.value=row.start===row.end?'':row.end;f.ctYearly.checked=row.yearly;
+        f.ctArea.value=row.area;f.ctFit.value=row.fit;
+      }
+      async function pick(file){
+        if(!file||!options.write()||busy)return;
+        const ticket=++fileTicket;
+        reading=true;fileError=false;say();preview();
+        try{
+          const img=await readFile(file);
+          if(ticket!==fileTicket)return;
+          selected=img;fileLabel=file.name;changed=dirty=true;
+        }catch(e){if(ticket===fileTicket){fileError=true;say(e.message||'Choose a different image.')}}
+        finally{if(ticket===fileTicket){reading=false;f.ctFile.value='';preview()}}
+      }
+      async function edit(row){
+        if(dirty&&!confirm('Discard your unsaved changes?'))return;
+        reset();editing=row;populate(row);reading=true;
+        const ticket=++fileTicket;
+        preview();form.scrollIntoView({block:'nearest'});
+        try{
+          const img=live?.art===row.art&&liveArt?liveArt:await loadArtwork(row.art);
+          if(ticket===fileTicket)selected=img;
+        }catch{if(ticket===fileTicket){say('Unable to load the saved image. Refresh or select a replacement.');fileError=true}}
+        finally{if(ticket===fileTicket){reading=false;preview()}}
+      }
+      function render(){
+        const today=options.today();
+        el('[data-today]').textContent=format(today);
+        el('[data-offline]').hidden=!(failed||artError);
+        el('[data-offline]').textContent=failed||artError;
+        el('[data-count]').textContent=data.entries.length;
+        el('[data-empty]').hidden=!!data.entries.length||!loaded;
+        el('[data-action=refresh]').disabled=busy;
+        preview();
+        const rows=el('[data-rows]');rows.replaceChildren();
+        const ordered=data.entries.map(row=>{const range=next(row,today);return {row,range,state:!row.enabled?'Paused':!range?'Ended':range[0]<=today?'Live':'Scheduled'}})
+          .sort((a,b)=>Number(!a.row.enabled)-Number(!b.row.enabled)||(a.range?.[0]||'z').localeCompare(b.range?.[0]||'z'));
+        for(const {row,range,state} of ordered){
+          const node=document.createElement('article');node.className='ct-row';
+          const add=(tag,txt,cls)=>{
+            const n=document.createElement(tag);n.textContent=txt;if(cls)n.className=cls;node.append(n);return n;
+          };
+          const tag=add('b',state,'ct-state');tag.dataset.state=state;
+          const name=add('div',row.title,'ct-name'),sub=document.createElement('small');
+          sub.textContent=areas[row.area]+(row.yearly?' · Every year':' · Once');name.append(sub);
+          add('span',range?fmtRange(...range):fmtRange(row.start,row.end),'ct-range');
+          const tools=add('div','','ct-tools');
+          function button(txt,fn){
+            const b=document.createElement('button');b.type='button';b.disabled=busy;b.textContent=txt;b.setAttribute('aria-label',txt+' '+row.title);
+            b.onclick=fn;tools.append(b);
+          }
+          button(options.write()?'Edit':'View',()=>edit(row));
+          if(options.write()){
+            const modify=async remove=>{
+              if(remove&&!confirm('Delete “'+row.title+'” and its background?'))return;
+              if(!remove&&row.enabled&&state==='Live'&&!confirm('Pause “'+row.title+'” and restore the default background now?'))return;
+              try{
+                const warning=await update({row:{...row,enabled:!row.enabled},original:JSON.stringify(row),remove,action:remove?'DELETE':row.enabled?'PAUSE':'RESUME'});
+                if(editing?.id===row.id){if(remove)reset();else editing={...row,enabled:!row.enabled}}
+                render();
+                notice(warning||(remove?'Theme deleted.':row.enabled?'Theme paused.':'Theme resumed.'),warning?'error':'saved');
+              }catch(e){notice(e.message||'Could not change the schedule.')}
+            };
+            button(row.enabled?'Pause':'Resume',()=>modify(false));button('Delete',()=>modify(true));
+          }
+          rows.append(node);
+        }
+      }
+      form.addEventListener('input',e=>{if(e.target!==f.ctFile){dirty=true;if(!fileError)say();preview()}});
+      form.addEventListener('change',preview);
+      f.ctFile.addEventListener('change',()=>pick(f.ctFile.files[0]));
+      const drop=el('.ct-drop');
+      drop.ondragover=e=>{e.preventDefault();if(options.write())drop.classList.add('ct-over')};
+      drop.ondragleave=()=>drop.classList.remove('ct-over');
+      drop.ondrop=e=>{e.preventDefault();drop.classList.remove('ct-over');pick(e.dataTransfer.files[0])};
+      form.onsubmit=async e=>{
+        e.preventDefault();
+        if(reading||busy||fileError||!options.write())return;
+        const row=getRow();
+        const problem=issue(row,data.entries);
+        if(problem)return notice(problem);
+        if(!selected)return notice('Choose an image or GIF before scheduling.');
+        if(!editing&&!row.yearly&&row.end<options.today())return notice('Choose today or a future date, or repeat this occasion every year.');
+        if(!editing)row.id=uid();
+        try{
+          const warning=await update({row,media:changed?selected.src:null,original:editing?JSON.stringify(editing):'',action:editing?'EDIT':'ADD'});
+          reset();render();
+          notice(warning||(row.enabled?'Theme saved. ':'Saved as paused. ')+fmtRange(row.start,row.end)+(row.yearly?' · Repeats yearly.':''),warning?'error':'saved');
+        }catch(e){notice(e.message||'The schedule was not saved. Your draft is still available.')}
+      };
+      for(const b of all('[data-view]'))b.onclick=()=>{view=b.dataset.view;preview()};
+      for(const b of all('[data-action=reset]'))b.onclick=reset;
+      el('[data-action=motion]').onclick=()=>{paused=!paused;preview()};
+      el('[data-action=refresh]').onclick=async()=>{say();await refresh();if(!failed&&!artError)say('Schedule refreshed.','saved')};
+      reset();
+      if(options.demo){
+        el('.ct-demo').hidden=false;
+        el('[data-testday]').value=options.today();
+        el('[data-testday]').onchange=e=>{if(validDate(e.target.value)){options.demo.set(e.target.value);apply()}};
+        for(const k of ['day','login'])el('[data-action='+k+']').onclick=()=>options.demo.view(k);
+        if(!data.entries.length&&options.demo.sample){
+          f.ctTitle.value='Company anniversary';f.ctYearly.checked=true;
+          const ticket=++fileTicket;
+          reading=true;
+          picture(options.demo.sample).then(img=>{if(ticket===fileTicket){selected=img;changed=true;fileLabel='Sample artwork · Jaipur'}}).finally(()=>{if(ticket===fileTicket){reading=false;preview()}});
+        }
+      }
+      return {host,render};
+    }
+    return {attach,refresh,apply,draw,disposeEditor(){if(currentPanel){currentPanel.host.replaceChildren();currentPanel=null}}};
+  }
+  return {create,uid,next,current,issue,overlaps};
+})();
+
+;
+/* RevCentric Workday | 3 of 4 | workspace.js */
+/* Supply the original sync routine with a numeric starting epoch before
+   Alpine invokes init(). Keep the data layer and its permissions in app.js. */
+window.revAttendance = function () {
+  const model = window.attendanceApp();
+  if (!Number.isFinite(model._syncEpoch)) model._syncEpoch = 0;
+  if (model._syncInFlight == null) model._syncInFlight = null;
+  model.requestLabel=rcRequestLabel;
+  setupFeatureGuards(model);
+  return model;
+};
+
+/* RevCentric presentation and navigation. The parent Alpine component in
+   app.js owns the session, permissions, business rules, forms and all writes. */
+window.revWorkspace = function () {
+  const items = [
+    // id, title, icon, type, search keywords
+    ['day','My day','layout-dashboard','portal','home today break timer clock daily work'],
+    ['inbox','Inbox & approvals','inbox','action','alerts notifications pending team review leave'],
+    ['time','My attendance','calendar-days','portal','calendar time sheet balance history leave monthly yearly hours'],
+    ['production','Production history','history','portal','previous production logs daily volume workstream saved history'],
+    ['entry','Log production','clipboard-list','action','daily production entry hours save new client quota target'],
+    ['requests','Leave & shifts','files','portal','my attendance leave applications time off requests status history absence permission shift swaps'],
+    ['record','Team attendance','clock-3','team','log time tracking team floor missing punch timesheet'],
+    ['prodreview','Production review','clipboard-check','team','team prod log approve reject client volume tracking'],
+    ['members','Employee directory','users-round','team','personnel roster people org chart employee management compensation CTC'],
+    ['dashboard','Workforce analytics','chart-no-axes-combined','team','stats dashboard adherence trends insights'],
+    ['summary','Reports','file-chart-column','team','exports attendance excel audit report'],
+    ['payrun','Run payroll','calculator','hr','generate salary pay run period lock freeze payroll processing'],
+    ['payslips','My payslips','wallet','hr','salary statements pay slips print payroll history'],
+    ['register','Payslip register','files','hr','all team payslips edit monthly payroll register'],
+    ['expenses','Expenses','receipt-text','hr','reimbursement receipt submit expense claim finance'],
+    ['myprofile','My profile','circle-user-round','hr','personal info emergency bank KYC employment job history'],
+    ['swaps','Shift swaps','arrow-left-right','hr','swap shifts schedule exchange'],
+    ['performance','Performance','goal','hr','goals OKR objectives reviews'],
+    ['training','Training','graduation-cap','hr','courses learning compliance LMS'],
+    ['assets','Equipment','monitor','hr','assets IT devices gear laptop'],
+    ['engage','HR helpdesk','messages-square','hr','ticket support survey grievances pulse feedback'],
+    ['recruiting','Recruiting','briefcase-business','hr','recruitment ATS candidates careers job vacancies'],
+    ['company','Company calendar','calendar-heart','portal','holidays events team calendar birthdays agenda month anniversaries'],
+    ['master','Settings','settings-2','team','master config users policies permissions departments roles webhook security shifts celebrations themes backgrounds'],
+    ['leave','Request leave','calendar-plus','action','time off vacation permission apply absence'],
+    ['documents','My documents','folder-open','portal','vault documents employee files attachments uploads expiry'],
+    ['recognition','Team kudos','award','action','recognition praise team wall appreciation'],
+    ['kudos','Give kudos','award','action','thank recognize team members recognition'],
+    ['policies','Company policies','book-open','action','rules policy acknowledge sign off'],
+    ['hire','Add employee','user-round-plus','action','register new staff joiner onboarding'],
+    ['breaks','Break log','coffee','portal','break log activity shift history exceptions verification captcha'],
+    ['annual','Leave balances','calendar-check','action','year to date attendance remaining permissions'],
+  ].map(([id,title,icon,type,keywords]) => ({id,title,icon,type,keywords}));
+  const byId = Object.fromEntries(items.map(i => [i.id,i]));
+  const sections = [
+    ['Workspace',['day','time','production','company']],
+    ['Team',['record','prodreview','members','recruiting']],
+    ['Payroll & reporting',['payrun','dashboard','summary']]
+  ];
+  const account = [
+    ['My details',['myprofile','documents','payslips','expenses']],
+    ['Work & support',['performance','training','assets','engage']]
+  ];
+  const related = [['time','breaks','requests'],['payrun','register']];
+  const taskType = {portal:'Workspace',team:'Team',hr:'HR services',action:'Action'};
+  const dateLong = new Intl.DateTimeFormat('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
+  const dateShort = new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:'UTC'});
+  let focusOrigin,profileRequest=0,celebrations=null;
+  return {
+    navDrawerOpen:false, railSmall:readRail(), showUserDropdown:false, showWorld:false,
+    profileState:'idle', profileEdited:false, workPane:'day', payPane:'payslips', searchVisible:false, term:'', resultIndex:0,
+    celebrationToday:null,stopArt:window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    get artwork(){
+      const current=this.celebrationToday;
+      return current?.date===this.initialToday&&current?.area===(this.signedIn?'workspace':'login')?current:null;
+    },
+    get artworkURL(){return this.artwork?(this.stopArt?this.artwork.media.still:this.artwork.media.src):null},
+    get calendarGreeting(){
+      return this.artwork?{title:this.artwork.entry.title,icon:'🎉',subtitle:this.dateLabel(this.initialToday,true)}:this.activeHolidayTheme;
+    },
+    openCelebrations(node){if(this.feature('celebrations'))celebrations?.attach(node)},
+    init() {
+      celebrations=rcCelebrationService(this);
+      this.$watch('pendingLeaveRequests.map(r=>r.id)',(ids,prior=[])=>{
+        if(!ids.length)this.newLeaveAlert=false;
+        else if(this.signedIn&&!this.showNotifications&&ids.some(id=>!prior.includes(id)))this.newLeaveAlert=true;
+      });
+      const updateInbox=()=>{
+        if(!document.hidden && this.signedIn && this.feature('leaveApproval') && !this.isImpersonating && !this.fullSync)this.refreshLeaveInbox();
+      };
+      window.setInterval(updateInbox,60000);
+      document.addEventListener('visibilitychange',updateInbox);
+      window.addEventListener('online',updateInbox);
+      const refreshArt=()=>{if(this.supabase)return celebrations.refresh()};
+      this.$nextTick(refreshArt);
+      this.$watch('initialToday',()=>{this.holidayBannerDismissed=false;celebrations.apply();refreshArt()});
+      this.$watch('sessionScope',()=>{
+        this.newLeaveAlert=false;this.leaveReadIssue='';this.leaveLoading=false;this.reviewingLeave=[];this.leaveEpoch++;
+        this.resetAuditState();
+        celebrations.disposeEditor();
+        celebrations.apply();refreshArt();
+      });
+      this.$watch('lastSync',refreshArt);
+      this.$watch('roleAccess',()=>celebrations.draw());
+      document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshArt()});
+      window.addEventListener('online',refreshArt);
+      window.setInterval(()=>{if(!document.hidden)refreshArt()},5*60*1000);
+      this.$watch('userSession?.id', () => {
+        this.resetSessionUI();this.chooseBook('leave');this.swapEditor=false;this.showDocModal=false;this.breakTarget='';this.workPane='day'; this.payPane='payslips';this.showLeaveModal=false;
+        profileRequest++;this.profileState='idle';this.profileEdited=false;
+        if(this.view==='hrsuite' && this.hrTab==='myprofile' && this.userSession) this.openMyProfile();
+        this.navDrawerOpen=false; this.showUserDropdown=false; this.searchVisible=false; this.showWorld=false;
+        this.resetScroll();
+      });
+      this.$watch('roleAccess',()=>{
+        if(!this.mayReadAudit)this.resetAuditState(true);
+        if(this.signedIn && !this.permitted(this.uiKey)){this.payReview=null;this.go('day')}
+        if(!this.permitted('leave'))this.showLeaveModal=false;
+        if(!this.permitted('documents'))this.showDocModal=false;
+        if(!this.feature('register')&&!this.feature('payslips'))this.activePayslipModal=null;
+      });
+      this.$watch('filteredTeamProductionLogs.map(p=>p.id)',ids=>{
+        const keep=new Set(ids);
+        this.prodSelectedIds=this.prodSelectedIds.filter(id=>keep.has(id));
+      });
+      this.$watch('view', () => {
+        if(this.view!=='hrsuite'){profileRequest++;this.profileState='idle';}
+        this.resetScroll();
+      });
+      this.$watch('showLogoutModal',on=>this.$nextTick(()=>on?document.querySelector('.v6-logout .v6-cancel')?.focus():this.$refs.nameButton?.focus({preventScroll:true})));
+      this.$watch('showLeaveModal', on=>{
+        this.$nextTick(()=>{if(on)requestAnimationFrame(()=>{if(this.showLeaveModal)document.querySelector('.rc-leave-panel')?.focus({preventScroll:true});});
+          else this.$refs.nameButton?.focus({preventScroll:true});});
+      });
+      this.$watch('hrTab', () => this.resetScroll());
+      this.$watch('workPane', (pane) => {
+        this.resetScroll();
+        if(pane==='time' && this.showPortalCharts) this.$nextTick(()=>this.renderUserCharts());
+      });
+      this.$watch('term',()=>{this.resultIndex=0;const list=this.$refs.taskList;if(list)list.scrollTop=0;});
+    },
+    newLeaveAlert:false,
+    syncOpen:false,refreshBusy:false,online:navigator.onLine,punchBusy:false,
+    resetSessionUI(){
+      this.profileSaveFailed=false;this.syncOpen=false;this.swapFailure=false;this.swapDraft=null;this.swapForm={targetId:'',swapDate:'',reason:''};
+      this.payReview=null;this.rosterFilters={};this.prodReviewDept='';this.prodReviewMember='';this.prodReviewFilter='all';this.prodReviewSearch='';this.prodSelectedIds=[];this.lastSync=0;this.lastSyncAttempt=0;this.syncIssues=[];this.editingOwn=false;
+      this.showLogoutModal=false;this.showNotifications=false;this.activePayslipModal=null;
+    },
+    get dayPart(){
+      const text=this.currentISTTimeWidget||'';
+      const h=Number(text.split(':')[0]);
+      const hour=/[ap]m/i.test(text)?(h%12+(/pm/i.test(text)?12:0)):h;
+      return hour<5||hour>=18?['moon-star','Evening']:hour<12?['sunrise','Morning']:hour<13?['sun','Noon']:['sunset','Afternoon'];
+    },
+    get syncWarning(){return !this.online||this.hasUnsyncedChanges||this.refreshFailed||this.payReview?.failed||this.swapFailure||this.profileSaveFailed},
+    get lastRefresh(){return this.syncTime(this.lastSync)},
+    syncTime(stamp){
+      return stamp?new Date(stamp).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})+' IST':'No complete refresh yet';
+    },
+    async refreshNow(){
+      if(this.fullSync||this.refreshBusy||!this.online)return;
+      this.refreshBusy=true;
+      const owner=this.sessionScope;
+      try{
+        if(this.pendingSyncQueue.length)await this.flushPendingSyncQueue();
+        if(owner!==this.sessionScope)return;
+        await this.syncUserData(true);
+        if(owner!==this.sessionScope)return;
+        if(this.uiKey==='myprofile'&&!this.profileEdited){
+          this.loadProfileForm(this.userSession?.id);
+          this.profileState=this.profileRead==='failed'?'unavailable':this.memberProfiles[this.userSession?.id]?'ready':'missing';
+        }
+        if(!this.syncOpen||!this.refreshFailed)this.reportRefresh();
+      }catch{this.refreshFailed=true;this.showNote('Unable to refresh. Check your connection.','error')}
+      finally{this.refreshBusy=false}
+    },
+    get dailyActions(){
+      if(!this.userSession||this.isImpersonating)return [];
+      const a=[],n=(this.feature('leaveApproval')?this.pendingLeaveCount:0)+(this.feature('expenseApproval')?this.pendingExpenseClaims.length:0)+(this.feature('swapApproval')?this.pendingShiftSwaps.length:0);
+      if(!this.noPunchToday&&!this.isProductionInfoComplete&&this.permitted('entry'))a.push({route:'entry',label:'Complete production log'});
+      if(n)a.push({route:'inbox',label:'Review '+n+' request'+(n===1?'':'s')});
+      if(!this.hasAcknowledgedPolicy&&this.feature('policies',true))a.push({route:'policies',label:'Acknowledge policy'});
+      if(this.feature('swaps')&&this.pendingIncomingShiftSwaps.length)a.push({route:'swaps',label:'Check shift swaps'});
+      if(this.swapFailure&&this.permitted('swaps'))a.push({route:'swaps',label:'Retry shift swap'});
+      if(this.payReview?.failed&&this.permitted('payrun'))a.push({route:'payrun',label:'Review unsaved payslips'});
+      return a;
+    },
+    get shiftProgress(){
+      if(!this.userSession)return {volume:0,target:0,pct:0,left:0};
+      const logs=this.getActiveProductionLogs(),target=this.getDailyProductionTarget(logs);
+      const volume=logs.reduce((n,r)=>n+(Number(r.volume)||0),0);
+      return {volume,target,pct:target?Math.round(100*volume/target):0,left:Math.max(0,target-volume)};
+    },
+    trapPunch:rcTrap,
+    async finishShift(){
+      if(this.punchBusy||!this.showLogoutModal||!this.activeLog.in||this.activeLog.out||this.noPunchToday)return;
+      this.punchBusy=true;
+      try{await this.confirmLogoutPortal()}finally{this.punchBusy=false}
+    },
+
+    get loginScene(){return !this.signedIn&&this.artwork?{key:'celebration',label:this.artwork.entry.title}:rcSceneForDay(this.initialToday);},
+    get signedIn(){return !!(this.userSession || this.isAdminAuthenticated);},
+    get nextHoliday(){
+      return (this.individualStats?.holidays || []).filter(h=>h.date>=this.initialToday).sort((a,b)=>a.date.localeCompare(b.date))[0];
+    },
+    get ringStyle(){
+      const active=Number(this.liveActiveMins)||0, breaks=Number(this.liveTotalBreakMins)||0;
+      const ratio=active+breaks ? 100*active/(active+breaks):0;
+      return {'--active':ratio+'%', '--rest':breaks ? '#ff975f' : '#315776'};
+    },
+    openDay(date){
+      const [year,month]=date.split('-').map(Number);
+      this.calYear=year;this.calMonth=month-1;this.selectedCalDate=date;
+      this.go('time');
+    },
+    get uiKey(){
+      if(this.view==='portal') return this.workPane;
+      if(this.view==='hrsuite') return this.hrTab==='payslips' && this.canRunPayroll ? this.payPane : this.hrTab;
+      return this.view;
+    },
+    get titleText(){
+      if(!this.userSession && this.uiKey==='day')return 'Administration';
+      if(['breaks','requests'].includes(this.uiKey))return 'My attendance';
+      if(['payrun','register'].includes(this.uiKey))return 'Payroll';
+      return byId[this.uiKey]?.title || 'Workspace';
+    },
+    get canRunPayroll(){return this.hasHRWriteAccess('summary') || this.hasWriteAccess('master');},
+    permitted(key){
+      const item=byId[key];
+      if(!item || !this.signedIn || !this.pageAllowed(key))return false;
+      if(key==='documents')return !!this.userSession&&!this.isImpersonating;
+      if(item.type==='team') return this.isManagerOrLead && this.hasAccess(key);
+      if(item.type==='portal') return this.hasAccess('portal') && (!!this.userSession || key==='day');
+      if(item.type==='hr'){
+        if(!this.hasAccess('hrsuite'))return false;
+        if(key==='payrun'||key==='register')return this.canRunPayroll;
+        if(['myprofile','payslips'].includes(key))return !!this.userSession;
+        if(key==='swaps')return !!this.userSession || this.isManagerOrLead;
+        if(key==='recruiting')return this.hasHRHubAdminAccess();
+        return true;
+      }
+      if(key==='policies'||key==='inbox')return true;
+      if(key==='hire')return this.permitted('members') && this.hasWriteAccess('members');
+      if(key==='annual')return !!this.userSession;
+      if(key==='recognition')return !!this.userSession && this.permitted('day') && (this.kudosFeed.length>0 || this.permitted('kudos'));
+      if(!this.userSession || this.isImpersonating)return false;
+      return key!=='kudos' || this.isManagerOrLead;
+    },
+    uiItems(keys){return keys.filter(key=>this.permitted(key)).map(key=>byId[key]);},
+    get navSections(){
+      return sections.map(([name,keys])=>({name,items:this.uiItems(name==='Team'&&!this.permitted('requests')?[...keys,'swaps']:name==='Payroll & reporting'&&!this.permitted('payrun')?['register',...keys.slice(1)]:keys)})).filter(g=>g.items.length);
+    },
+    get relatedLinks(){
+      return this.uiItems(related.find(keys=>keys.includes(this.uiKey)) || []);
+    },
+    get accountGroups(){
+      return account.map(([name,ids])=>({name,items:this.uiItems(ids)})).filter(section=>section.items.length);
+    },
+    get myPayRecords(){
+      return this.uiKey==='register' && this.canRunPayroll ? this.visiblePayslips :
+        this.visiblePayslips.filter(p=>p.memberId===this.userSession?.id);
+    },
+    get accountLinks(){return this.uiItems(['master']);},
+    get navKey(){return ({breaks:'time',requests:'time',register:'payrun'})[this.uiKey]||this.uiKey;},
+    get personalPage(){return this.accountGroups.some(g=>g.items.some(i=>i.id===this.uiKey));},
+    get navForPhone(){return this.uiItems(this.userSession?['day','time','production','company']:['day','record','members','summary']);},
+    get hasExtraNav(){
+      const daily=this.navForPhone.map(item=>item.id);
+      return this.accountLinks.length>0 || this.navSections.some(section=>section.items.some(item=>!daily.includes(item.id)));
+    },
+    get activeLog(){return this.punchLogs[this.getActiveShiftDate()]?.[this.userSession?.id] || {};},
+    get shiftLabel(){
+      return this.noPunchToday?'Punch exempt':this.userOnBreak ? 'On break' : this.activeLog.out ? 'Shift ended' : this.activeLog.in ? 'On duty' : 'No punch yet';
+    },
+    get pendingPersonalLeave(){
+      return this.feature('leave')?this.getMyLeaveRequestsSorted().filter(r=>r.status==='pending'):[];
+    },
+    get inboxCount(){
+      return (this.feature('company')?this.todayEvents.length:0)+(this.feature('documents')?this.expiringDocuments.length:0)+this.pendingPersonalLeave.length
+        +(this.feature('policies',true)&&this.userSession&&!this.isImpersonating&&this.policiesNote&&!this.hasAcknowledgedPolicy?1:0)
+        +(this.feature('leaveApproval')?this.pendingLeaveCount:0)
+        +(this.isManagerOrLead&&this.feature('auditlog')?this.offenderAlerts.length:0)
+        +(this.feature('expenseApproval')?this.pendingExpenseClaims.length:0)
+        +(this.feature('swapApproval')?this.pendingShiftSwaps.length:0)
+        +(this.feature('engage')&&this.hasHRHubAdminAccess()?this.openHrTicketsCount:0)
+        +(this.feature('assets')&&(this.hasHRHubAdminAccess()||this.hasWriteAccess('members'))?this.unreturnedExitedAssets.length:0)
+        +(this.feature('swaps')?this.pendingIncomingShiftSwaps.length:0);
+    },
+    historyStatus:'all',breakTarget:'',
+    get personalHistory(){
+      const all=this.getMyLeaveRequestsSorted();
+      return this.historyStatus==='all'?all:all.filter(r=>rcMatch(this.historyStatus,(r.status||'pending').toLowerCase()));
+    },
+    requestDates(r,full=false){
+      const start=r.startDate||r.start_date,end=r.endDate||r.end_date;
+      const date=this.dateLabel(start,full)+(end&&end!==start?' – '+this.dateLabel(end,full):'');
+      const shortTime=t=>String(t||'').trim().replace(/^(\d{1,2}:\d{2}):\d{2}(?:\.\d+)?/,'$1');
+      const from=shortTime(r.startTime||r.start_time),to=shortTime(r.endTime||r.end_time);
+      return date+(from&&to?' · '+from+' – '+to:'');
+    },
+    book:'leave',swapEditor:false,openedRow:'',historyLimit:12,
+    get canAskSwap(){
+      return this.permitted('swaps')&&!!this.userSession&&!this.isImpersonating&&this.feature('swaps',true);
+    },
+    get canSeeTeamLeave(){
+      return this.permitted('requests')&&this.feature('leaveApproval');
+    },
+    get myShiftInfo(){
+      const person=this.members.find(m=>m.id===this.userSession?.id)||this.userSession;
+      const shift=this.shifts.find(s=>s.name===person?.shift);
+      return {name:person?.shift||'Unassigned',time:shift?.inTime&&shift?.outTime?shift.inTime+' – '+shift.outTime:''};
+    },
+    get deskBalances(){
+      if(!this.permitted('requests')||!this.feature('attendance'))return [];
+      const m=this.individualStats?.metrics||{};
+      return [
+        ['Leave available',m.remainingLeavesYTD,m.usedLeavesYTD,m.leaveQuotaYTD,'day','tree-palm','green'],
+        ['Permission available',m.prmAvailYTD,m.prmUsedYTD,m.permQuotaYTD,'hr','timer','orange']
+      ].map(([label,left,used,quota,unit,icon,color])=>({label,icon,color,
+        left:left??'—',unit:Math.abs(left)===1?unit:unit+'s',
+        caption:(used??0)+' of '+(quota??0)+' '+unit+(Number(quota)===1?'':'s')+' used'}));
+    },
+    get deskSwaps(){
+      if(!this.permitted('swaps'))return [];
+      const all=this.hasHRHubAdminAccess(),id=this.userSession?.id;
+      return this.shiftSwaps.filter(x=>all||x.requesterId===id||x.targetId===id)
+        .sort((a,b)=>Number(b.status==='pending')-Number(a.status==='pending')||
+          String(b.createdAt||b.swapDate||'').localeCompare(String(a.createdAt||a.swapDate||'')));
+    },
+    get deskBooks(){
+      const tabs=[];
+      if(this.permitted('requests'))tabs.push({key:'leave',title:'My requests',count:this.getMyLeaveRequestsSorted().length});
+      if(this.permitted('swaps'))tabs.push({key:'swaps',title:'Shift swaps',count:this.deskSwaps.length});
+      if(this.canSeeTeamLeave)tabs.push({key:'team',title:'Team reviews',count:this.reviewedLeaveRequests.length});
+      return tabs;
+    },
+    get currentBook(){
+      if(this.uiKey==='swaps')return 'swaps';
+      if(this.book==='team'&&this.canSeeTeamLeave)return 'team';
+      if(this.book==='swaps'&&this.permitted('swaps'))return 'swaps';
+      return this.permitted('requests')?'leave':'swaps';
+    },
+    chooseBook(key){
+      this.book=key;this.historyStatus='all';this.openedRow='';this.historyLimit=12;
+      if(!this.swapFailure&&!this.swapSending)this.swapEditor=false;
+    },
+    editSwap(){
+      if(!this.canAskSwap)return;
+      this.chooseBook('swaps');this.swapEditor=true;
+      this.$nextTick(()=>{const el=document.getElementById('swap-partner');el?.focus({preventScroll:true});el?.scrollIntoView({block:'nearest'})});
+    },
+    async sendSwapFromDesk(){
+      if(!this.canAskSwap||this.swapSending)return;
+      const owner=this.sessionScope;
+      await this.submitShiftSwap();
+      if(this.sessionScope===owner&&!this.swapFailure&&!this.swapForm.targetId){
+        this.swapEditor=false;this.historyStatus='all';this.historyLimit=12;
+      }
+    },
+    get deskRows(){
+      const swaps=this.currentBook==='swaps',team=this.currentBook==='team';
+      const data=swaps?this.deskSwaps:team?this.reviewedLeaveRequests:this.personalHistory;
+      return this.historyStatus==='all'||(!swaps&&!team)?data:data.filter(r=>rcMatch(this.historyStatus,(r.status||'pending').toLowerCase()));
+    },
+    get deskPage(){
+      const swaps=this.currentBook==='swaps',team=this.currentBook==='team';
+      return this.deskRows.slice(0,this.historyLimit).map(r=>{
+        const type=swaps?'Shift swap':this.requestLabel(r.type);
+        const date=swaps?r.swapDate:r.startDate;
+        const format=d=>d?this.dateLabel(d)+' '+d.slice(0,4):'—';
+        const when=format(date)+(!swaps&&r.endDate&&r.endDate!==date?' – '+format(r.endDate):'');
+        const times=swaps?'':this.requestDates(r).split(' · ')[1]||'';
+        const key=(swaps?'swap-':team?'team-':'leave-')+r.id;
+        const canReview=swaps && r.status==='pending' && this.feature('swapApproval')&&this.hasHRWriteAccess('record') &&
+          !((this.isAdminAuthenticated||this.isManagerOrLead)&&this.hasWriteAccess('record')&&this.pendingShiftSwaps.some(a=>a.id===r.id));
+        return {key,id:r.id,canReview,swaps,team,
+          title:swaps?[r.requesterName||'Requester',r.targetName||'Teammate'].join(' ↔ '):team?r.name||r.empId:type,
+          icon:swaps?'arrow-left-right':team?'users-round':['1p','2p'].includes(r.type)?'timer':r.type==='wfh'?'house':'calendar-days',
+          when,times,
+          fullDate:swaps?this.dateLabel(date,true):this.requestDates(r,true),
+          note:team?type:r.reason||'—',shifts:swaps?[r.requesterShift||'—',r.targetShift||'—'].join(' ↔ '):'',
+          submitted:!team&&(r.requestedAt||r.createdAt)?this.formatAuditDateTime(r.requestedAt||r.createdAt):'',
+          reviewed:[r.reviewedByName,r.reviewedByRole,(r.reviewedAt||r.approvedAt)?this.formatAuditDateTime(r.reviewedAt||r.approvedAt):''].filter(Boolean).join(' · '),
+          status:r.status||'pending'};
+      });
+    },
+    openActivity(item){
+      if(!this.permitted(item.route))return;
+      this.go(item.route);
+      if(item.route==='requests'||item.route==='swaps'){
+        const index=this.deskRows.findIndex(r=>(item.route==='swaps'?'swap-':'leave-')+r.id===item.id);
+        this.historyLimit=Math.max(12,index+1);
+        this.openedRow=item.id;
+        this.jumpTo('request-'+item.id);
+      }
+    },
+    get recentActivity(){
+      const id=this.userSession?.id;
+      if(!id)return [];
+      const leaves=this.getMyLeaveRequestsSorted().map(r=>({
+        id:'leave-'+r.id,icon:['1p','2p'].includes(r.type)?'timer':r.type==='wfh'?'house':'calendar-days',
+        route:'requests',title:this.requestLabel(r.type),detail:this.requestDates(r),
+        status:r.status||'pending',ts:r.reviewedAt||r.approvedAt||r.requestedAt||r.startDate
+      }));
+      const expenses=this.expenseClaims.filter(e=>e.memberId===id).map(e=>({
+        id:'expense-'+e.id,icon:'receipt-text',route:'expenses',title:e.category||'Expense claim',
+        detail:this.dateLabel(e.expenseDate)+' · '+this.formatMoney(e.amount,e.currency||'INR'),
+        status:e.status||'pending',ts:e.reviewedAt||e.createdAt||e.expenseDate
+      }));
+      const swaps=this.shiftSwaps.filter(s=>s.requesterId===id).map(s=>({
+        id:'swap-'+s.id,icon:'arrow-left-right',route:'swaps',title:'Shift swap',
+        detail:this.dateLabel(s.swapDate)+(s.targetName?' · '+s.targetName:''),
+        status:s.status||'pending',ts:s.reviewedAt||s.createdAt||s.swapDate
+      }));
+      return [...leaves,...expenses,...swaps].filter(i=>this.permitted(i.route)).sort((a,b)=>String(b.ts||'').localeCompare(String(a.ts||''))).slice(0,3);
+    },
+    async openMyProfile(refresh=false){
+      const member=this.userSession?.id;
+      if(!member || this.uiKey!=='myprofile')return;
+      if(refresh && this.profileEdited && !window.confirm('Discard unsaved changes and reload your profile?'))return;
+      const ticket=++profileRequest;
+      const current=()=>ticket===profileRequest && this.userSession?.id===member && this.uiKey==='myprofile';
+      this.profileState='loading';
+      this.profileEdited=false;this.editingOwn=false;
+      try {
+        // Use the original HR reader, member scope and field mapping. Join any startup fetch.
+        const loading=this._syncInFlight;
+        if(loading)await loading;
+        if(!current())return;
+        if((refresh||this.profileRead==='failed'||!this.memberProfiles[member]) && !loading && this.supabase){
+          await this.syncHRSuiteV2();
+        }
+        if(!current())return;
+        this.loadProfileForm(member);
+        this.jobHistoryForm.memberId='';
+        this.profileState=this.profileRead==='failed'?'unavailable':this.memberProfiles[member]?'ready':'missing';
+      }catch(e){
+        if(!current())return;
+        this.loadProfileForm(member);
+        this.profileState='unavailable';
+      }
+    },
+    dateLabel(date, full=false){
+      if(!date)return '—';
+      const value=new Date(date+'T00:00:00Z');
+      return Number.isFinite(value.getTime()) ? (full ? dateLong : dateShort).format(value) : date;
+    },
+    initials(name){return (name||'Master Admin').trim().split(/\s+/).slice(0,2).map(s=>s[0]).join('').toUpperCase();},
+    get greeting(){
+      const words=(this.istGreeting||'Welcome').split(' ');
+      return words[0]+(words[1]?' '+words[1].toLowerCase():'')+', '+(this.userSession?.firstName||this.userSession?.name?.split(' ')[0]||'there');
+    },
+    resetScroll(){const scroller=this.$refs.workspace;if(scroller)scroller.scrollTop=0;},
+    jumpTo(id){
+      this.$nextTick(()=>requestAnimationFrame(()=>{
+        const section=document.getElementById(id);
+        if(!section || !section.getClientRects().length)return;
+        section.scrollIntoView({block:'start',behavior:'instant'});
+        const el=id==='entry' ? section.querySelector('select:not(:disabled)') : section;
+        el?.focus({preventScroll:true});
+      }));
+    },
+    go(key){
+      if(!this.permitted(key))return;
+      this.syncOpen=false;
+      this.navDrawerOpen=false;this.showUserDropdown=false;this.showWorld=false;
+      if(this.searchVisible)this.closeTasks(false);
+      switch(key){
+        case 'inbox': this.newLeaveAlert=false;this.showNotifications=true;this.refreshLeaveInbox();return;
+        case 'entry': this.go('day');this.jumpTo('entry');return;
+        case 'policies': this.showPoliciesModal=true; return;
+        case 'leave': this.showLeaveModal=true;return;
+        case 'requests': this.chooseBook('leave');break;
+        case 'recognition': this.go('day');this.jumpTo('team-kudos');return;
+        case 'swaps':
+          if(this.permitted('requests')){this.go('requests');this.chooseBook('swaps');this.jumpTo('shift-swaps');return;}
+          this.chooseBook('swaps');
+          break;
+        case 'kudos': this.showKudosModal=true;return;
+        case 'hire': this.go('members');this.openNewMemberForm();return;
+        case 'annual': this.go('time');this.jumpTo('annual');return;
+      }
+      const route=byId[key];
+      if(route.type==='portal'){
+        this.workPane=key;
+        this.view='portal';
+      } else if(route.type==='team'){
+        this.view=key;
+      } else if(route.type==='hr'){
+        const prev=this.view==='hrsuite' ? this.hrTab : '';
+        if(key==='myprofile' && prev==='myprofile' && this.selectedProfileMemberId===this.userSession?.id)return;
+        this.view='hrsuite';
+        this.hrTab=['payrun','register'].includes(key)?'payslips':key;
+        if(key!=='myprofile'){profileRequest++;this.profileState='idle';}
+        if(key==='myprofile')this.openMyProfile();
+        if(this.hrTab==='payslips'){
+          this.payPane=key;
+          if(this.canRunPayroll&&key!=='payslips'&&prev!=='payslips'&&!this.payReview)this.initPayslipFeeder(this.payRoster.find(m=>m.id===this.payslipFeeder.memberId)?.id||this.payRoster[0]?.id);
+        }
+      }
+      this.resetMemberForm();
+      this.resetScroll();
+    },
+    toggleRail(){
+      this.showUserDropdown=false;this.showWorld=false;
+      if(window.matchMedia('(min-width: 1100px)').matches){this.railSmall=!this.railSmall;try{localStorage.setItem('rc.smallRail',this.railSmall?'1':'0')}catch{}}
+      else {this.navDrawerOpen=!this.navDrawerOpen;this.$nextTick(()=>this.$refs.closeNav?.focus());}
+    },
+    get taskResults(){
+      const q=this.term.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const pool=q.length?items:this.uiItems(['entry','breaks','myprofile','payslips','expenses','documents','swaps','time','inbox','members','record','payrun','prodreview','engage','policies']);
+      return pool.filter(i=>this.permitted(i.id) && q.every(word=>(i.title+' '+i.keywords).toLowerCase().includes(word)))
+        .map(i=>({...i,category:taskType[i.type]}));
+    },
+    openTasks(){
+      if(!this.signedIn || this.showCaptchaModal || this.userOnBreak || this.isAddingMember || this.showLogoutModal ||
+         this.showNotifications || this.showLeaveModal ||
+         this.showPoliciesModal || this.showChecklistModal || this.showPinResetModal || this.activePayslipModal ||
+         this.showKudosModal || this.showDocModal)return;
+      focusOrigin=document.activeElement;
+      this.navDrawerOpen=false;this.showUserDropdown=false;this.showWorld=false;
+      this.term='';this.resultIndex=0;this.searchVisible=true;
+      this.$nextTick(()=>this.$refs.taskInput.focus());
+    },
+    closeTasks(restore=true){
+      this.searchVisible=false;
+      if(restore)this.$nextTick(()=>focusOrigin?.focus());
+    },
+    moveTask(delta){
+      const n=this.taskResults.length;
+      this.resultIndex=n?(this.resultIndex+n+delta)%n:0;
+      this.$nextTick(()=>document.getElementById('task-'+this.resultIndex)?.scrollIntoView({block:'nearest'}));
+    },
+    keyControl(e){
+      if((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='k' && this.signedIn){
+        e.preventDefault();this.searchVisible?this.closeTasks():this.openTasks();
+      }
+      if(e.key==='Escape'){
+        if(this.syncOpen){this.syncOpen=false;return}
+        if(this.showLogoutModal){if(!this.punchBusy)this.showLogoutModal=false;return}
+        if(this.showLeaveModal){this.showLeaveModal=false;return;}
+        if(this.searchVisible)this.closeTasks();
+        if(this.navDrawerOpen){this.navDrawerOpen=false;(this.$refs.railButton.offsetWidth?this.$refs.railButton:this.$refs.moreButton)?.focus();}
+        if(this.showUserDropdown)this.$refs.nameButton?.focus();
+        this.showUserDropdown=false;this.showWorld=false;
+      }
+    }
+  };
+};
+
+// Shared display functions. Dates are calendar days in the app's IST clock.
+const rcDateKey = (year, month, day) => new Date(Date.UTC(year,month,day)).toISOString().slice(0,10);
+const rcDay = key => new Date(key+'T00:00:00Z');
+const rcShiftDay = (key, delta) => new Date(rcDay(key).getTime()+delta*86400000).toISOString().slice(0,10);
+const rcScenes = [
+  {key:'nilgiris',label:'Nilgiri Hills, India'},
+  {key:'harbour',label:'Mumbai Harbour, India'},
+  {key:'jaipur',label:'Jaipur, India'},
+  {key:'backwater',label:'Kerala Backwaters, India'},
+  {key:'skyline',label:'City lights, India'}
+];
+function rcSceneForDay(key){
+  // Cycle continuously through weekends, month changes and leap days.
+  const days=Math.round((rcDay(key)-rcDay('2026-12-23'))/86400000) || 0;
+  return rcScenes[((days%rcScenes.length)+rcScenes.length)%rcScenes.length];
+}
+function rcTrap(event,root){
+  const nodes=[...root.querySelectorAll('button:not(:disabled),input:not(:disabled),textarea,select')].filter(n=>n.getClientRects().length);
+  if(!nodes.length)return;
+  const first=nodes[0],last=nodes[nodes.length-1],active=document.activeElement;
+  if(active===root || !root.contains(active) || (event.shiftKey?active===first:active===last)){
+    event.preventDefault();(event.shiftKey?last:first).focus();
+  }
+}
+
+// Present the existing nine category codes as a group and a duration.
+window.rcTimeOff=function(){
+  const categories={
+    leave:[['a','Full day'],['h','Half day']],
+    permission:[['1p','1 hour'],['2p','2 hours']],
+    remote:[['wfh','Work from home']],
+    lop:[['lop','Full day'],['loph','Half day'],['lop1','1 hour'],['lop2','2 hours']]
+  };
+  return {
+    trap:rcTrap,
+    get group(){
+      return Object.keys(categories).find(g=>categories[g].some(c=>c[0]===this.newLeave.type)) || 'leave';
+    },
+    get choices(){return categories[this.group];},
+    get timed(){return ['h','loph','1p','2p','lop1','lop2'].includes(this.newLeave.type);},
+    get hours(){return ({'1p':1,'2p':2,lop1:1,lop2:2})[this.newLeave.type]||0;},
+    pick(group){
+      if(this.group!==group)this.adjustType(categories[group][0][0]);
+    },
+    adjustType(type){
+      this.newLeave.type=type;
+      if(this.timed){
+        this.newLeave.endDate=this.newLeave.startDate;
+        this.suggestEnd(this.newLeave.startTime);
+      }
+    },
+    setStart(value){
+      const f=this.newLeave;
+      if(this.timed || !f.endDate || f.endDate<value)f.endDate=value;
+    },
+    suggestEnd(value){
+      if(!value || !this.hours)return;
+      const [h,m]=value.split(':').map(Number);
+      this.newLeave.endTime=String((h+this.hours)%24).padStart(2,'0')+':'+String(m).padStart(2,'0');
+    },
+    get timeProblem(){
+      const f=this.newLeave;
+      if(!this.timed || !f.startTime || !f.endTime)return false;
+      const span=this.diffInMins(f.startTime,f.endTime);
+      return !span || span>720 || (!!this.hours && span!==this.hours*60);
+    },
+    get timingHint(){
+      if(!this.timed)return '';
+      const f=this.newLeave;
+      if(this.timeProblem)return this.hours?'Choose an interval of exactly '+(this.hours*60)+' minutes.':'Choose an interval of up to 12 hours.';
+      if(f.startTime && f.endTime && f.endTime<f.startTime)return 'The end time falls on the following day.';
+      return this.hours?'End time is filled in from the selected duration.':'Enter the part of your shift you’ll be away for.';
+    },
+    get durationText(){
+      if(this.hours)return this.hours===1?'1 hour':'2 hours';
+      if(this.timed)return 'Half day';
+      const days=this.getLeaveDurationDays();
+      return days>0 ? days+(days===1?' day':' days') : 'Select dates';
+    }
+  };
+};
+window.rcBreakLock=function(){
+  return {
+    trap:rcTrap,
+    init(){
+      this.$watch('userOnBreak',active=>{
+        if(active && !this.isImpersonating)this.$nextTick(()=>document.getElementById('break-pin-input')?.focus());
+      });
+    },
+    get session(){
+      const breaks=this.punchLogs?.[this.getActiveShiftDate()]?.[this.userSession?.id]?.breaks || [];
+      return breaks[breaks.length-1] || {};
+    }
+  };
+};
+window.rcBreakLog=function(){
+  const icons={Lunch:'utensils',Dinner:'utensils',Meeting:'users-round','Split Shift':'circle-pause',Tea:'coffee',Penalty:'shield-alert',Bio:'timer',Other:'clock-3'};
+  return {
+    selected:'',
+    init(){
+      this.$watch('userSession?.id',()=>{this.selected='';});
+      this.$watch('workPane',key=>{if(key==='breaks'){
+        this.selected=this.breakTarget===this.getActiveShiftDate()?'':this.breakTarget;
+        this.breakTarget='';
+      }});
+    },
+    get logDate(){return this.selected || this.getActiveShiftDate();},
+    get isCurrent(){return this.logDate===this.getActiveShiftDate();},
+    move(delta){
+      const next=rcShiftDay(this.logDate,delta);
+      if(next<=this.getActiveShiftDate())this.selected=next===this.getActiveShiftDate()?'':next;
+    },
+    setDate(input){
+      const max=this.getActiveShiftDate();
+      if(input.validity.valid && input.value && input.value<=max)this.selected=input.value===max?'':input.value;
+      input.value=this.logDate;
+    },
+    get log(){return this.punchLogs?.[this.logDate]?.[this.userSession?.id] || {};},
+    get allBreaks(){return this.log.breaks || [];},
+    get regularCount(){return this.allBreaks.filter(b=>b.type!=='Split Shift').length;},
+    get hasSplit(){return this.allBreaks.length!==this.regularCount;},
+    get total(){
+      if(this.isCurrent)return this.liveTotalBreakMins;
+      return this.calculateTotalBreakMins(this.allBreaks.filter(b=>b.end));
+    },
+    get activeMinutes(){
+      if(this.isCurrent)return this.liveActiveMins;
+      return this.getActiveMinsForLog(this.log,this.logDate);
+    },
+    get splitMinutes(){return this.calculateSplitShiftMins(this.allBreaks.filter(b=>b.end || this.isCurrent));},
+    get checks(){return this.log.captchas || [];},
+    get passed(){return this.checks.filter(c=>c.status==='Passed').length;},
+    get sessions(){
+      const rows=this.allBreaks.map((b,i)=>{
+        const minutes=b.end ? this.diffInMins(b.start,b.end) : null;
+        return {key:this.logDate+'-'+i,icon:icons[b.type] || 'clock-3',title:b.type || 'Break '+(i+1),
+          start:b.start || '—',end:b.end,minutes,split:b.type==='Split Shift',
+          duration:minutes===null?'—':this.formatBreakDisplay(minutes)};
+      });
+      const longest=Math.max(1,...rows.map(r=>r.minutes||0));
+      return rows.map(r=>({...r,percent:Math.round(100*(r.minutes||0)/longest)})).reverse();
+    }
+  };
+};
+
+// A separate month cursor keeps the employee attendance calendar unchanged.
+window.rcCompanyCalendar=function(){
+  const monthName=new Intl.DateTimeFormat('en-GB',{month:'long',year:'numeric',timeZone:'UTC'});
+  const weekday=new Intl.DateTimeFormat('en-GB',{weekday:'short',timeZone:'UTC'});
+  const longDate=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+  return {
+    cursor:'',selected:'',yearFilter:'upcoming',eventType:'all',
+    eventTypes:[{id:'all',name:'All events'},{id:'holiday',name:'Holidays'},{id:'birthday',name:'Birthdays'},{id:'anniversary',name:'Anniversaries'}],
+    init(){
+      this.$watch('userSession?.id',()=>{this.cursor='';this.selected='';this.yearFilter='upcoming';this.eventType='all';});
+      this.$watch('initialToday',()=>{if(!this.cursor)this.selected='';});
+    },
+    get monthKey(){return this.cursor || this.initialToday.slice(0,7);},
+    get monthTitle(){return monthName.format(rcDay(this.monthKey+'-01'));},
+    get first(){return rcDay(this.monthKey+'-01');},
+    get scopedHolidays(){
+      const dept=this.userSession?.dept || 'General';
+      return (this.holidayList||[]).filter(h=>h.date && (h.dept==='All'||h.dept===dept) && Number.isFinite(+rcDay(h.date))).sort((a,b)=>a.date.localeCompare(b.date));
+    },
+    get availableYears(){return [...new Set(this.scopedHolidays.map(h=>h.date.slice(0,4)))].reverse();},
+    get displayedHolidays(){
+      return this.scopedHolidays.filter(h=>rcMatch(this.yearFilter,h.date.slice(0,4))||(rcIncludes(this.yearFilter,'upcoming')&&h.date>=this.initialToday));
+    },
+    holidayLabel(date){return longDate.format(rcDay(date));},
+    resetMonth(){this.showHoliday(this.initialToday);},
+    changeMonth(offset){
+      const first=this.first;
+      this.cursor=rcDateKey(first.getUTCFullYear(),first.getUTCMonth()+offset,1).slice(0,7);
+      this.selected='';
+      this.$nextTick(()=>document.querySelector('.rc-agenda .rc-list')?.scrollTo(0,0));
+    },
+    showType(type){
+      this.eventType=rcToggle(this.eventType,type);this.selected='';
+      this.$nextTick(()=>document.querySelector('.rc-agenda .rc-list')?.scrollTo(0,0));
+    },
+    showHoliday(date){
+      this.cursor=date.slice(0,7);this.selected=date;this.eventType='all';
+      this.$nextTick(()=>{
+        const pane=document.querySelector('.rc-agenda'),list=pane?.querySelector('.rc-list');
+        if(!list)return;
+        const row=Array.from(list.querySelectorAll('.rc-event')).find(e=>e.dataset.eventDate>=date);
+        list.scrollTop=row?row.offsetTop:0;
+        pane.scrollIntoView({block:'nearest'});
+      });
+    },
+    get companyEvents(){
+      const key=this.monthKey,year=Number(key.slice(0,4)),today=this.initialToday,rows=[];
+      const add=(date,type,id,name,short,label,icon,memberId=null)=>{
+        if(!date.startsWith(key) || !Number.isFinite(+rcDay(date)) || rcDay(date).toISOString().slice(0,10)!==date)return;
+        rows.push({key:type+'-'+id+'-'+date,date,num:date.slice(-2),weekday:weekday.format(rcDay(date)),type,icon,name,short,label,memberId,
+          canWish:!!memberId && date===today && memberId!==this.userSession?.id && !this.isImpersonating,
+          ownToday:!!memberId && date===today && memberId===this.userSession?.id});
+      };
+      for(const h of this.scopedHolidays)add(h.date,'holiday',h.id||h.name,h.name,h.name,h.dept==='All'?'Company holiday':h.dept+' holiday','tree-palm');
+      // Match the original daily celebrations' active member and department scope.
+      const all=this.isAdminAuthenticated || this.isSuperUser;
+      const dept=String(this.userSession?.dept||'').trim().toLowerCase();
+      for(const m of this.members||[]){
+        if(!all && (!dept || String(m.dept||'').trim().toLowerCase()!==dept))continue;
+        if(this.isExitedMember(m))continue;
+        const short=m.firstName || m.name?.split(' ')[0] || 'Team';
+        if(m.dob && m.dob.slice(5,7)===key.slice(5)){
+          add(year+m.dob.slice(4),'birthday',m.id,m.name,short,'Birthday','cake',m.id);
+        }
+        if(m.doj && m.doj.slice(5,7)===key.slice(5)){
+          const date=year+m.doj.slice(4),years=year-Number(m.doj.slice(0,4));
+          if(years>0 || date===today)add(date,'anniversary',m.id,m.name,short,years>0?years+'-year work anniversary':'Joined today','award',m.id);
+        }
+      }
+      return rows.sort((a,b)=>a.date.localeCompare(b.date));
+    },
+    get agenda(){return this.companyEvents.filter(e=>rcMatch(this.eventType,e.type));}
+  };
+};
+
+// A single set of controls reads the same record scope as the attendance feed.
+window.rcAttendanceBar=function(){
+  return {
+    get availability(){
+      const counts=[0,0,0,0];
+      for(const row of this.allRecords){
+        if(row.onBreak)counts[1]++;
+        else if(row.isActiveDuty)counts[0]++;
+        else if(this.leaveRequests.some(r=>r.status==='approved'&&['a','h','lop','loph'].includes(r.type)&&this.isSameMemberRef(r.empId,row.member)&&r.startDate<=row.date&&(r.endDate||r.startDate)>=row.date))counts[2]++;
+        else if(['a','lop'].includes(row.statusId))counts[3]++;
+      }
+      return counts;
+    },
+    applyVisible(){
+      if(!this.hasWriteAccess('record')||!this.feature('bulk',true)||!this.bulkStatus||this.bulkStatus==='co')return;
+      const rows=this.shownRecords.filter(r=>this.selectedRows.includes(r.key)&&!this.isDateLocked(r.date));
+      const status=this.statusOptions.find(o=>o.id===this.bulkStatus);
+      if(!rows.length||!status){this.selectedRows=[];this.bulkStatus='';return this.showNote('No visible, unlocked rows selected.','error')}
+      if(!confirm('Set '+rows.length+' visible, unlocked attendance record'+(rows.length===1?'':'s')+' to '+status.label+'?'))return;
+      this.applyingBulk=true;
+      try{for(const r of rows)this.markAttendance(r.member.id,status.id,r.date)}
+      finally{this.applyingBulk=false;this.selectedRows=[];this.bulkStatus='';this.panel=''}
+    },
+
+    panel:'',openWidth:0,trigger:null,
+    statusChoices:[['all','All statuses'],['active','On duty'],['punchedout','Punched out'],['break','On break']],
+    exceptions:['absent','perm','missing','missingOut','breakOver'],
+    init(){
+      this.$watch('view',()=>{this.panel='';this.selectedRows=[];this.bulkStatus=''});
+      for(const key of ['logSearch','filterName','filterDept','logStartDate','logEndDate','quickFilter','floorFilter'])this.$watch(key,()=>{this.selectedRows=[];this.bulkStatus=''});
+    },
+    openPanel(key,button){
+      if(this.panel===key){this.closePanel();return;}
+      this.openWidth=window.innerWidth;this.trigger=button;this.panel=key;
+    },
+    closePanel(){
+      this.panel='';this.trigger?.focus({preventScroll:true});
+    },
+    get period(){
+      const a=this.logStartDate||this.initialToday,b=this.logEndDate||a;
+      if(a===b)return (a===this.initialToday?'Today, ':'')+this.dateLabel(a)+(a.slice(0,4)===this.initialToday.slice(0,4)?'':' '+a.slice(0,4));
+      return (a.slice(0,7)===b.slice(0,7)?String(Number(a.slice(-2))):this.dateLabel(a))+' – '+this.dateLabel(b);
+    },
+    get shortPeriod(){return this.logStartDate===this.initialToday && this.logEndDate===this.initialToday?'Today':this.logStartDate===this.logEndDate?this.dateLabel(this.logStartDate):'Dates';},
+    get fullRange(){
+      const start=this.logStartDate||this.initialToday,end=this.logEndDate||start;
+      return this.dateLabel(start,true)+(end===start?'':' – '+this.dateLabel(end,true))+(this.isRangeLocked(start,end)?' · Payroll locked':'');
+    },
+    get allRecords(){return this.getVisibleRecordRows(this.logSearch,'all',this.logSortField,this.logSortAsc);},
+    get shownRecords(){
+      const quick=this.getVisibleRecordRows(this.logSearch,this.quickFilter,this.logSortField,this.logSortAsc);
+      return this.getDisplayRows(this.allRecords,quick,this.punchLogs,this.initialToday);
+    },
+    get statusLabel(){
+      const labels=[...rcValues(this.quickFilter).map(k=>this.statusChoices.find(x=>x[0]===k)?.[1]),...rcValues(this.floorFilter).map(k=>this.floorLabel(k))];
+      return labels.length>1?labels.length+' selected':labels[0]||'All statuses';
+    },
+    get statusCount(){return this.shownRecords.length},
+    chooseStatus(quick,floor=''){
+      if(floor)this.floorFilter=rcToggle(this.floorFilter,floor,'');
+      else if(quick==='all'){this.quickFilter='all';this.floorFilter=''}
+      else this.quickFilter=rcToggle(this.quickFilter,quick);
+      this.selectedRows=[];
+    },
+    exportRows(){
+      this.panel='';
+      this.exportCurrentLogView(this.logSearch,this.quickFilter,this.logSortField,this.logSortAsc,this.shownRecords);
+    }
+  };
+};
+
+function readRail(){try{return localStorage.getItem('rc.smallRail')==='1'}catch{return false}}
+function setupFeatureGuards(model){
+  const writes={
+    policies:'acknowledgePolicy',leave:'submitLeave',swaps:'submitShiftSwap',entry:'submitProductionLog',company:'sendWish',recognition:'sendKudos',
+    expenses:'submitExpenseClaim',documents:'saveEmployeeDocument deleteEmployeeDocument',
+    performance:'submitSelfReview addPerformanceGoal updateGoalProgress completeManagerReview',
+    training:'assignTraining updateTrainingStatus',engage:'submitHrTicket submitPulseVote createPulseSurvey updateHrTicket',
+    assets:'addCompanyAsset returnCompanyAsset',recruiting:'addJobOpening addCandidate convertCandidateToEmployee updateCandidateStage',
+    logedit:'toggleEditLog commitEditLog adminToggleBreak',auditlog:'forceCaptcha',leaveApproval:'approveLeave rejectLeave',
+    expenseApproval:'reviewExpenseClaim',swapApproval:'reviewShiftSwap',roster:'openNewMemberForm addMember addJobHistoryEntry',
+    identity:'openPinResetModal toggleMemberVerification resetUserPin submitMemberPinReset',split:'toggleSplitShiftAccess',prodRule:'toggleProductionExemption',
+    checklists:'addChecklistTask toggleChecklistItem deleteChecklistTask',reviewWork:'reviewProductionLog bulkReviewProductionLogs',
+    paylock:'toggleMonthLock',security:'addRole removeRole saveEditRole toggleRoleAccess setRoleRank',
+    org:'addDept removeDept saveEditDept',comms:'savePoliciesNote saveCompanyAddress saveWebhookConfig sendBroadcast clearBroadcast addOfficeIp removeOfficeIp',
+    schedule:'addShift saveEditShift removeShift addHoliday saveEditHoliday removeHoliday toggleWeekOffDay setLeaveExpiryMode setPermExpiryMode',
+    catalog:'addClient addWorkstream saveTargetQuota removeClient removeWorkstream',
+    compensation:'saveCtcScheduleEntry deleteCtcSchedule',runpay:'buildAndSavePayslip'
+  };
+  const reads={attExport:'exportCurrentLogView',reportExports:'exportToPDF exportDetailedExcel exportRosterExcel exportSecurityAuditExcel',
+    prodExport:'exportProdLogExcel',documents:'openDocModal',checklists:'openChecklistModal'};
+  const protect=(name,check)=>{
+    const call=model[name];
+    if(typeof call!=='function')return;
+    model[name]=function(...args){
+      if(!check(this,...args)){this.showNote('Your role does not allow this action.','error');return false}
+      return call.apply(this,args);
+    };
+  };
+  for(const map of [writes,reads])for(const [key,names] of Object.entries(map)){
+    for(const name of names.split(' '))protect(name,self=>self.feature(key,map===writes));
+  }
+  protect('markAttendance',s=>s.feature(s.applyingBulk?'bulk':'logedit',true));
+  protect('saveMemberProfile',s=>s.profileRead!=='failed'&&(!s.editingCtcScheduleId||s.feature('compensation',true))&&s.feature(s.view==='members'?'roster':'myprofile',true));
+  protect('openRosterMemberProfile',(s,id,section)=>s.feature('roster')&&(section!=='ctc'||s.feature('compensation')));
+  protect('downloadPayslipPDF',(s,slip)=>s.feature(slip?.memberId===s.userSession?.id?'payslips':'register')||s.payrollAllowed);
+}
+
+window.rcSecurity=()=>({
+  secRole:'',draft:[],original:'',expanded:['attendance','personal','record','members','payroll','master'],
+  init(){
+    this.chooseRole(this.rankedRoles.find(r=>r!==this.activeAuthSession?.role)||this.rankedRoles[0]);
+    this.$watch('rankedRoles.join("|")',()=>{if(!this.rankedRoles.includes(this.secRole))this.chooseRole(this.rankedRoles[0])});
+    this.$watch('roleAccess',()=>{if(!this.dirty)this.chooseRole(this.secRole)});
+    this.$watch('sessionScope',()=>this.chooseRole(this.rankedRoles[0]));
+  },
+  get dirty(){return this.original!==JSON.stringify(this.draft)},
+  get canConfigure(){return !!this.secRole&&this.hasWriteAccess('master')&&this.feature('security',true)&&!this.securitySaving&&(this.isAdminAuthenticated||this.activeAuthSession?.role!==this.secRole)},
+  chooseRole(role){
+    this.secRole=role||'';
+    this.draft=[...(this.accessSnapshot()[this.secRole]||[])];
+    this.original=JSON.stringify(this.draft);
+  },
+  changeRole(select){
+    if(this.dirty&&!window.confirm('Discard unsaved permission changes?')){select.value=this.secRole;return}
+    this.chooseRole(select.value);
+  },
+  level(key){return this.permissionLevel(this.secRole,key,{[this.secRole]:this.draft})},
+  eligible(key){
+    if(key==='approvals'&&/(^|[\s_-])lead$/i.test(this.secRole.trim()))return true;
+    if(!['payroll','prodreview','approvals'].includes(key))return true;
+    return this.permissionLevel(this.secRole,key,{[this.secRole]:this.draft.filter(k=>!k.startsWith('v6:'+key+':'))})>0;
+  },
+  childEligible(group,id){
+    if(group!=='approvals'||id==='leaveApproval')return true;
+    return this.draft.some(k=>['record_write','members_write','hrsuite_write','superuser'].includes(k));
+  },
+  setLevel(key,n){
+    if(!this.canConfigure)return;
+    const native=['master','members','record','summary','dashboard','hrsuite'].includes(key);
+    const values=this.draft.filter(v=>!v.startsWith('v6:'+key+':')&&!(native&&[key,key+'_write'].includes(v)));
+    if(key==='approvals'&&n>0&&/(^|[\s_-])lead$/i.test(this.secRole.trim())&&
+       !values.some(k=>['record_write','members_write','hrsuite_write','superuser'].includes(k))){
+      values.push('v6:approvals:enabled');
+    }
+    if(native){
+      if(n>0)values.push(key);
+      if(n===2)values.push(key+'_write');
+    }else if(n<2)values.push('v6:'+key+(n===0?':off':':read'));
+    this.draft=values;
+  },
+  toggleSection(k){this.expanded=this.expanded.includes(k)?this.expanded.filter(x=>x!==k):[...this.expanded,k]},
+  async saveRole(){
+    if(!this.canConfigure)return;
+    if(this.original!==JSON.stringify(this.accessSnapshot()[this.secRole]||[]))return this.showNote('This role has changed. Reload its permissions before editing.','error');
+    if(await this.commitPermissions(this.secRole,this.draft))this.chooseRole(this.secRole);
+  }
+});
+
+window.rcFilterPreset=page=>({
+  saved:false,
+  get presetKey(){return 'rc.filters.v6.'+this.sessionScope+'.'+page},
+  get fields(){return ['filterName','filterDept',...(page==='record'?['quickFilter','floorFilter','logSearch','logSortField','logSortAsc']:['reportFilter','sortField','sortAsc'])]},
+  init(){
+    this.$watch('sessionScope',()=>{this.saved=false;this.resetFields();this.restorePreset()});
+    this.$watch('view',()=>this.restorePreset());
+    this.restorePreset();
+  },
+  resetFields(){
+    if(page==='record'){this.logSearch='';this.quickFilter='all';this.floorFilter='';this.logSortField='name';this.logSortAsc=true;this.selectedRows=[];this.bulkStatus=''}
+    else{this.reportFilter='';this.sortField='name';this.sortAsc=true}
+  },
+  savePreset(){
+    if(!this.permitted(page)||this.view!==page)return;
+    try{
+      localStorage.setItem(this.presetKey,JSON.stringify(Object.fromEntries(this.fields.map(k=>[k,this[k]]))));
+      this.saved=true;this.showNote('Filters saved on this device');
+    }catch{this.showNote('This device does not allow saved filters.','error')}
+  },
+  restorePreset(){
+    if(!this.permitted(page)||this.view!==page)return;
+    try{
+      const preset=JSON.parse(localStorage.getItem(this.presetKey)||'null');
+      this.saved=!!preset;
+      if(!preset)return;
+      this.filterDept=this.isSuperUser?rcKeep(preset.filterDept,this.departments):'';
+      this.filterName=rcKeep(preset.filterName,this.availablePersonnelOptions.map(m=>m.id));
+      if(page==='record'){
+        this.quickFilter=rcKeep(preset.quickFilter,['active','break','punchedout'],'all');
+        this.floorFilter=rcKeep(preset.floorFilter,['absent','perm','missing','missingOut','breakOver']);
+      }
+      for(const key of this.fields)if(!['filterName','filterDept','quickFilter','floorFilter'].includes(key)&&typeof preset[key]===typeof this[key])this[key]=preset[key];
+      if(page==='record'){this.selectedRows=[];this.bulkStatus=''}
+    }catch{this.saved=false}
+  },
+  clearPreset(){
+    try{localStorage.removeItem(this.presetKey)}catch{return this.showNote('Could not remove saved filters.','error')}
+    this.saved=false;this.filterName='';this.filterDept='';this.resetFields();this.showNote('Filters cleared');
+  }
+});
+
+/* Keep the schedule small. Request only the picture in use or chosen for editing. */
+function rcCelebrationService(app){
+  const key='celebration_schedule_v1', prefix='celebration_art_';
+  const table=()=>app.supabase.from('system_config');
+  const read=async name=>{
+    const result=await table().select('key,value').eq('key',name);
+    if(result.error||!Array.isArray(result.data))throw Error('Unable to read celebration settings. Please refresh.');
+    const row=result.data.find(r=>r.key===name);
+    if(row&&(!row.value||typeof row.value!=='object'))throw Error('The saved theme data is invalid.');
+    return row?row.value:null;
+  };
+  const art=async id=>(await read(prefix+id))?.image;
+  const purge=async id=>{
+    try{
+      const {error,data}=await table().delete().eq('key',prefix+id).select('key');
+      return !error&&data?.some(x=>x.key===prefix+id);
+    }catch{return false}
+  };
+  const save=async({before,revision,nextIndex,media,record,remove,canWrite})=>{
+    if(!canWrite())throw Error('Your role no longer allows this change.');
+    const latest=await read(key);
+    if((latest?.revision||'')!==revision)throw Error('The schedule changed in another session. Refresh and check the new dates.');
+    if(media){
+      if(!canWrite())throw Error('Your session changed. Reopen Celebrations.');
+      if(!await app.upsertConfigCloud(prefix+record.art,{image:media},true))throw Error('Image upload failed. Check your connection, file size and configuration access.');
+      try{
+        if(await art(record.art)!==media)throw Error();
+      }catch{
+        if(canWrite())await purge(record.art);
+        throw Error('Could not verify the uploaded picture. The schedule has not changed.');
+      }
+    }
+    if(!canWrite())throw Error('Your session changed. Refresh and try again.');
+    let response;
+    try{
+      const request=revision?table().update({value:nextIndex}).eq('key',key).eq('value->>revision',revision):table().insert({key,value:nextIndex});
+      response=await request.select('key');
+    }catch{}
+    if(response?.error||!response?.data?.some(r=>r.key===key)){
+      // Reconcile a lost response. Never remove media belonging to a confirmed schedule.
+      let found;
+      try{found=await read(key)}catch{throw Error('Save status unknown. Refresh the schedule before trying again.')}
+      if(found?.revision!==nextIndex.revision){
+        if(media&&response?.error?.code&&!found?.entries?.some(e=>e.art===record.art)&&canWrite())await purge(record.art);
+        throw Error('Could not confirm the change. Refresh the schedule and check your write access.');
+      }
+    }
+    if(before&&(remove||media)&&!nextIndex.entries.some(r=>r.art===before.art)){
+      if(!canWrite()||!await purge(before.art))return 'Schedule updated. The older image could not be removed from storage.';
+    }
+    return '';
+  };
+  const service=RevCelebrations.create({read:()=>read(key),art,save},{
+    today:()=>app.initialToday,area:()=>app.signedIn?'workspace':'login',
+    actor:()=>app.sessionScope,
+    write:()=>app.signedIn&&!app.isImpersonating&&app.hasWriteAccess('master')&&app.feature('celebrations',true),
+    scene:d=>'assets/login-'+rcSceneForDay(d).key+'.webp',
+    display:value=>{app.celebrationToday=value},
+    audit:(verb,rec)=>app.recordAuditLog('CELEBRATION_'+verb,{id:rec.id,name:rec.title},'celebrations','',rec.area+' · '+rec.start+' to '+rec.end,app.initialToday)
+  });
+  return service;
+}
+
+/* Display labels are shared by the employee, reviewer and notifications views.
+   The stored attendance codes and all amounts stay in the original model. */
+function rcRequestLabel(type) {
+  const raw=String(type??'').trim(), code=raw.toLowerCase();
+  switch(code){
+    case '1p': return 'Permission · 1 hour';
+    case '2p': return 'Permission · 2 hours';
+    case 'h': return 'Half day';
+    case 'a': return 'Absent';
+    case 'wfh': return 'Work from home';
+    case 'lop': return 'Loss of pay';
+    case 'lop1': return 'Loss of pay · 1 hour';
+    case 'lop2': return 'Loss of pay · 2 hours';
+    case 'loph': return 'Loss of pay · Half day';
+    case 'co': return 'Leave credit';
+    default: return this.statusOptions.find(s=>s.id===code)?.label || raw || 'Time off';
+  }
+}
+
+window.rcAttendanceView=function(){
+  const labels={p:'Present',wfh:'WFH','1p':'1h perm.','2p':'2h perm.',h:'Half day',fh:'Holiday',a:'Absent',
+    lop:'LOP',lop1:'1h LOP',lop2:'2h LOP',loph:'½ LOP',w:'Weekend',co:'Credit'};
+  const shades={p:'green',wfh:'blue','1p':'orange','2p':'orange',h:'orange',fh:'violet',a:'red',lop:'red',
+    lop1:'red',lop2:'red',loph:'red',co:'green',w:'slate'};
+  const compact={w:'Off',h:'Half',fh:'Hol',co:'CR','1p':'1h P','2p':'2h P',lop1:'1h L',lop2:'2h L',loph:'½ L'};
+  const number=value=>Number(Number(value||0).toFixed(3));
+  return {
+    chooseMonth(step){
+      const first=rcDateKey(this.calYear,this.calMonth+step,1);
+      this.selectDay(first.slice(0,7)===this.initialToday.slice(0,7)?this.initialToday:first);
+    },
+    selectDay(date){
+      if(!date)return;
+      const d=rcDay(date);
+      this.calYear=d.getUTCFullYear();
+      this.calMonth=d.getUTCMonth();
+      this.selectedCalDate=date;
+    },
+    inspectDay(date){
+      this.selectDay(date);
+      this.$nextTick(()=>{
+        const details=this.$refs.shiftDetails,calendar=this.$refs.monthGrid;
+        if(details&&calendar&&details.getBoundingClientRect().top>=calendar.getBoundingClientRect().bottom){
+          details.scrollIntoView({block:'nearest'});
+        }
+      });
+    },
+    get outsideWindow(){
+      return !!this.scopeStartStr && rcDateKey(this.calYear,this.calMonth,1)<this.scopeStartStr;
+    },
+    get monthTotals(){
+      const m=this.individualStats?.metrics||{};
+      return [
+        ['Present',m.presentMTD??0,'days','calendar-check','green'],
+        ['Leave',m.lvMTD??0,'days','tree-palm','blue'],
+        ['Permission',m.prmUsedMTD??0,'hrs','timer','orange'],
+        ['Loss of pay',m.lopMTD??0,'days','calendar-minus','red'],
+        ['Avg. active',this.formatBreakDisplay(m.avgActiveMTD),'','activity','blue'],
+        ['Avg. break',this.formatBreakDisplay(m.avgBreakMTD),'','coffee','violet']
+      ].map(([label,value,unit,icon,tone])=>({label,value,unit:value===1?unit.replace(/s$/,''):unit,icon,tone}));
+    },
+    get attendanceCells(){
+      return this.calendarDays.map(cell=>{
+        if(cell.isEmpty)return cell;
+        const code=cell.status || (cell.hasHoliday?'fh':'');
+        const events=[cell.hasHoliday&&code!=='fh'?'Holiday':'',cell.hasBirthday?'Birthday':'',cell.hasAnniversary?'Anniversary':''].filter(Boolean);
+        const full=code?this.requestLabel(code):cell.dateStr>this.initialToday?'Upcoming':'No status recorded';
+        return {...cell,full,tone:shades[code]||'',short:labels[code]||code,compact:compact[code]||this.statusOptions.find(s=>s.id===code)?.display||code,
+          description:[this.dateLabel(cell.dateStr,true),full,...events].join(' · ')};
+      });
+    },
+    get focusDay(){
+      return this.attendanceCells.find(d=>d.dateStr===this.selectedCalDate)||{};
+    },
+    get shiftTimes(){
+      const log=this.punchLogs[this.selectedCalDate]?.[this.userSession?.id]||{};
+      const current=this.getActiveShiftDate()===this.selectedCalDate;
+      const breaks=log.breaks||[];
+      const active=current?this.liveActiveMins:this.getActiveMinsForLog(log,this.selectedCalDate);
+      const rest=current?this.liveTotalBreakMins:this.calculateTotalBreakMins(breaks.filter(b=>b.end));
+      return [
+        ['Punch in',log.in||'—','log-in'],
+        ['Punch out',log.out||(current&&log.in?'In progress':'—'),'log-out'],
+        ['Active time',log.in&&(current||log.out)?this.formatBreakDisplay(active):'—','clock-3'],
+        ['Break time',log.in||breaks.length?this.formatBreakDisplay(rest):'—','coffee']
+      ];
+    },
+    showBreaksForDay(){
+      if(!this.permitted('breaks')||this.selectedCalDate>this.getActiveShiftDate())return;
+      this.breakTarget=this.selectedCalDate;
+      this.go('breaks');
+    },
+    get allowances(){
+      const m=this.individualStats?.metrics||{};
+      return [
+        ['Leave','day',m.leaveQuotaYTD,m.usedLeavesYTD,m.remainingLeavesYTD,this.leaveExpiryMode,'blue'],
+        ['Permission','hr',m.permQuotaYTD,m.prmUsedYTD,m.prmAvailYTD,this.permExpiryMode,'orange']
+      ].map(([label,unit,quota=0,used=0,left=0,mode,tone])=>{
+        const over=left<0;
+        const usage=quota>0?Math.round(used*100/quota):used>0?100:0;
+        const balance=number(Math.abs(left));
+        return {label,unit,quota:number(quota),used:number(used),period:mode==='month'?'Monthly':'Year to date',
+          tone:over?'red':tone,pct:Math.min(100,Math.max(0,usage)),over,
+          summary:balance+' '+unit+(balance===1?'':'s')+(over?' over':' left')};
+      });
+    }
+  };
+};
+
+/* Personal files are scoped to the signed-in employee. These form fields are
+   local to this page, separate from HR's selected employee in the directory. */
+window.rcPersonalFiles=function(){
+  const empty=()=>({title:'',category:'Offer Letter',fileUrl:'',expiryDate:''});
+  return {
+    statusFilter:'all',categoryFilter:'',fileQuery:'',editingFile:false,docBusy:false,removeId:'',
+    sourceMode:'file',docForm:empty(),docFileToUpload:null,fileLimit:15,fileError:'',
+    get docTargetMemberId(){return this.userSession?.id||''},
+    get allowFileAdd(){return this.permitted('documents')&&this.feature('documents',true)},
+    get allowFileDelete(){return this.allowFileAdd&&this.hasWriteAccess('members')},
+    get personalFiles(){
+      if(!this.permitted('documents')||!this.docTargetMemberId)return [];
+      return this.getDocumentsForMember(this.docTargetMemberId).map(d=>{
+        const days=d.expiryDate?Math.round((rcDay(d.expiryDate)-rcDay(this.initialToday))/86400000):null;
+        const flag=days===null||!Number.isFinite(days)?'none':days<0?'expired':days<=30?'soon':'valid';
+        const label=flag==='expired'?'Expired':flag==='soon'?(days===0?'Expires today':days===1?'1 day left':days+' days left'):flag==='valid'?'Valid':'No expiry';
+        let href='';
+        try{const url=new URL(d.fileUrl);if(['http:','https:'].includes(url.protocol))href=url.href}catch{}
+        return {...d,href,flag,label,title:d.title||'Untitled document',category:d.category||'General'};
+      }).sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
+    },
+    get fileCategories(){return [...new Set(this.personalFiles.map(d=>d.category))].sort((a,b)=>a.localeCompare(b))},
+    get fileGroups(){
+      const docs=this.personalFiles;
+      return [
+        {key:'all',title:'All documents',icon:'files',count:docs.length,hue:'blue'},
+        {key:'soon',title:'Expiring in 30 days',icon:'calendar-clock',count:docs.filter(d=>d.flag==='soon').length,hue:'orange'},
+        {key:'expired',title:'Expired',icon:'clock-alert',count:docs.filter(d=>d.flag==='expired').length,hue:'red'}
+      ];
+    },
+    get filteredFiles(){
+      const q=this.fileQuery.trim().toLowerCase();
+      return this.personalFiles.filter(d=>rcMatch(this.statusFilter,d.flag)&&
+        rcMatch(this.categoryFilter,d.category)&&[d.title,d.category,d.uploadedBy].join(' ').toLowerCase().includes(q));
+    },
+    clearFileFilters(){
+      this.fileQuery='';this.categoryFilter='';this.statusFilter='all';this.fileLimit=15;this.removeId='';
+    },
+    closeFileEditor(){
+      this.docForm=empty();this.docFileToUpload=null;this.fileError='';this.editingFile=false;this.sourceMode='file';
+      this.$nextTick(()=>this.$refs.addPersonalFile?.focus({preventScroll:true}));
+    },
+    addPersonalFile(){
+      if(!this.allowFileAdd||this.docBusy)return;
+      this.removeId='';this.editingFile=true;
+      this.$nextTick(()=>this.$refs.personalTitle?.focus());
+    },
+    async savePersonalFile(){
+      if(!this.allowFileAdd||this.docBusy)return;
+      this.fileError='';
+      if(!this.docForm.title.trim()){this.fileError='Enter a document title.';return}
+      if(this.sourceMode==='file'){
+        this.docForm.fileUrl='';
+        if(!this.docFileToUpload){this.fileError='Choose a file to upload.';return}
+      }else{
+        this.docFileToUpload=null;
+        try{if(!['https:','http:'].includes(new URL(this.docForm.fileUrl).protocol))throw Error()}
+        catch{this.fileError='Use a complete link starting with https:// or http://.';return}
+      }
+      const owner=this.sessionScope;
+      this.docBusy=true;
+      try{
+        const ok=await this.saveEmployeeDocument();
+        if(this.sessionScope!==owner)return;
+        if(ok===true){this.clearFileFilters();this.closeFileEditor()}
+        else this.fileError='Save was not confirmed. Check the file or link and try again.';
+      }finally{this.docBusy=false}
+    },
+    async removePersonalFile(id){
+      if(!this.allowFileDelete||this.docBusy||this.removeId!==id||!this.personalFiles.some(d=>d.id===id))return;
+      this.docBusy=true;
+      try{
+        if(await this.deleteEmployeeDocument(id)){
+          this.removeId='';
+          this.categoryFilter=rcKeep(this.categoryFilter,this.fileCategories);
+        }
+      }finally{this.docBusy=false}
+    }
+  };
+};
+
+;
+/* RevCentric Workday | 4 of 4 | datepicker.js */
+/* RevCentric Workspace · Modern Drop-In Date & Month Picker
+ * Automatically enhances all <input type="date"> and <input type="month"> fields
+ * (including Alpine x-if views and modals) without altering DOM structure or bindings.
+ */
+(() => {
+  'use strict';
+
+  const MONTHS_FULL = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
+  const MONTHS_SHORT = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+  ];
+  const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+
+  const RANGE_PAIRS = [
+    ['prodRangeStart', 'prodRangeEnd'],
+    ['logStartDate', 'logEndDate'],
+    ['summaryStartDate', 'summaryEndDate'],
+    ['payslipFeeder.startDate', 'payslipFeeder.endDate'],
+    ['newLeave.startDate', 'newLeave.endDate'],
+    ['profileForm.effectiveFrom', 'profileForm.effectiveTo']
+  ];
+
+  const nativeValueSetter = Object.getOwnPropertyDescriptor(
+    window.HTMLInputElement.prototype,
+    'value'
+  )?.set;
+
+  const pad2 = (n) => (n < 10 ? '0' + n : String(n));
+  const fmtDate = (y, m, d) => `${y}-${pad2(m + 1)}-${pad2(d)}`;
+  const fmtMonth = (y, m) => `${y}-${pad2(m + 1)}`;
+
+  function parseISO(str) {
+    if (!str || typeof str !== 'string') return null;
+    const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str.trim());
+    if (dm) {
+      const y = +dm[1], m = +dm[2] - 1, d = +dm[3];
+      const dt = new Date(y, m, d);
+      if (dt.getFullYear() === y && dt.getMonth() === m && dt.getDate() === d) {
+        return { y, m, d };
+      }
+      return null;
+    }
+    const mm = /^(\d{4})-(\d{2})$/.exec(str.trim());
+    if (mm) {
+      const y = +mm[1], m = +mm[2] - 1;
+      if (m >= 0 && m <= 11) return { y, m, d: 1 };
+    }
+    return null;
+  }
+
+  function todayParts() {
+    const now = new Date();
+    return { y: now.getFullYear(), m: now.getMonth(), d: now.getDate() };
+  }
+
+  function isTargetInput(el) {
+    if (!el || el.tagName !== 'INPUT') return false;
+    const t = el.type;
+    if (t !== 'date' && t !== 'month') return false;
+    if (el.disabled || el.readOnly) return false;
+    if (el.closest('[inert]')) return false;
+    return true;
+  }
+
+  function findRangeBounds(input) {
+    if (!input || input.type !== 'date') return null;
+    const model = input.getAttribute('x-model') || '';
+    if (!model) return null;
+    const pair = RANGE_PAIRS.find(([a, b]) => a === model || b === model);
+    if (!pair) return null;
+    const scope =
+      input.closest('form, .ra-range, .ws-toolbar, .rc-card, .rc-leave-panel, aside, section') ||
+      document;
+    const startEl = scope.querySelector(`input[type="date"][x-model="${pair[0]}"]`);
+    const endEl = scope.querySelector(`input[type="date"][x-model="${pair[1]}"]`);
+    if (!startEl || !endEl) return null;
+    const s = startEl.value && parseISO(startEl.value) ? startEl.value : '';
+    const e = endEl.value && parseISO(endEl.value) ? endEl.value : '';
+    if (s && e && s <= e) return { start: s, end: e };
+    return null;
+  }
+
+  function isDateDisabled(iso, input) {
+    if (!input) return false;
+    const min = input.min ? input.min.slice(0, 10) : '';
+    const max = input.max ? input.max.slice(0, 10) : '';
+    if (min && iso < min) return true;
+    if (max && iso > max) return true;
+    return false;
+  }
+
+  function isMonthDisabled(ym, input) {
+    if (!input) return false;
+    const min = input.min ? input.min.slice(0, 7) : '';
+    const max = input.max ? input.max.slice(0, 7) : '';
+    if (min && ym < min) return true;
+    if (max && ym > max) return true;
+    return false;
+  }
+
+  function commitValue(input, val) {
+    if (!input) return;
+    if (nativeValueSetter) nativeValueSetter.call(input, val);
+    else input.value = val;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  // State
+  let pop = null;
+  let activeInput = null;
+  let mode = 'date';        // 'date' | 'month'
+  let view = 'days';        // 'days' | 'months' | 'years'
+  let viewYear = 2026;
+  let viewMonth = 0;        // 0-11
+  let decadeStart = 2020;
+  let focusISO = '';        // Keyboard-focused date/month
+  let rafPos = 0;
+  let justHandledMouseDown = false;
+
+  const CHEV_L = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
+  const CHEV_R = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
+
+  function ensurePopover() {
+    if (pop) return pop;
+    pop = document.createElement('div');
+    pop.className = 'rc-dp';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-modal', 'false');
+    pop.setAttribute('hidden', '');
+
+    // Keep focus on the bound input so @focusout handlers (like .ra-bar) never close parent panels
+    pop.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+
+    // Stop click propagation so Alpine @click.outside / @click.away never close parent panels
+    pop.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const btn = e.target.closest('button[data-act]');
+      if (!btn || btn.disabled) return;
+      handleAction(btn.dataset.act, btn.dataset.val);
+    });
+
+    document.body.appendChild(pop);
+    return pop;
+  }
+
+  function handleAction(act, val) {
+    if (!activeInput) return;
+
+    if (act === 'prev') {
+      if (view === 'days') {
+        viewMonth--;
+        if (viewMonth < 0) { viewMonth = 11; viewYear--; }
+      } else if (view === 'months') {
+        viewYear--;
+      } else {
+        decadeStart -= 12;
+      }
+      render();
+      return;
+    }
+
+    if (act === 'next') {
+      if (view === 'days') {
+        viewMonth++;
+        if (viewMonth > 11) { viewMonth = 0; viewYear++; }
+      } else if (view === 'months') {
+        viewYear++;
+      } else {
+        decadeStart += 12;
+      }
+      render();
+      return;
+    }
+
+    if (act === 'switch-view') {
+      if (view === 'days') {
+        view = 'months';
+      } else if (view === 'months') {
+        decadeStart = Math.floor(viewYear / 12) * 12;
+        view = 'years';
+      } else {
+        view = mode === 'month' ? 'months' : 'days';
+      }
+      render();
+      return;
+    }
+
+    if (act === 'pick-year') {
+      viewYear = +val;
+      view = 'months';
+      render();
+      return;
+    }
+
+    if (act === 'pick-month') {
+      const m = +val;
+      if (mode === 'month') {
+        const ym = fmtMonth(viewYear, m);
+        if (!isMonthDisabled(ym, activeInput)) {
+          commitValue(activeInput, ym);
+          close();
+        }
+      } else {
+        viewMonth = m;
+        view = 'days';
+        render();
+      }
+      return;
+    }
+
+    if (act === 'pick-day') {
+      if (!isDateDisabled(val, activeInput)) {
+        commitValue(activeInput, val);
+        close();
+      }
+      return;
+    }
+
+    if (act === 'today') {
+      const t = todayParts();
+      if (mode === 'month') {
+        const ym = fmtMonth(t.y, t.m);
+        if (!isMonthDisabled(ym, activeInput)) {
+          commitValue(activeInput, ym);
+          close();
+        }
+      } else {
+        const iso = fmtDate(t.y, t.m, t.d);
+        if (!isDateDisabled(iso, activeInput)) {
+          commitValue(activeInput, iso);
+          close();
+        }
+      }
+      return;
+    }
+
+    if (act === 'clear') {
+      commitValue(activeInput, '');
+      close();
+    }
+  }
+
+  function render() {
+    if (!pop || !activeInput) return;
+    const t = todayParts();
+    const todayISO = fmtDate(t.y, t.m, t.d);
+    const todayYM = fmtMonth(t.y, t.m);
+    const curVal = (activeInput.value || '').trim();
+    const canClear = !activeInput.required;
+
+    let headingText = '';
+    let headingTitle = '';
+    if (view === 'days') {
+      headingText = `${MONTHS_FULL[viewMonth]} ${viewYear}`;
+      headingTitle = 'Select month and year';
+    } else if (view === 'months') {
+      headingText = String(viewYear);
+      headingTitle = 'Select year';
+    } else {
+      headingText = `${decadeStart} – ${decadeStart + 11}`;
+      headingTitle = 'Back to calendar';
+    }
+
+    let bodyHTML = '';
+
+    if (view === 'days') {
+      const range = findRangeBounds(activeInput);
+      const firstDow = new Date(viewYear, viewMonth, 1).getDay();
+      const daysInCur = new Date(viewYear, viewMonth + 1, 0).getDate();
+      const daysInPrev = new Date(viewYear, viewMonth, 0).getDate();
+
+      const cells = [];
+      for (let i = 0; i < 42; i++) {
+        let cy = viewYear, cm = viewMonth, cd = 0, outside = false;
+        if (i < firstDow) {
+          outside = true;
+          cm = viewMonth - 1;
+          if (cm < 0) { cm = 11; cy--; }
+          cd = daysInPrev - firstDow + i + 1;
+        } else if (i >= firstDow + daysInCur) {
+          outside = true;
+          cm = viewMonth + 1;
+          if (cm > 11) { cm = 0; cy++; }
+          cd = i - firstDow - daysInCur + 1;
+        } else {
+          cd = i - firstDow + 1;
+        }
+
+        const iso = fmtDate(cy, cm, cd);
+        const disabled = isDateDisabled(iso, activeInput);
+        const selected = curVal === iso;
+        const isToday = todayISO === iso;
+        const isFocused = focusISO === iso;
+        const inRange = !!(range && iso > range.start && iso < range.end);
+        const isRangeEdge = !!(range && (iso === range.start || iso === range.end));
+
+        const cls = ['rc-dp-day'];
+        if (outside) cls.push('is-out');
+        if (isToday) cls.push('is-today');
+        if (inRange) cls.push('is-range');
+        if (isRangeEdge) cls.push('is-edge');
+        if (selected) cls.push('is-sel');
+        if (isFocused) cls.push('is-kbd');
+
+        cells.push(
+          `<button type="button" class="${cls.join(' ')}" data-act="pick-day" data-val="${iso}"` +
+          `${disabled ? ' disabled' : ''}` +
+          `${selected ? ' aria-selected="true"' : ''}` +
+          `${isToday ? ' aria-current="date"' : ''}` +
+          ` aria-label="${MONTHS_FULL[cm]} ${cd}, ${cy}">${cd}</button>`
+        );
+      }
+
+      bodyHTML =
+        `<div class="rc-dp-wk" aria-hidden="true">${WEEKDAYS.map(w => `<span>${w}</span>`).join('')}</div>` +
+        `<div class="rc-dp-days" role="grid">${cells.join('')}</div>`;
+    } else if (view === 'months') {
+      const selParts = parseISO(curVal);
+      const items = MONTHS_SHORT.map((label, m) => {
+        const ym = fmtMonth(viewYear, m);
+        const disabled = mode === 'month' && isMonthDisabled(ym, activeInput);
+        const selected = selParts && selParts.y === viewYear && selParts.m === m;
+        const isCur = t.y === viewYear && t.m === m;
+        const cls = ['rc-dp-cell'];
+        if (isCur) cls.push('is-today');
+        if (selected) cls.push('is-sel');
+        return `<button type="button" class="${cls.join(' ')}" data-act="pick-month" data-val="${m}"${disabled ? ' disabled' : ''}${selected ? ' aria-selected="true"' : ''}>${label}</button>`;
+      });
+      bodyHTML = `<div class="rc-dp-grid">${items.join('')}</div>`;
+    } else {
+      const selParts = parseISO(curVal);
+      const items = [];
+      for (let y = decadeStart; y < decadeStart + 12; y++) {
+        const selected = selParts && selParts.y === y;
+        const isCur = t.y === y;
+        const cls = ['rc-dp-cell'];
+        if (isCur) cls.push('is-today');
+        if (selected) cls.push('is-sel');
+        items.push(`<button type="button" class="${cls.join(' ')}" data-act="pick-year" data-val="${y}"${selected ? ' aria-selected="true"' : ''}>${y}</button>`);
+      }
+      bodyHTML = `<div class="rc-dp-grid">${items.join('')}</div>`;
+    }
+
+    const todayDisabled = mode === 'month'
+      ? isMonthDisabled(todayYM, activeInput)
+      : isDateDisabled(todayISO, activeInput);
+
+    pop.innerHTML =
+      `<div class="rc-dp-head">` +
+        `<button type="button" class="rc-dp-nav" data-act="prev" aria-label="Previous">${CHEV_L}</button>` +
+        `<button type="button" class="rc-dp-title" data-act="switch-view" title="${headingTitle}">${headingText}</button>` +
+        `<button type="button" class="rc-dp-nav" data-act="next" aria-label="Next">${CHEV_R}</button>` +
+      `</div>` +
+      bodyHTML +
+      `<div class="rc-dp-foot">` +
+        `<button type="button" class="rc-dp-btn rc-dp-today" data-act="today"${todayDisabled ? ' disabled' : ''}>${mode === 'month' ? 'This Month' : 'Today'}</button>` +
+        (canClear ? `<button type="button" class="rc-dp-btn rc-dp-clear" data-act="clear"${curVal ? '' : ' disabled'}>Clear</button>` : '') +
+      `</div>`;
+
+    position();
+  }
+
+  function position() {
+    if (!pop || !activeInput || pop.hasAttribute('hidden')) return;
+    if (!document.body.contains(activeInput)) { close(); return; }
+
+    const rect = activeInput.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) { close(); return; }
+
+    const margin = 10;
+    const gap = 6;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const pw = pop.offsetWidth || 284;
+    const ph = pop.offsetHeight || 312;
+
+    let left = rect.left;
+    if (left + pw > vw - margin) left = Math.max(margin, rect.right - pw);
+    if (left < margin) left = margin;
+
+    let top = rect.bottom + gap;
+    if (top + ph > vh - margin && rect.top - gap - ph >= margin) {
+      top = rect.top - gap - ph;
+    } else if (top + ph > vh - margin) {
+      top = Math.max(margin, vh - ph - margin);
+    }
+
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  }
+
+  function schedulePosition() {
+    if (!activeInput || rafPos) return;
+    rafPos = requestAnimationFrame(() => {
+      rafPos = 0;
+      position();
+    });
+  }
+
+  function open(input) {
+    if (!isTargetInput(input)) return;
+    ensurePopover();
+
+    activeInput = input;
+    mode = input.type === 'month' ? 'month' : 'date';
+    view = mode === 'month' ? 'months' : 'days';
+
+    const parsed = parseISO(input.value) || parseISO(input.min) || todayParts();
+    viewYear = parsed.y;
+    viewMonth = parsed.m;
+    decadeStart = Math.floor(viewYear / 12) * 12;
+    focusISO = input.value || (mode === 'month' ? fmtMonth(parsed.y, parsed.m) : fmtDate(parsed.y, parsed.m, parsed.d));
+
+    pop.setAttribute('aria-label', mode === 'month' ? 'Choose month' : 'Choose date');
+    pop.removeAttribute('hidden');
+    activeInput.classList.add('rc-dp-active');
+    render();
+  }
+
+  function close() {
+    if (activeInput) {
+      activeInput.classList.remove('rc-dp-active');
+      activeInput = null;
+    }
+    if (pop) pop.setAttribute('hidden', '');
+    if (rafPos) { cancelAnimationFrame(rafPos); rafPos = 0; }
+  }
+
+  // Capture-phase interaction hooks on all native date/month inputs
+  document.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    const input = e.target && e.target.tagName === 'INPUT' ? e.target : null;
+    if (input && isTargetInput(input)) {
+      e.preventDefault();
+      justHandledMouseDown = true;
+      setTimeout(() => { justHandledMouseDown = false; }, 350);
+      if (activeInput === input && pop && !pop.hasAttribute('hidden')) {
+        close();
+      } else {
+        input.focus({ preventScroll: true });
+        open(input);
+      }
+      return;
+    }
+    if (activeInput && pop && !pop.hasAttribute('hidden') && !pop.contains(e.target)) {
+      close();
+    }
+  }, true);
+
+  document.addEventListener('click', (e) => {
+    const input = e.target && e.target.tagName === 'INPUT' ? e.target : null;
+    if (input && isTargetInput(input)) {
+      e.preventDefault();
+      if (justHandledMouseDown) {
+        justHandledMouseDown = false;
+        return;
+      }
+      if (activeInput === input && pop && !pop.hasAttribute('hidden')) {
+        close();
+      } else {
+        input.focus({ preventScroll: true });
+        open(input);
+      }
+    }
+  }, true);
+
+  // Keyboard support (Escape closes picker only, arrows move date, Enter commits)
+  window.addEventListener('keydown', (e) => {
+    const targetIsPickerInput = isTargetInput(e.target);
+
+    if (!activeInput || !pop || pop.hasAttribute('hidden')) {
+      if (targetIsPickerInput && (e.key === 'ArrowDown' || e.key === ' ' || e.key === 'Enter')) {
+        if (e.key === 'Enter' && e.target.form) return; // Allow normal form submit if already filled
+        e.preventDefault();
+        open(e.target);
+      }
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      close();
+      return;
+    }
+
+    if (e.key === 'Tab') {
+      close();
+      return;
+    }
+
+    if (mode === 'date' && view === 'days') {
+      const stepMap = {
+        ArrowLeft: -1,
+        ArrowRight: 1,
+        ArrowUp: -7,
+        ArrowDown: 7
+      };
+      if (e.key in stepMap) {
+        e.preventDefault();
+        const base = parseISO(focusISO) || parseISO(activeInput.value) || todayParts();
+        const next = new Date(base.y, base.m, base.d + stepMap[e.key]);
+        viewYear = next.getFullYear();
+        viewMonth = next.getMonth();
+        focusISO = fmtDate(viewYear, viewMonth, next.getDate());
+        render();
+        return;
+      }
+      if (e.key === 'PageUp' || e.key === 'PageDown') {
+        e.preventDefault();
+        handleAction(e.key === 'PageUp' ? 'prev' : 'next');
+        return;
+      }
+      if (e.key === 'Enter' && focusISO && !isDateDisabled(focusISO, activeInput)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        commitValue(activeInput, focusISO);
+        close();
+      }
+    }
+  }, true);
+
+  window.addEventListener('scroll', schedulePosition, true);
+  window.addEventListener('resize', schedulePosition, { passive: true });
+})();
+
+
+;
+// Categorical filters. Scalar values from earlier saved presets still work.
+function rcValues(input) {
+  return Array.isArray(input) ? input.map(String) : input == null || input === '' || input === 'all' ? [] : [String(input)];
+}
+function rcIncludes(input, value) {
+  const list = rcValues(input);
+  return value === 'all' ? !list.length : list.includes(String(value));
+}
+function rcMatch(input, value) {
+  const list=rcValues(input);
+  return !list.length || list.includes(String(value));
+}
+function rcToggle(input, value, empty='all') {
+  if (value === 'all') return empty;
+  const list=new Set(rcValues(input)), key=String(value);
+  if(!list.delete(key)) list.add(key);
+  return list.size ? [...list] : empty;
+}
+function rcKeep(input, allowed, empty='') {
+  const keys=new Set(allowed.map(String)), result=rcValues(input).filter(k=>keys.has(k));
+  return result.length ? [...new Set(result)] : empty;
+}
+function rcPeople(people) {
+  return people.map(m=>[m.id,m.name||m.empId,m.empId||'']);
+}
+function rcMonths(rows) {
+  return [...new Set(rows.map(r=>r.month || r.startDate?.slice(0,7)).filter(Boolean))].sort().reverse();
+}
+// Render in the document layer so sticky toolbars and scrolling cards cannot clip the list.
+document.addEventListener('alpine:init',()=>{
+  let closeCurrent=null,serial=0;
+  Alpine.directive('picks',(button,{expression},{evaluateLater,effect,cleanup})=>{
+    const read=evaluateLater(expression), name=button.getAttribute('aria-label'), empty=button.dataset.empty||'';
+    let lastScope,values=[],choices=[],popup=null,search,list,summary,all,close;
+    const id='rc-pick-'+(++serial);
+    const make=(tag,cls,txt)=>{
+      const el=document.createElement(tag);el.className=cls;
+      if(txt!=null)el.textContent=txt;
+      if(tag==='button')el.type='button';
+      return el;
+    };
+    const label=make('span','rc-pick-label');
+    button.append(label);
+    button.setAttribute('aria-haspopup','dialog');
+    button.setAttribute('aria-expanded','false');
+    const publish=picks=>button.dispatchEvent(new CustomEvent('rc-pick',{detail:picks.length?picks:empty,bubbles:true}));
+    function draw(){
+      if(!popup)return;
+      const q=search.value.toLowerCase().trim();
+      const shown=choices.filter(x=>x.full.toLowerCase().includes(q));
+      const keys=new Set(values);
+      const scroll=list.scrollTop,focused=document.activeElement?.dataset?.pick;
+      list.replaceChildren();
+      for(const item of shown){
+        const row=make('label','rc-pick-row'), check=make('input','');
+        check.type='checkbox';check.dataset.pick=item.key;check.checked=keys.has(item.key);
+        row.append(check,make('span','',item.text));
+        if(item.hint && item.hint!==item.text)row.append(make('small','',item.hint));
+        list.append(row);
+        if(item.key===focused)check.focus({preventScroll:true});
+      }
+      if(!shown.length)list.append(make('p','rc-pick-none',q?'No matches':'No options available'));
+      list.scrollTop=scroll;
+      summary.textContent=values.length?values.length+' selected':'No restrictions';
+      all.textContent=q?'Select matches':'Select all';
+      all.disabled=!shown.length || shown.every(x=>keys.has(x.key));
+      all.onclick=()=>publish([...new Set([...values,...shown.map(x=>x.key)])]);
+    }
+    function place(){
+      if(!popup)return;
+      const r=button.getBoundingClientRect(),w=innerWidth,h=window.visualViewport?.height||innerHeight;
+      if(!r.width||r.bottom<0||r.top>innerHeight)return close(false);
+      const down=h-r.bottom-12, up=r.top-12, above=down<285&&up>down;
+      const height=Math.min(403,h-20,Math.max(225,above?up:down));
+      popup.style.maxHeight=height+'px';
+      popup.style.left=Math.max(8,Math.min(w-popup.offsetWidth-8,r.left))+'px';
+      popup.style.top=Math.max(8,Math.min(h-popup.offsetHeight-8,above?r.top-popup.offsetHeight-6:r.bottom+6))+'px';
+    }
+    function open(){
+      if(popup)return close(true);
+      closeCurrent?.(false);
+      popup=make('div','rc-picker');
+      popup.id=id;popup.setAttribute('role','dialog');popup.setAttribute('aria-label',name);
+      button.setAttribute('aria-expanded','true');button.setAttribute('aria-controls',id);
+      const head=make('div','rc-pick-head'),clear=make('button','','Clear'),foot=make('div','rc-pick-foot'),done=make('button','rc-pick-done','Done');
+      head.append(make('strong','',name),clear);
+      search=make('input','rc-pick-find');search.type='search';search.placeholder='Search options';search.setAttribute('aria-label','Search options');
+      search.autocomplete='off';search.oninput=()=>{list.scrollTop=0;draw();place()};
+      list=make('div','rc-pick-list custom-scrollbar');
+      list.onchange=e=>{
+        const key=e.target.dataset.pick;
+        if(key!=null)publish(e.target.checked?[...values,key]:values.filter(k=>k!==key));
+      };
+      all=make('button','','Select all');summary=make('span','');summary.setAttribute('aria-live','polite');
+      clear.onclick=()=>{search.value='';publish([]);draw()};done.onclick=()=>close(true);
+      foot.append(all,summary,done);
+      popup.append(head,search,list,foot);
+      document.body.append(popup);
+      const outside=e=>{if(popup&&!popup.contains(e.target)&&!button.contains(e.target))close(false)};
+      const onScroll=e=>{if(!popup?.contains(e.target))place()};
+      popup.onkeydown=e=>{
+        if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close(true)}
+        if(e.key==='Tab'&&((e.shiftKey&&e.target===clear)||(!e.shiftKey&&e.target===done))){e.preventDefault();close(true)}
+      };
+      close=closeCurrent=(focus=false)=>{
+        if(!popup)return;
+        document.removeEventListener('pointerdown',outside,true);document.removeEventListener('focusin',outside,true);
+        window.removeEventListener('resize',place);window.visualViewport?.removeEventListener('resize',place);
+        window.removeEventListener('scroll',onScroll,true);
+        popup.remove();popup=null;closeCurrent=null;
+        button.removeAttribute('aria-controls');button.setAttribute('aria-expanded','false');
+        if(focus)button.focus({preventScroll:true});
+      };
+      document.addEventListener('pointerdown',outside,true);document.addEventListener('focusin',outside,true);
+      window.addEventListener('scroll',onScroll,true);window.addEventListener('resize',place);
+      window.visualViewport?.addEventListener('resize',place);
+      draw();place();if(popup)(innerWidth>600?search:clear).focus({preventScroll:true});
+    }
+    button.addEventListener('click',open);
+    effect(()=>read(([selection,items,scope])=>{
+      if(popup&&lastScope!==scope)close(false);
+      lastScope=scope;
+      values=rcValues(selection);
+      const unique=new Map();
+      for(const item of items){
+        const [id,text,hint]=Array.isArray(item)?item:[item,item,''];
+        if(id==null||id==='')continue;
+        const key=String(id);
+        unique.set(key,{key,text:String(text??key),hint:String(hint||''),full:[text,hint].filter(Boolean).join(' · ')});
+      }
+      choices=[...unique.values()];
+      const names=values.map(k=>unique.get(k)?.text||'Unavailable');
+      const noun=({filterDept:'departments',prodReviewDept:'departments',filterName:'people',prodReviewMember:'people',rosterFilter:'filters',yearFilter:'periods',payslipMonthFilter:'months',categoryFilter:'categories',auditActions:'actions',auditActors:'actors',historyStatus:'statuses'})[button.dataset.filterKey]||'selected';
+      label.textContent=!values.length?button.dataset.all:names.length===1?names[0]:names.length+' '+noun;
+      button.dataset.active=String(values.length>0);
+      button.title=names.join(', ')||button.dataset.all;
+      button.setAttribute('aria-description',button.title);
+      draw();place();
+    }));
+    cleanup(()=>{if(popup)close(false);button.removeEventListener('click',open)});
+  });
+});
+function rcYears(previous,next){
+  const years=rcValues(next);
+  if(!years.length)return 'all';
+  if(years.length>1&&years.includes('upcoming')){
+    return rcIncludes(previous,'upcoming')?years.filter(y=>y!=='upcoming'):['upcoming'];
+  }
+  return years;
+}
