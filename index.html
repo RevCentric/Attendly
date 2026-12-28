@@ -2524,7 +2524,7 @@
             <button type="button" class="at-open" x-show="permitted('breaks')&&selectedCalDate<=getActiveShiftDate()" @click="showBreaksForDay()">View break log <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-arrow-right"></use></svg></button>
           </section>
           <section class="at-allowance rc-card" id="annual" tabindex="-1">
-            <header class="at-bar"><h2>Balances</h2><span x-text="monthName+' '+calYear"></span></header>
+            <header class="at-bar"><h2>Balances(YTD)</h2><span x-text="monthName+' '+calYear"></span></header>
             <template x-for="a in allowances" :key="a.label">
               <div class="at-meter" :data-tone="a.tone">
                 <div><b x-text="a.label"></b><strong x-text="a.summary"></strong></div>
