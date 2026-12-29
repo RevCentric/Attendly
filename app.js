@@ -115,7 +115,8 @@ function rcFilter(q,column,ids){
 // Split large ID lists to keep PostgREST URLs bounded. Never retry without a filter.
 async function rcScopedRead(m,batch,table,ids,opts={}){
     if(ids!==null&&!ids?.length)return [];
-    const {column='member_id',fields='*',order,status,limit=200}=opts;
+    const {column='member_id',fields='*',order,status,limit=200,since,dateColumn}=opts;
+    const normStatus=status?rcClean(status):'';
     const lists=ids===null?[null]:[];
     if(ids)for(let i=0;i<ids.length;i+=80)lists.push(ids.slice(i,i+80));
     const rows=[];
@@ -123,8 +124,10 @@ async function rcScopedRead(m,batch,table,ids,opts={}){
         const {data,error}=await batch.read(table,async()=>{
             const build=projection=>{
                 let q=m.supabase.from(table).select(projection);
-                if(status)q=q.ilike('status',status);
-                if(order)q=q.order(order,{ascending:false}).limit(limit);
+                if(normStatus)q=q.eq('status',normStatus);
+                if(since&&dateColumn)q=q.gte(dateColumn,since);
+                if(order)q=q.order(order,{ascending:false});
+                if(limit)q=q.limit(limit);
                 return rcFilter(q,column,list);
             };
             const result=await build(fields);
@@ -133,7 +136,7 @@ async function rcScopedRead(m,batch,table,ids,opts={}){
         });
         if(error||!batch.active())return null;
         const allowed=list&&new Set(list.map(String));
-        for(const row of data)if((!allowed||allowed.has(String(row[column])))&&(!status||rcClean(row.status)===status))rows.push(row);
+        for(const row of data)if((!allowed||allowed.has(String(row[column])))&&(!normStatus||rcClean(row.status)===normStatus))rows.push(row);
     }
     return rows;
 }
@@ -229,9 +232,8 @@ function rcLiveApprovals(model){
                 if(status==='SUBSCRIBED'){
                     const reconnect=joined||down.has(label);
                     joined=true;down.delete(label);issue(m);
-                    // Reconcile once at join to close the gap between SELECT and subscription.
-                    if(reconnect||!m.fullSync)m.refreshApprovalInbox();
-                    else m._syncInFlight?.then(()=>{if(current())m.refreshApprovalInbox()});
+                    // Only reconcile on reconnect after a drop; initial login already fetched via syncUserData.
+                    if(reconnect)m.refreshApprovalInbox();
                 }else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)){
                     down.add(label);issue(m);
                 }
@@ -273,7 +275,8 @@ function rcLiveApprovals(model){
 
 // A payroll grant is independent of the personal services section. Pull team
 // pay inputs only when payroll is opened, and only fields needed for payroll.
-async function rcHRData(m,batch){
+async function rcHRData(m,batch,sections=null){
+    const want=key=>!sections||sections.includes(key);
     const s=rcScope(m), {can,team,mine,hr,roster}=s;
     const pay=s.payroll&&m.payInputs;
     const register=can('register')&&!m.isImpersonating&&(m.hasHRWriteAccess('summary')||m.hasWriteAccess('master'));
@@ -283,31 +286,40 @@ async function rcHRData(m,batch){
     const read=(table,ids,order,opts={})=>rcScopedRead(m,batch,table,ids,{order,...opts});
     const scoped=(table,key,order,wide,opts)=>read(table,s.forFeature(key,wide),order,opts);
     const combine=async(parts,key)=>rcMergeRows(await Promise.all(parts),key);
+    const skip=()=>Promise.resolve(undefined);
     const info='member_id,email,phone,address,employment_type,probation_end,emergency_name,emergency_relation,emergency_phone,bank_name,bank_account_last4,tax_id';
     const history='id,member_id,member_name,change_type,effective_date,role,dept,notes,created_by';
     const amounts='member_id,base_salary,currency';
     const profileParts=[];
-    if(roster&&comp)profileParts.push(read('member_profiles',team));
-    else {
-        profileParts.push(read('member_profiles',roster?team:s.forFeature('myprofile'),null,{
-            fields:info+',bank_ifsc,uan_number',legacyFields:info
-        }));
-        if(comp||pay)profileParts.push(read('member_profiles',team,null,{
-            fields:amounts+',basic_pay,hra_pay,special_allowance,other_allowance,employer_contribution,pf_deduction,esi_deduction,pt_deduction,tds_deduction,other_deduction,pf_enabled,esi_enabled,pt_enabled',
-            legacyFields:amounts
+    if(want('profiles')){
+        if(roster&&comp)profileParts.push(read('member_profiles',team));
+        else {
+            profileParts.push(read('member_profiles',roster?team:s.forFeature('myprofile'),null,{
+                fields:info+',bank_ifsc,uan_number',legacyFields:info
+            }));
+            if(comp||pay)profileParts.push(read('member_profiles',team,null,{
+                fields:amounts+',basic_pay,hra_pay,special_allowance,other_allowance,employer_contribution,pf_deduction,esi_deduction,pt_deduction,tds_deduction,other_deduction,pf_enabled,esi_enabled,pt_enabled',
+                legacyFields:amounts
+            }));
+        }
+    }
+    const expenses=[];
+    if(want('expenses')){
+        expenses.push(scoped('expense_claims','expenses','created_at',hr));
+        if(can('expenseApproval')&&!(hr&&can('expenses')))expenses.push(read('expense_claims',rcReviewIds(s,'expense_claims'),'created_at',{status:'pending'}));
+        if(pay&&!(hr&&can('expenses')))expenses.push(read('expense_claims',team,'created_at',{
+            fields:'id,member_id,expense_date,amount,status',status:'approved'
         }));
     }
-    const expenses=[scoped('expense_claims','expenses','created_at',hr)];
-    if(can('expenseApproval')&&!(hr&&can('expenses')))expenses.push(read('expense_claims',rcReviewIds(s,'expense_claims'),'created_at',{status:'pending'}));
-    if(pay&&!(hr&&can('expenses')))expenses.push(read('expense_claims',team,'created_at',{
-        fields:'id,member_id,expense_date,amount,status',status:'approved'
-    }));
-    const swaps=[scoped('shift_swaps','swaps','created_at',hr,{column:'requester_id'})];
-    if(can('swaps')&&mine.length&&!hr)swaps.push(read('shift_swaps',mine,'created_at',{column:'target_id'}));
-    if(can('swapApproval')&&!(hr&&can('swaps')))swaps.push(read('shift_swaps',rcReviewIds(s,'shift_swaps'),'created_at',{column:'requester_id',status:'pending'}));
+    const swaps=[];
+    if(want('swaps')){
+        swaps.push(scoped('shift_swaps','swaps','created_at',hr,{column:'requester_id'}));
+        if(can('swaps')&&mine.length&&!hr)swaps.push(read('shift_swaps',mine,'created_at',{column:'target_id'}));
+        if(can('swapApproval')&&!(hr&&can('swaps')))swaps.push(read('shift_swaps',rcReviewIds(s,'shift_swaps'),'created_at',{column:'requester_id',status:'pending'}));
+    }
     const hiring=hr&&can('recruiting')?(s.all?null:rcClean(m.activeAuthSession?.dept)?[m.activeAuthSession.dept]:[]):[];
     const shared=async()=>{
-        if(slips!==null&&!slips.length&&!pay&&!can('comms'))return {};
+        if(!want('shared')||m.companyAddress||(slips!==null&&!slips.length&&!pay&&!can('comms')))return {};
         try{
             const {data,error}=await m.supabase.from('system_config').select('key,value').eq('key','company_address');
             const address=data?.find(row=>row.key==='company_address')?.value;
@@ -319,23 +331,27 @@ async function rcHRData(m,batch){
         return {};
     };
     return Promise.all([
-        shared(),combine(profileParts,'member_id'),
-        read('ctc_schedules',comp||pay?team:[],'effective_from'),
-        read('job_history',roster?team:s.forFeature('myprofile'),'effective_date',{fields:comp?'*':history}),
-        scoped('performance_goals','performance','updated_at',hr),
-        scoped('performance_reviews','performance','updated_at',hr),
-        combine(expenses),scoped('company_assets','assets','updated_at',staff,{column:'assigned_member_id'}),
-        read('job_openings',hiring,'created_at',{column:'dept'}),
-        read('candidates',hiring,'created_at',{column:'dept'}),
-        scoped('training_assignments','training','created_at',staff),
-        read('pulse_surveys',can('engage')?null:[],'created_at'),
-        scoped('pulse_responses','engage','created_at',hr,{fields:'id,survey_id,member_id,score,is_anonymous,created_at'}),
-        scoped('hr_tickets','engage','created_at',hr),
-        read('payslips',slips,'generated_at'),combine(swaps)
+        shared(),
+        want('profiles')?combine(profileParts,'member_id'):skip(),
+        want('comp')?read('ctc_schedules',comp||pay?team:[],'effective_from'):skip(),
+        want('profiles')?read('job_history',roster?team:s.forFeature('myprofile'),'effective_date',{fields:comp?'*':history}):skip(),
+        want('performance')?scoped('performance_goals','performance','updated_at',hr):skip(),
+        want('performance')?scoped('performance_reviews','performance','updated_at',hr):skip(),
+        want('expenses')?combine(expenses):skip(),
+        want('assets')?scoped('company_assets','assets','updated_at',staff,{column:'assigned_member_id'}):skip(),
+        want('recruiting')?read('job_openings',hiring,'created_at',{column:'dept'}):skip(),
+        want('recruiting')?read('candidates',hiring,'created_at',{column:'dept'}):skip(),
+        want('training')?scoped('training_assignments','training','created_at',staff):skip(),
+        want('engage')?read('pulse_surveys',can('engage')?null:[],'created_at'):skip(),
+        want('engage')?scoped('pulse_responses','engage','created_at',hr,{fields:'id,survey_id,member_id,score,is_anonymous,created_at'}):skip(),
+        want('engage')?scoped('hr_tickets','engage','created_at',hr):skip(),
+        want('payslips')?read('payslips',slips,'generated_at'):skip(),
+        want('swaps')?combine(swaps):skip()
     ]);
 }
 function rcClearPrivate(m){
     m.hrEpoch++;m.leaveEpoch++;m.stopApprovals();m.payInputs=false;
+    m._hrLoadedSections=new Set();m.serverRangeSummary=null;
     m.memberProfiles={};m.employeeChecklists={};m.profileRead='failed';m.hrReading=false;
     m.isAddingMember=false;m.showDocModal=false;
     if(!m.userSession&&!m.isAdminAuthenticated){m.attendanceData={};m.punchLogs={};m.ytdStats={}}
@@ -354,10 +370,22 @@ async function rcLeaveRead(m,batch,s){
     const full=[...reviewers,...(s.can('leave')?own:[])];
     const covered=new Set(full.map(x=>x.id));
     const dates=(s.time?s.people:own).filter(x=>!covered.has(x.id));
+    const since=m.scopeStartStr;
+    const fullFields='id,emp_id,type,start_date,end_date,start_time,end_time,reason,status,ytd_leave_avail,ytd_perm_avail,requested_at,approved_at,reviewed_at,reviewed_by_name,reviewed_by_role,reviewed_by_emp_id';
+    const legacyFullFields='id,emp_id,type,start_date,end_date,start_time,end_time,reason,status,requested_at,approved_at,reviewed_at,reviewed_by_name,reviewed_by_role,reviewed_by_emp_id';
+    const fullRefs=rcLeaveRefs(full);
     const data=rcMergeRows(await Promise.all([
-        rcScopedRead(m,batch,'leave_requests',rcLeaveRefs(full),{column:'emp_id'}),
+        rcScopedRead(m,batch,'leave_requests',fullRefs,{
+            column:'emp_id',fields:fullFields,legacyFields:legacyFullFields,
+            status:'pending',order:'start_date',limit:200
+        }),
+        rcScopedRead(m,batch,'leave_requests',fullRefs,{
+            column:'emp_id',fields:fullFields,legacyFields:legacyFullFields,
+            dateColumn:'end_date',since,order:'start_date',limit:300
+        }),
         rcScopedRead(m,batch,'leave_requests',rcLeaveRefs(dates),{
-            column:'emp_id',fields:'id,emp_id,type,start_date,end_date,start_time,end_time,status',status:'approved'
+            column:'emp_id',fields:'id,emp_id,type,start_date,end_date,start_time,end_time,status',
+            status:'approved',dateColumn:'end_date',since,limit:500
         })
     ]));
     return {data,error:data===null};
@@ -1509,6 +1537,8 @@ get activeHolidayBgStyle() {
 
         summaryStartDate: firstDayStr,
         summaryEndDate: lastDayStr,
+        serverRangeSummary: null,
+        teamTimeChannel: null,
 
         scopeStartStr: '',
         fetchedOldDates: new Set(),
@@ -1706,6 +1736,7 @@ get activeHolidayBgStyle() {
                 }, 50);
             });
             this.$watch('view', (v) => {
+                this.syncTeamTimeChannel(v);
                 if (v === 'portal') setTimeout(() => this.renderUserCharts(), 150);
                 if (v === 'dashboard') setTimeout(() => this.renderDashboardChart(), 150);
             });
@@ -1765,7 +1796,7 @@ get activeHolidayBgStyle() {
                 window.addEventListener(evt, () => this.resetIdleTimer(), { passive: true });
             });
 
-            window.addEventListener('focus', () => this.checkExpiredCaptchas());
+            // Expired captcha sweep is handled server-side by pg_cron (rc_expire_captchas).
 
             try {
                 const bc = new BroadcastChannel('revcentric_captcha');
@@ -1906,24 +1937,26 @@ get activeHolidayBgStyle() {
             const actor = this.activeAuthSession;
             if (!actor && !this.isAdminAuthenticated) return;
 
-            const scope=rcScope(this);
-            const stream=this.supabase.channel('workday-time-'+(actor?.id||'admin'));
-            const ids=scope.timeIds?.map(String).filter(id=>/^[a-zA-Z0-9_.@-]+$/.test(id));
-            for(const table of ['attendance','punch_logs','break_logs','captcha_logs']){
-                const spec={event:'*',schema:'public',table};
-                const receive=p=>{
-                    const member=p.new?.member_id??p.old?.member_id;
-                    const allowed=rcScope(this).timeIds;
-                    if(!allowed||allowed.some(k=>String(k)===String(member)))this.handleRealtimePayload(p);
-                };
-                if(scope.timeIds===null)stream.on('postgres_changes',spec,receive);
-                else if(ids?.length)for(let i=0;i<ids.length;i+=80){
-                    const list=ids.slice(i,i+80);
-                    stream.on('postgres_changes',{...spec,filter:'member_id='+(list.length===1?'eq.'+list[0]:'in.('+list.join(',')+')')},receive);
-                }
+            // Personal channel: single-session enforcement + forced captcha alerts for this user only.
+            if (actor?.id != null) {
+                this.userSyncChannel = this.supabase.channel('workday-self-' + actor.id)
+                    .on('postgres_changes', {
+                        event: 'UPDATE', schema: 'public', table: 'members',
+                        filter: 'id=eq.' + actor.id
+                    }, p => this.handleRealtimePayload(p))
+                    .on('postgres_changes', {
+                        event: 'INSERT', schema: 'public', table: 'captcha_logs',
+                        filter: 'member_id=eq.' + actor.id
+                    }, p => this.handleRealtimePayload(p))
+                    .subscribe();
             }
-            if(actor?.id!=null)stream.on('postgres_changes',{event:'UPDATE',schema:'public',table:'members',filter:'id=eq.'+actor.id},p=>this.handleRealtimePayload(p));
-            this.userSyncChannel=stream.subscribe();
+
+            // Tear down or attach team-wide time streams based on active view.
+            if (this.teamTimeChannel) {
+                this.supabase.removeChannel(this.teamTimeChannel);
+                this.teamTimeChannel = null;
+            }
+            this.syncTeamTimeChannel(this.view);
 
             if (this.systemBroadcastChannel) {
                 this.supabase.removeChannel(this.systemBroadcastChannel);
@@ -1971,6 +2004,47 @@ get activeHolidayBgStyle() {
                     this.broadcastDismissed = false;
                 })
                 .subscribe();
+        },
+
+        syncTeamTimeChannel(activeView = this.view) {
+            const needsTeamStream = (activeView === 'record' || activeView === 'dashboard')
+                && rcScope(this).time
+                && !this.isImpersonating
+                && Boolean(this.supabase?.channel);
+
+            if (!needsTeamStream) {
+                if (this.teamTimeChannel) {
+                    this.supabase.removeChannel(this.teamTimeChannel);
+                    this.teamTimeChannel = null;
+                }
+                return;
+            }
+            if (this.teamTimeChannel) return;
+
+            const scope = rcScope(this);
+            const actor = this.activeAuthSession;
+            const stream = this.supabase.channel('workday-team-time-' + (actor?.id || 'admin'));
+            const ids = scope.timeIds?.map(String).filter(id => /^[a-zA-Z0-9_.@-]+$/.test(id));
+            for (const table of ['attendance', 'punch_logs', 'break_logs', 'captcha_logs']) {
+                const spec = { event: '*', schema: 'public', table };
+                const receive = p => {
+                    const member = p.new?.member_id ?? p.old?.member_id;
+                    const allowed = rcScope(this).timeIds;
+                    if (!allowed || allowed.some(k => String(k) === String(member))) this.handleRealtimePayload(p);
+                };
+                if (scope.timeIds === null) {
+                    stream.on('postgres_changes', spec, receive);
+                } else if (ids?.length) {
+                    for (let i = 0; i < ids.length; i += 80) {
+                        const list = ids.slice(i, i + 80);
+                        stream.on('postgres_changes', {
+                            ...spec,
+                            filter: 'member_id=' + (list.length === 1 ? 'eq.' + list[0] : 'in.(' + list.join(',') + ')')
+                        }, receive);
+                    }
+                }
+            }
+            this.teamTimeChannel = stream.subscribe();
         },
 
         sendWish(targetId) {
@@ -2307,16 +2381,10 @@ get activeHolidayBgStyle() {
                     const { error } = await this.supabase.from('attendance').delete().match({ date, member_id: mId });
                     if (error) throw error;
                 } else {
-                    const { data, error } = await this.supabase.from('attendance')
-                        .update({ status })
-                        .match({ date, member_id: mId })
-                        .select();
-
+                    const { error } = await this.supabase
+                        .from('attendance')
+                        .upsert({ date, member_id: mId, status }, { onConflict: 'date,member_id' });
                     if (error) throw error;
-                    if (!data || data.length === 0) {
-                        const { error: insErr } = await this.supabase.from('attendance').insert({ date, member_id: mId, status });
-                        if (insErr) throw insErr;
-                    }
                 }
                 if (!isRetry) this.syncError = (this.pendingSyncQueue || []).length > 0;
                 return true;
@@ -2331,28 +2399,21 @@ get activeHolidayBgStyle() {
         },
 
         async bulkUpsertAttCloud(recordsArray) {
-            if (!recordsArray || recordsArray.length === 0) return;
+            if (!recordsArray || recordsArray.length === 0) return true;
             try {
-                const BATCH_SIZE = 10;
-                for (let i = 0; i < recordsArray.length; i += BATCH_SIZE) {
-                    const chunk = recordsArray.slice(i, i + BATCH_SIZE);
-                    await Promise.all(chunk.map(async (rec) => {
-                        const { data, error } = await this.supabase.from('attendance')
-                            .update({ status: rec.status })
-                            .match({ date: rec.date, member_id: rec.member_id })
-                            .select();
-
-                        if (error) throw error;
-                        if (!data || data.length === 0) {
-                            const { error: insErr } = await this.supabase.from('attendance').insert(rec);
-                            if (insErr) throw insErr;
-                        }
-                    }));
+                const CHUNK = 500;
+                for (let i = 0; i < recordsArray.length; i += CHUNK) {
+                    const { error } = await this.supabase
+                        .from('attendance')
+                        .upsert(recordsArray.slice(i, i + CHUNK), { onConflict: 'date,member_id' });
+                    if (error) throw error;
                 }
+                return true;
             } catch (e) {
                 logDebug("Bulk Attendance save error", e);
                 this.syncError = true;
                 this.showNote("Some bulk attendance records failed to sync", "error");
+                return false;
             }
         },
 
@@ -2360,24 +2421,14 @@ get activeHolidayBgStyle() {
             try {
                 const log = this.punchLogs[date]?.[mId];
                 if (!log) return true;
-
-                const { data, error } = await this.supabase.from('punch_logs')
-                    .update({
-                        in_time: log.in || null, out_time: log.out || null,
-                        breaks: log.breaks || []
-                    })
-                    .match({ date, member_id: mId })
-                    .select();
-
+                // Breaks are stored in break_logs; omit redundant JSONB write on punch_logs.
+                const { error } = await this.supabase
+                    .from('punch_logs')
+                    .upsert(
+                        { date, member_id: mId, in_time: log.in || null, out_time: log.out || null },
+                        { onConflict: 'date,member_id' }
+                    );
                 if (error) throw error;
-                if (!data || data.length === 0) {
-                    const { error: insErr } = await this.supabase.from('punch_logs').insert({
-                        date, member_id: mId,
-                        in_time: log.in || null, out_time: log.out || null,
-                        breaks: log.breaks || []
-                    });
-                    if (insErr) throw insErr;
-                }
                 if (!isRetry) this.syncError = (this.pendingSyncQueue || []).length > 0;
                 return true;
             } catch (e) {
@@ -2635,12 +2686,16 @@ async fetchExceptionHistory() {
                 const scope=rcScope(this),allowed=scope.timeIds;
                 this.connectApprovals();
                 const since=this.scopeStartStr,leaveEpoch=this.leaveEpoch;
-                const select=(table,dateColumn,memberScoped=false)=>batch.read(table,()=>{
-                    let q=this.supabase.from(table).select('*');
+                const punchCols=this.trustedOfficeIps?.length?'date,member_id,in_time,out_time,in_ip':'date,member_id,in_time,out_time';
+                const select=(table,cols,dateColumn,memberScoped=false)=>batch.read(table,()=>{
+                    let q=this.supabase.from(table).select(cols);
                     if(dateColumn)q=q.gte(dateColumn,since);
                     if(memberScoped)return rcFilter(q,'member_id',allowed);
                     return q;
                 });
+                const holidaysPromise=this.holidayList?.length
+                    ? Promise.resolve({data:this.holidayList,error:null})
+                    : select('holidays','id,name,date,dept');
                 const [
                     { data: lData, error: lDataErr6 },
                     { data: hData, error: hDataErr6 },
@@ -2650,9 +2705,13 @@ async fetchExceptionHistory() {
                     { data: bData, error: bDataErr6 },
                     { data: capData, error: capDataErr6 }
                 ] = await Promise.all([
-                    rcLeaveRead(this,batch,scope),select('holidays'),select('member_ytd_stats',null,true),
-                    select('attendance','date',true),select('punch_logs','date',true),
-                    select('break_logs','log_date',true),select('captcha_logs','log_date',true)
+                    rcLeaveRead(this,batch,scope),
+                    holidaysPromise,
+                    select('member_ytd_stats','member_id,ytd_leaves,ytd_comp_off,ytd_perm_hours_used',null,true),
+                    select('attendance','date,member_id,status','date',true),
+                    select('punch_logs',punchCols,'date',true),
+                    select('break_logs','log_date,member_id,start_time,end_time,type','log_date',true),
+                    select('captcha_logs','log_date,member_id,check_time,status','log_date',true)
                 ]);
                 if(!batch.active())return;
 
@@ -2747,8 +2806,7 @@ async fetchExceptionHistory() {
                     }
                 }
 
-                if(!capDataErr6&&!pDataErr6&&!bDataErr6)this.checkExpiredCaptchas();
-                if(!this.ruleReadError&&!this.isImpersonating&&![lDataErr6,hDataErr6,aDataErr6,pDataErr6].some(Boolean))this.processAutoLopForMissingPunches();
+                // Expired captchas & auto-LOP are handled server-side by pg_cron.
                 setTimeout(() => {
                     this.renderUserCharts();
                     this.renderDashboardChart();
@@ -2777,10 +2835,10 @@ async fetchExceptionHistory() {
                     { data: bData },
                     { data: capData }
                 ] = await Promise.all([
-                    rcFilter(this.supabase.from('attendance').select('*').eq('date', targetDate),'member_id',rcScope(this).timeIds),
-                    rcFilter(this.supabase.from('punch_logs').select('*').eq('date', targetDate),'member_id',rcScope(this).timeIds),
-                    rcFilter(this.supabase.from('break_logs').select('*').eq('log_date', targetDate),'member_id',rcScope(this).timeIds),
-                    rcFilter(this.supabase.from('captcha_logs').select('*').eq('log_date', targetDate),'member_id',rcScope(this).timeIds)
+                    rcFilter(this.supabase.from('attendance').select('date,member_id,status').eq('date', targetDate),'member_id',rcScope(this).timeIds),
+                    rcFilter(this.supabase.from('punch_logs').select(this.trustedOfficeIps?.length?'date,member_id,in_time,out_time,in_ip':'date,member_id,in_time,out_time').eq('date', targetDate),'member_id',rcScope(this).timeIds),
+                    rcFilter(this.supabase.from('break_logs').select('log_date,member_id,start_time,end_time,type').eq('log_date', targetDate),'member_id',rcScope(this).timeIds),
+                    rcFilter(this.supabase.from('captcha_logs').select('log_date,member_id,check_time,status').eq('log_date', targetDate),'member_id',rcScope(this).timeIds)
                 ]);
 
                 if (aData) {
@@ -3602,14 +3660,15 @@ if (duration <= 0 || duration > 720) {
                 const log=this.recordAuditLog('LEAVE_'+status.toUpperCase(),target,'leave_request','pending',req.type+' ('+req.startDate+' to '+end+')',req.startDate);
                 let synced=true;
                 if(status==='approved'){
+                    const bulkRows=[];
                     for(let d=new Date(req.startDate+'T00:00:00Z');d<=new Date(end+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+1)){
-                        if(owner!==this.sessionScope)return;
                         const day=d.toISOString().slice(0,10);
                         this.attendanceData[day]={...this.attendanceData[day],[target.id]:req.type};
-                        if(!await this.upsertAttCloud(day,target.id,req.type))synced=false;
+                        bulkRows.push({date:day,member_id:target.id,status:req.type});
                     }
-                    if(owner!==this.sessionScope)return;
                     this.attendanceData={...this.attendanceData};invalidateMemo();
+                    if(bulkRows.length)synced=await this.bulkUpsertAttCloud(bulkRows);
+                    if(owner!==this.sessionScope)return;
                 }
                 const logged=await log;
                 if(owner===this.sessionScope)this.showNote('Leave '+status+' for '+target.name+(!synced?'. Attendance sync pending.':'')+(!logged?'. Audit save unconfirmed.':''),synced&&logged?'success':'error');
@@ -4459,12 +4518,48 @@ if (duration <= 0 || duration > 720) {
             return memoizeFrame('rangeSummaryData', [
                 this.summaryStartDate, this.summaryEndDate, this.filteredMembers,
                 this.attendanceData, this.punchLogs, this.ytdStats,
-                this.leaveExpiryMode, this.permExpiryMode
+                this.leaveExpiryMode, this.permExpiryMode, this.serverRangeSummary
             ], () => {
                 const sDate = this.summaryStartDate, eDate = this.summaryEndDate;
                 const istFallback = getISTDateObject();
                 const endY = eDate ? parseInt(eDate.split('-')[0], 10) : istFallback.getUTCFullYear();
                 const endM = eDate ? parseInt(eDate.split('-')[1], 10) : (istFallback.getUTCMonth() + 1);
+
+                const srv = this.serverRangeSummary;
+                if (srv && srv.start === sDate && srv.end === eDate) {
+                    return this.filteredMembers.map(m => {
+                        const r = srv.rows[m.id] || {};
+                        const monthsActive = this.getMonthsActiveInYear(m.doj, endY, endM);
+                        const limitPerMonth = ((m.allowedPL || 0) + (m.allowedSL || 0)) / 12;
+                        const leaveQuota = this.leaveExpiryMode === 'month' ? limitPerMonth : (limitPerMonth * monthsActive);
+                        const leaveUsed = this.leaveExpiryMode === 'month'
+                            ? (Number(r.absent_mtd || 0) + Number(r.half_mtd || 0) * 0.5)
+                            : Number(r.ytd_leaves || 0);
+                        const leaveCo = this.leaveExpiryMode === 'month' ? Number(r.co_mtd || 0) : Number(r.ytd_comp_off || 0);
+                        const permQuota = this.permExpiryMode === 'month' ? (m.allowedPerm || 0) : ((m.allowedPerm || 0) * monthsActive);
+                        const permUsed = this.permExpiryMode === 'month' ? Number(r.prm_hrs_mtd || 0) : Number(r.ytd_perm_hours || 0);
+
+                        return {
+                            ...m,
+                            presentMTD: Number(r.present_mtd || 0),
+                            absentMTD: Number(r.absent_mtd || 0),
+                            halfMTD: Number(r.half_mtd || 0),
+                            wfhMTD: Number(r.wfh_mtd || 0),
+                            coMTD: Number(r.co_mtd || 0),
+                            prmHrsMTD: Number(r.prm_hrs_mtd || 0),
+                            lopMTD: Number(r.lop_mtd || 0),
+                            holidayMTD: Number(r.holiday_mtd || 0),
+                            lvYTD: Number(r.ytd_leaves || 0),
+                            prmYTDUsed: Number(r.ytd_perm_hours || 0),
+                            availLv: Number((leaveQuota + leaveCo - leaveUsed).toFixed(2)),
+                            availPrm: permQuota - permUsed,
+                            avgActiveMTD: Number(r.avg_active_mtd || 0),
+                            avgBreakMTD: Number(r.avg_break_mtd || 0),
+                            avgActiveYTD: Number(r.avg_active_ytd || 0),
+                            avgBreakYTD: Number(r.avg_break_ytd || 0)
+                        };
+                    });
+                }
 
                 const attDatesInRange = Object.keys(this.attendanceData).filter(dk => dk >= sDate && dk <= eDate);
                 const punchDatesInYear = Object.keys(this.punchLogs).filter(dk => {
@@ -4792,11 +4887,12 @@ if (duration <= 0 || duration > 720) {
 
             this.isSyncing = true;
             try {
+                const logPunchCols = this.trustedOfficeIps?.length ? 'date,member_id,in_time,out_time,in_ip' : 'date,member_id,in_time,out_time';
                 const [{ data: aData }, { data: pData }, { data: bData }, { data: capData }] = await Promise.all([
-                    rcFilter(this.supabase.from('attendance').select('*').gte('date', this.logStartDate).lte('date', this.logEndDate),'member_id',rcScope(this).timeIds),
-                    rcFilter(this.supabase.from('punch_logs').select('*').gte('date', this.logStartDate).lte('date', this.logEndDate),'member_id',rcScope(this).timeIds),
-                    rcFilter(this.supabase.from('break_logs').select('*').gte('log_date', this.logStartDate).lte('log_date', this.logEndDate),'member_id',rcScope(this).timeIds),
-                    rcFilter(this.supabase.from('captcha_logs').select('*').gte('log_date', this.logStartDate).lte('log_date', this.logEndDate),'member_id',rcScope(this).timeIds)
+                    rcFilter(this.supabase.from('attendance').select('date,member_id,status').gte('date', this.logStartDate).lte('date', this.logEndDate),'member_id',rcScope(this).timeIds),
+                    rcFilter(this.supabase.from('punch_logs').select(logPunchCols).gte('date', this.logStartDate).lte('date', this.logEndDate),'member_id',rcScope(this).timeIds),
+                    rcFilter(this.supabase.from('break_logs').select('log_date,member_id,start_time,end_time,type').gte('log_date', this.logStartDate).lte('log_date', this.logEndDate),'member_id',rcScope(this).timeIds),
+                    rcFilter(this.supabase.from('captcha_logs').select('log_date,member_id,check_time,status').gte('log_date', this.logStartDate).lte('log_date', this.logEndDate),'member_id',rcScope(this).timeIds)
                 ]);
 
                 if (aData) {
@@ -5534,6 +5630,10 @@ if (duration <= 0 || duration > 720) {
                 this.supabase.removeChannel(this.userSyncChannel);
                 this.userSyncChannel = null;
             }
+            if (this.teamTimeChannel) {
+                this.supabase.removeChannel(this.teamTimeChannel);
+                this.teamTimeChannel = null;
+            }
 
             this.loginStep = 'id';
 
@@ -5557,9 +5657,8 @@ if (duration <= 0 || duration > 720) {
             let matched;
             try{
                 if(empIdClean.includes('*'))return this.showNote('Enter the complete employee ID.','error');
-                const pattern=empIdClean.replace(/[\\_%]/g,ch=>'\\'+ch);
                 const {data,error}=await this.supabase.from('members')
-                    .select('id,emp_id,first_name,last_name,doe,auth_id').ilike('emp_id',pattern).limit(2);
+                    .select('id,emp_id,first_name,last_name,doe,auth_id').eq('emp_id',empIdClean).limit(2);
                 if(error||!Array.isArray(data))throw error||Error('Employee lookup failed');
                 if(this.loginStep!=='id'||this.loginIdInput.trim().toUpperCase()!==empIdClean)return;
                 const person=data.length===1?data[0]:null;
@@ -5654,6 +5753,10 @@ if (duration <= 0 || duration > 720) {
                 this.supabase.removeChannel(this.userSyncChannel);
                 this.userSyncChannel = null;
             }
+            if (this.teamTimeChannel) {
+                this.supabase.removeChannel(this.teamTimeChannel);
+                this.teamTimeChannel = null;
+            }
             await this.supabase.auth.signOut();
         },
 
@@ -5727,112 +5830,31 @@ if (duration <= 0 || duration > 720) {
         },
 
         async getConfigUsage(type, value) {
-            // [label, table, column, in-memory list (covers unsynced rows), in-memory key]
-            const sources = {
-                role: [
-                    ['job history entry', 'job_history', 'role', this.jobHistory, 'role'],
-                    ['payslip', 'payslips', 'role', this.payslips, 'role'],
-                    ['job opening', 'job_openings', 'role', this.jobOpenings, 'role'],
-                    ['candidate', 'candidates', 'role', this.candidates, 'role'],
-                    ['leave review', 'leave_requests', 'reviewed_by_role', this.leaveRequests, 'reviewedByRole'],
-                    ['punch correction review', 'punch_corrections', 'reviewed_by_role', this.punchCorrections, 'reviewedByRole'],
-                    ['comp-off review', 'comp_off_requests', 'reviewed_by_role', this.compOffRequests, 'reviewedByRole'],
-                    ['audit log entry', 'audit_logs', 'actor_role', this.auditLogs, 'actor_role']
-                ],
-                dept: [
-                    ['holiday', 'holidays', 'dept', this.holidayList, 'dept'],
-                    ['production log', 'production_logs', 'dept', this.productionLogs, 'dept'],
-                    ['punch correction', 'punch_corrections', 'dept', this.punchCorrections, 'dept'],
-                    ['comp-off claim', 'comp_off_requests', 'dept', this.compOffRequests, 'dept'],
-                    ['job history entry', 'job_history', 'dept', this.jobHistory, 'dept'],
-                    ['performance review', 'performance_reviews', 'dept', this.performanceReviews, 'dept'],
-                    ['expense claim', 'expense_claims', 'dept', this.expenseClaims, 'dept'],
-                    ['job opening', 'job_openings', 'dept', this.jobOpenings, 'dept'],
-                    ['candidate', 'candidates', 'dept', this.candidates, 'dept'],
-                    ['HR ticket', 'hr_tickets', 'dept', this.hrTickets, 'dept'],
-                    ['payslip', 'payslips', 'dept', this.payslips, 'dept'],
-                    ['shift swap', 'shift_swaps', 'dept', this.shiftSwaps, 'dept']
-                ],
-                shift: [
-                    ['shift swap (as requester)', 'shift_swaps', 'requester_shift', this.shiftSwaps, 'requesterShift'],
-                    ['shift swap (as target)', 'shift_swaps', 'target_shift', this.shiftSwaps, 'targetShift']
-                ],
-                client: [['production log', 'production_logs', 'client_name', this.productionLogs, 'client']],
-                workstream: [['production log', 'production_logs', 'workstream', this.productionLogs, 'workstream']]
-            }[type];
-
-            const usage = [];
-            let verified = true;
-            const add = (count, label) => {
-                if (count > 0) usage.push(`${count} ${count === 1 ? label : label.replace(/([^aeiou])y$/, '$1ie').replace(/^(\S.*?)( \(.*\))?$/, '$1s$2')}`);
-            };
-
-            if (['role', 'dept', 'shift'].includes(type)) {
-                const res = await this.queryUsage('members', 'id, doe', q => q.eq(type, value));
-                if (!res) verified = false;
-                const byId = new Map((res?.rows || []).map(m => [m.id, m]));
-                this.members.filter(m => m[type] === value).forEach(m => byId.set(m.id, m));
-                const today = getISTString();
-                const exited = [...byId.values()].filter(m => this.isExitedMember(m, today)).length;
-                add(byId.size - exited, 'active member');
-                add(exited, 'exited member');
+            try {
+                const { data, error } = await this.supabase.rpc('rc_get_config_usage', {
+                    p_type: type,
+                    p_value: value
+                });
+                if (error) throw error;
+                return { usage: data?.usage || [], verified: Boolean(data?.verified) };
+            } catch (e) {
+                logDebug('rc_get_config_usage failed:', e);
+                return { usage: [], verified: false };
             }
-
-            const results = await Promise.all(sources.map(([, table, column]) =>
-                this.queryUsage(table, column, q => q.eq(column, value).limit(1))));
-            results.forEach((res, i) => {
-                const [label, , , list, key] = sources[i];
-                if (!res) verified = false;
-                add(Math.max(res?.count || 0, (list || []).filter(r => r[key] === value).length), label);
-            });
-
-            if (type === 'client' || type === 'workstream') {
-                const res = await this.queryUsage('system_config', 'value', q => q.eq('key', 'target_quotas'));
-                if (!res) verified = false;
-                const part = type === 'client' ? 0 : 1;
-                const quotas = { ...(res?.rows[0]?.value || {}), ...(this.targetQuotas || {}) };
-                // A quota of 0 means "no target", so it does not block.
-                add(Object.entries(quotas).filter(([k, v]) => Number(v) > 0 && k.split('::')[part] === value).length, 'target quota');
-            }
-
-            return { usage, verified };
         },
 
         async getHolidayUsage(holiday) {
-            const { date, dept } = holiday;
-            const scoped = dept && dept !== 'All';
-            const usage = [];
-            let verified = true;
-
-            let ids = null;
-            if (scoped) {
-                const res = await this.queryUsage('members', 'id', q => q.eq('dept', dept));
-                if (!res) verified = false;
-                ids = [...new Set([...(res?.rows || []).map(m => m.id), ...this.members.filter(m => m.dept === dept).map(m => m.id)])];
-            }
-
-            let attCount = 0;
-            if (!ids || ids.length) {
-                const res = await this.queryUsage('attendance', 'member_id', q => {
-                    q = q.eq('date', date).eq('status', 'fh');
-                    return (ids ? q.in('member_id', ids) : q).limit(1);
+            try {
+                const { data, error } = await this.supabase.rpc('rc_get_holiday_usage', {
+                    p_date: holiday.date,
+                    p_dept: holiday.dept || 'All'
                 });
-                if (!res) verified = false;
-                const local = Object.entries(this.attendanceData[date] || {}).filter(([id, st]) => st === 'fh' && (!ids || ids.includes(id))).length;
-                attCount = Math.max(res?.count || 0, local);
+                if (error) throw error;
+                return { usage: data?.usage || [], verified: Boolean(data?.verified) };
+            } catch (e) {
+                logDebug('rc_get_holiday_usage failed:', e);
+                return { usage: [], verified: false };
             }
-            if (attCount) usage.push(`${attCount} holiday attendance record${attCount === 1 ? '' : 's'}`);
-
-            const res = await this.queryUsage('comp_off_requests', 'id', q => {
-                q = q.eq('work_date', date);
-                return (scoped ? q.eq('dept', dept) : q).limit(1);
-            });
-            if (!res) verified = false;
-            const local = (this.compOffRequests || []).filter(r => r.workDate === date && (!scoped || r.dept === dept)).length;
-            const compCount = Math.max(res?.count || 0, local);
-            if (compCount) usage.push(`${compCount} comp-off/overtime claim${compCount === 1 ? '' : 's'}`);
-
-            return { usage, verified };
         },
 
         // Shows the reason and returns true when a delete must not proceed.
@@ -5892,12 +5914,9 @@ if (duration <= 0 || duration > 720) {
             }
             await this.upsertConfigCloud('roles', this.roles);
 
-            const affectedMembers = this.members.filter(m => m.role === oldName);
-            for (const m of affectedMembers) {
-                m.role = newName;
-                this.upsertMemberCloud(m);
-            }
-            if (affectedMembers.length) this.members = [...this.members];
+            const { error: roleUpdErr } = await this.supabase.from('members').update({ role: newName }).eq('role', oldName);
+            if (roleUpdErr) this.syncError = true;
+            this.members = this.members.map(m => m.role === oldName ? { ...m, role: newName } : m);
             if (this.userSession?.role === oldName) this.userSession.role = newName;
             if (this.originalAdminSession?.role === oldName) this.originalAdminSession.role = newName;
 
@@ -5958,19 +5977,13 @@ if (duration <= 0 || duration > 720) {
             this.departments = this.departments.map(d => d === oldName ? newName : d);
             await this.upsertConfigCloud('departments', this.departments);
 
-            const affectedMembers = this.members.filter(m => m.dept === oldName);
-            for (const m of affectedMembers) {
-                m.dept = newName;
-                this.upsertMemberCloud(m);
-            }
-            if (affectedMembers.length) this.members = [...this.members];
-
-            const affectedHolidays = this.holidayList.filter(h => h.dept === oldName);
-            for (const h of affectedHolidays) {
-                h.dept = newName;
-                this.upsertHolidayCloud(h);
-            }
-            if (affectedHolidays.length) this.holidayList = [...this.holidayList];
+            const [{ error: mDeptErr }, { error: hDeptErr }] = await Promise.all([
+                this.supabase.from('members').update({ dept: newName }).eq('dept', oldName),
+                this.supabase.from('holidays').update({ dept: newName }).eq('dept', oldName)
+            ]);
+            if (mDeptErr || hDeptErr) this.syncError = true;
+            this.members = this.members.map(m => m.dept === oldName ? { ...m, dept: newName } : m);
+            this.holidayList = this.holidayList.map(h => h.dept === oldName ? { ...h, dept: newName } : h);
 
             if (this.userSession?.dept === oldName) this.userSession.dept = newName;
             if (this.originalAdminSession?.dept === oldName) this.originalAdminSession.dept = newName;
@@ -6024,12 +6037,9 @@ if (duration <= 0 || duration > 720) {
             await this.upsertConfigCloud('shifts', this.shifts);
 
             if (newName !== oldName) {
-                const affectedMembers = this.members.filter(m => m.shift === oldName);
-                for (const m of affectedMembers) {
-                    m.shift = newName;
-                    this.upsertMemberCloud(m);
-                }
-                if (affectedMembers.length) this.members = [...this.members];
+                const { error: shiftUpdErr } = await this.supabase.from('members').update({ shift: newName }).eq('shift', oldName);
+                if (shiftUpdErr) this.syncError = true;
+                this.members = this.members.map(m => m.shift === oldName ? { ...m, shift: newName } : m);
                 if (this.userSession?.shift === oldName) this.userSession.shift = newName;
                 if (this.originalAdminSession?.shift === oldName) this.originalAdminSession.shift = newName;
             }
@@ -6081,85 +6091,86 @@ if (duration <= 0 || duration > 720) {
             if (this.summaryStartDate > this.summaryEndDate) return this.showNote("Start date must be before end date", "error");
 
             this.isSyncing = true;
-            this.showNote("Fetching historical report data...", "success");
-
             try {
-                const attQuery = rcFilter(this.supabase.from('attendance').select('*').gte('date', this.summaryStartDate).lte('date', this.summaryEndDate),'member_id',rcScope(this).timeIds);
-                const punchQuery = rcFilter(this.supabase.from('punch_logs').select('*').gte('date', this.summaryStartDate).lte('date', this.summaryEndDate),'member_id',rcScope(this).timeIds);
-                const breakQuery = rcFilter(this.supabase.from('break_logs').select('*').gte('log_date', this.summaryStartDate).lte('log_date', this.summaryEndDate),'member_id',rcScope(this).timeIds);
-                const apiQuery = rcFilter(this.supabase.from('captcha_logs').select('*').gte('log_date', this.summaryStartDate).lte('log_date', this.summaryEndDate),'member_id',rcScope(this).timeIds);
+                const ids = rcScope(this).timeIds;
+                const { data, error } = await this.supabase.rpc('rc_get_attendance_summary', {
+                    p_start: this.summaryStartDate,
+                    p_end: this.summaryEndDate,
+                    p_member_ids: ids
+                });
+                if (error) throw error;
 
-                const [{ data: aData }, { data: pData }, { data: bData }, { data: capData }] = await Promise.all([
-                    attQuery, punchQuery, breakQuery, apiQuery
-                ]);
-
-                if (aData) {
-                    aData.forEach(r => {
-                        if (!this.attendanceData[r.date]) this.attendanceData[r.date] = {};
-                        this.attendanceData[r.date][r.member_id] = r.status;
-                    });
-                    this.attendanceData = { ...this.attendanceData };
+                const map = {};
+                for (const r of (data || [])) {
+                    map[r.member_id] = r;
                 }
-
-                if (pData) {
-                    pData.forEach(r => {
-                        if (!this.punchLogs[r.date]) this.punchLogs[r.date] = {};
-                        if (!this.punchLogs[r.date][r.member_id]) {
-                            this.punchLogs[r.date][r.member_id] = { in: r.in_time || '', out: r.out_time || '', in_ip: r.in_ip || '', out_ip: r.out_ip || '', breaks: [], captchas: [] };
-                        } else {
-                            this.punchLogs[r.date][r.member_id].in = r.in_time || '';
-                            this.punchLogs[r.date][r.member_id].out = r.out_time || '';
-                            this.punchLogs[r.date][r.member_id].in_ip = r.in_ip || '';
-                            this.punchLogs[r.date][r.member_id].out_ip = r.out_ip || '';
-                        }
-                    });
-                }
-
-                if (bData) {
-                    bData.forEach(b => {
-                        if (!this.punchLogs[b.log_date]) this.punchLogs[b.log_date] = {};
-                        if (!this.punchLogs[b.log_date][b.member_id]) this.punchLogs[b.log_date][b.member_id] = { in: '', out: '', in_ip: '', out_ip: '', breaks: [], captchas: [] };
-
-                        const breaks = this.punchLogs[b.log_date][b.member_id].breaks;
-                        if (!breaks.find(existing => existing.start === b.start_time)) {
-                            breaks.push({ start: b.start_time, end: b.end_time || '', type: b.type || '' });
-                        }
-                    });
-                }
-
-                if (capData) {
-                    capData.forEach(c => {
-                        if (!this.punchLogs[c.log_date]) this.punchLogs[c.log_date] = {};
-                        if (!this.punchLogs[c.log_date][c.member_id]) this.punchLogs[c.log_date][c.member_id] = { in: '', out: '', in_ip: '', out_ip: '', breaks: [], captchas: [] };
-                        if (!this.punchLogs[c.log_date][c.member_id].captchas) this.punchLogs[c.log_date][c.member_id].captchas = [];
-
-                        const captchas = this.punchLogs[c.log_date][c.member_id].captchas;
-                        if (!captchas.find(existing => existing.time === c.check_time)) {
-                            captchas.push({ time: c.check_time, status: c.status, ip: c.ip_address || '' });
-                        }
-                    });
-                }
-
-                this.punchLogs = { ...this.punchLogs };
+                this.serverRangeSummary = { start: this.summaryStartDate, end: this.summaryEndDate, rows: map };
                 invalidateMemo();
-
-                if (this.summaryStartDate < this.scopeStartStr) {
-                    this.scopeStartStr = this.summaryStartDate;
-                }
-
-                this.showNote("Report data loaded successfully", "success");
+                this.showNote("Report summary loaded", "success");
             } catch (e) {
-                logDebug("Report Fetch Error:", e);
-                this.showNote("Failed to fetch report data", "error");
+                logDebug("Report RPC Error:", e);
+                this.showNote("Failed to fetch report summary", "error");
             } finally {
                 this.isSyncing = false;
             }
+        },
+
+        async ensureRawRangeForExport(includeIps = false) {
+            const ids = rcScope(this).timeIds;
+            const punchCols = includeIps ? 'date,member_id,in_time,out_time,in_ip,out_ip' : 'date,member_id,in_time,out_time';
+            const capCols = includeIps ? 'log_date,member_id,check_time,status,ip_address' : 'log_date,member_id,check_time,status';
+            const [{ data: aData }, { data: pData }, { data: bData }, { data: capData }] = await Promise.all([
+                rcFilter(this.supabase.from('attendance').select('date,member_id,status').gte('date', this.summaryStartDate).lte('date', this.summaryEndDate), 'member_id', ids),
+                rcFilter(this.supabase.from('punch_logs').select(punchCols).gte('date', this.summaryStartDate).lte('date', this.summaryEndDate), 'member_id', ids),
+                rcFilter(this.supabase.from('break_logs').select('log_date,member_id,start_time,end_time,type').gte('log_date', this.summaryStartDate).lte('log_date', this.summaryEndDate), 'member_id', ids),
+                rcFilter(this.supabase.from('captcha_logs').select(capCols).gte('log_date', this.summaryStartDate).lte('log_date', this.summaryEndDate), 'member_id', ids)
+            ]);
+
+            if (aData) {
+                for (const r of aData) {
+                    if (!this.attendanceData[r.date]) this.attendanceData[r.date] = {};
+                    this.attendanceData[r.date][r.member_id] = r.status;
+                }
+                this.attendanceData = { ...this.attendanceData };
+            }
+            if (pData) {
+                for (const r of pData) {
+                    if (!this.punchLogs[r.date]) this.punchLogs[r.date] = {};
+                    const prev = this.punchLogs[r.date][r.member_id] || { breaks: [], captchas: [] };
+                    this.punchLogs[r.date][r.member_id] = {
+                        ...prev,
+                        in: r.in_time || '', out: r.out_time || '',
+                        in_ip: r.in_ip ?? prev.in_ip ?? '', out_ip: r.out_ip ?? prev.out_ip ?? ''
+                    };
+                }
+            }
+            if (bData) {
+                for (const b of bData) {
+                    if (!this.punchLogs[b.log_date]) this.punchLogs[b.log_date] = {};
+                    const row = this.punchLogs[b.log_date][b.member_id] || (this.punchLogs[b.log_date][b.member_id] = { in: '', out: '', in_ip: '', out_ip: '', breaks: [], captchas: [] });
+                    if (!row.breaks.some(x => x.start === b.start_time)) {
+                        row.breaks.push({ start: b.start_time, end: b.end_time || '', type: b.type || '' });
+                    }
+                }
+            }
+            if (capData) {
+                for (const c of capData) {
+                    if (!this.punchLogs[c.log_date]) this.punchLogs[c.log_date] = {};
+                    const row = this.punchLogs[c.log_date][c.member_id] || (this.punchLogs[c.log_date][c.member_id] = { in: '', out: '', in_ip: '', out_ip: '', breaks: [], captchas: [] });
+                    if (!row.captchas.some(x => x.time === c.check_time)) {
+                        row.captchas.push({ time: c.check_time, status: c.status, ip: c.ip_address || '' });
+                    }
+                }
+            }
+            this.punchLogs = { ...this.punchLogs };
+            invalidateMemo();
         },
 
         async exportDetailedExcel() {
             if (!this.hasWriteAccess('summary')) return this.showNote("Read-only access for Reports", "error");
             if (!this.summaryStartDate || !this.summaryEndDate) return this.showNote("Invalid date range", "error");
             if (!(await ensureXLSX())) return this.showNote("Failed to load Excel engine", "error");
+            await this.ensureRawRangeForExport(true);
 
             const sDate = new Date(this.summaryStartDate + 'T00:00:00Z'), eDate = new Date(this.summaryEndDate + 'T00:00:00Z'), detailedRows = [];
             const statusMap = new Map(this.statusOptions.map(s => [s.id, s.label]));
@@ -6183,6 +6194,7 @@ if (duration <= 0 || duration > 720) {
             if (!this.hasWriteAccess('summary')) return this.showNote("Read-only access for Reports", "error");
             if (!this.summaryStartDate || !this.summaryEndDate) return this.showNote("Invalid date range", "error");
             if (!(await ensureXLSX())) return this.showNote("Failed to load Excel engine", "error");
+            await this.ensureRawRangeForExport(true);
 
             const sDate = new Date(this.summaryStartDate + 'T00:00:00Z'), eDate = new Date(this.summaryEndDate + 'T00:00:00Z'), auditRows = [];
 
@@ -7445,24 +7457,27 @@ if (duration <= 0 || duration > 720) {
                 };
                 return this.writeAuditEntry(entry);
             },
+            _auditUsesIdentity: null,
             async writeAuditEntry(entry){
                 const owner=this.sessionScope;
                 try{
-                    let {error}=await this.supabase.from('audit_logs').insert(entry);
+                    let savedRow=entry;
+                    let payload=this._auditUsesIdentity?(({id,...rest})=>rest)(entry):entry;
+                    let res=await this.supabase.from('audit_logs').insert(payload).select('id').single();
                     // Some deployments use an identity column instead of app-generated IDs.
-                    const identity=error?.code==='428C9'||(error?.code==='22P02'&&/integer|bigint/i.test(error.message||'')&&String(error.message).includes(entry.id));
-                    if(identity){
+                    const identity=res.error?.code==='428C9'||(res.error?.code==='22P02'&&/integer|bigint/i.test(res.error.message||'')&&String(res.error.message).includes(entry.id));
+                    if(!this._auditUsesIdentity&&identity){
+                        this._auditUsesIdentity=true;
                         const {id,...row}=entry;
-                        const response=await this.supabase.from('audit_logs').insert(row);
-                        error=response.error;
+                        res=await this.supabase.from('audit_logs').insert(row).select('id').single();
                     }
-                    if(error)throw error;
+                    if(res.error)throw res.error;
+                    if(res.data?.id!=null)savedRow={...entry,id:res.data.id};
                     if(this.sessionScope!==owner)return true;
                     this.auditFailures=this.auditFailures.filter(f=>f.entry.id!==entry.id);
                     if(this.mayReadAudit){
                         this.auditVersion++;
-                        if(identity)await this.refreshAudit();
-                        else this.auditLogs=[entry,...this.auditLogs.filter(a=>a.id!==entry.id)].slice(0,200);
+                        this.auditLogs=[savedRow,...this.auditLogs.filter(a=>a.id!==savedRow.id)].slice(0,200);
                     }
                     return true;
                 }catch(err){
@@ -10783,17 +10798,81 @@ ${markup}
             },
 
             // ================= CLOUD SYNC FOR HR SUITE V2 =================
-            async syncHRSuiteV2(batch=rcReadBatch(this)) {
+            _hrLoadedSections: new Set(),
+            hrSectionsForRoute(key) {
+                const map = {
+                    myprofile: ['profiles'],
+                    profile: ['profiles', 'comp'],
+                    members: ['profiles', 'comp'],
+                    payslips: ['payslips', 'shared'],
+                    register: ['payslips', 'shared'],
+                    payrun: ['profiles', 'comp', 'payslips', 'expenses', 'shared'],
+                    expenses: ['expenses'],
+                    swaps: ['swaps'],
+                    performance: ['performance'],
+                    training: ['training'],
+                    assets: ['assets'],
+                    engage: ['engage'],
+                    recruiting: ['recruiting'],
+                    master: ['shared']
+                };
+                return map[key] || [];
+            },
+            hrBootSections() {
+                const list = ['expenses', 'swaps'];
+                const s = rcScope(this);
+                if (this.hasHRHubAdminAccess() && s.can('engage')) list.push('engage');
+                if ((this.hasHRHubAdminAccess() || this.hasWriteAccess('members')) && s.can('assets')) list.push('assets');
+                if (this.payInputs && s.payroll) list.push('profiles', 'comp', 'payslips', 'shared');
+                const active = this.view === 'hrsuite'
+                    ? (this.hrTab === 'payslips' ? (this.payPane || 'payslips') : this.hrTab)
+                    : this.view;
+                for (const sec of this.hrSectionsForRoute(active)) {
+                    if (!list.includes(sec)) list.push(sec);
+                }
+                return list;
+            },
+            async ensureHRSections(sections, force = false) {
+                if (!this.supabase || (!this.userSession && !this.isAdminAuthenticated)) return;
+                if (!this._hrLoadedSections) this._hrLoadedSections = new Set();
+                const needed = (sections || []).filter(sec => force || !this._hrLoadedSections.has(sec));
+                if (!needed.length) return;
+                if (this._syncInFlight) {
+                    await this._syncInFlight;
+                    const stillNeeded = needed.filter(sec => force || !this._hrLoadedSections.has(sec));
+                    if (!stillNeeded.length) return;
+                    await this.syncHRSuiteV2(rcReadBatch(this), stillNeeded);
+                    return;
+                }
+                await this.syncHRSuiteV2(rcReadBatch(this), needed);
+            },
+            async syncHRSuiteV2(batch=rcReadBatch(this), sections=null) {
                 const owner=this.sessionScope,run=++this.hrEpoch;
                 const myId=this.userSession?.id||'';
+                if(!this._hrLoadedSections)this._hrLoadedSections=new Set();
+                const targetSections=sections||[...new Set([...this.hrBootSections(),...this._hrLoadedSections])];
                 this.hrReading=true;
                 try{
-                const [,profs,ctcScheds,hist,goals,revs,exps,assets,jobs,cands,trns,survs,resps,tix,slips,swaps]=await rcHRData(this,batch);
+                const [,profs,ctcScheds,hist,goals,revs,exps,assets,jobs,cands,trns,survs,resps,tix,slips,swaps]=await rcHRData(this,batch,targetSections);
                 if(!batch.active())return;
                 if(this.sessionScope!==owner||this.hrEpoch!==run)return;
-                this.profileRead=profs===null?'failed':profs.some(p=>p.member_id===myId)?'ready':'missing';
-                this.payReadError=[profs,ctcScheds,slips,exps].some(x=>x===null);
-                this.hrReadError=this.payReadError||[hist,goals,revs,assets,jobs,cands,trns,survs,resps,tix,swaps].some(x=>x===null);
+                if(profs!==undefined)this.profileRead=profs===null?'failed':profs.some(p=>p.member_id===myId)?'ready':'missing';
+                if([profs,ctcScheds,slips,exps].some(x=>x!==undefined))this.payReadError=[profs,ctcScheds,slips,exps].some(x=>x===null);
+                this.hrReadError=[profs,ctcScheds,hist,goals,revs,exps,assets,jobs,cands,trns,survs,resps,tix,slips,swaps].some(x=>x===null);
+                const sectionOk={
+                    profiles:profs!==undefined&&profs!==null&&hist!==null,
+                    comp:ctcScheds!==undefined&&ctcScheds!==null,
+                    performance:goals!==undefined&&goals!==null&&revs!==null,
+                    expenses:exps!==undefined&&exps!==null,
+                    assets:assets!==undefined&&assets!==null,
+                    recruiting:jobs!==undefined&&jobs!==null&&cands!==null,
+                    training:trns!==undefined&&trns!==null,
+                    engage:survs!==undefined&&survs!==null&&resps!==null&&tix!==null,
+                    payslips:slips!==undefined&&slips!==null,
+                    swaps:swaps!==undefined&&swaps!==null,
+                    shared:targetSections.includes('shared')
+                };
+                for(const [sec,ok] of Object.entries(sectionOk))if(ok)this._hrLoadedSections.add(sec);
                 const applyList = (table, prop, dbRows, mapper) => {
                     if(Array.isArray(dbRows))this[prop]=dbRows.map(mapper);
                 };
@@ -11824,8 +11903,8 @@ window.revWorkspace = function () {
         const loading=this._syncInFlight;
         if(loading)await loading;
         if(!current())return;
-        if((refresh||this.profileRead==='failed'||!this.memberProfiles[member]) && !loading && this.supabase){
-          await this.syncHRSuiteV2();
+        if((refresh||this.profileRead==='failed'||!this._hrLoadedSections?.has('profiles')||!this.memberProfiles[member]) && this.supabase){
+          await this.syncHRSuiteV2(rcReadBatch(this), ['profiles']);
         }
         if(!current())return;
         this.loadProfileForm(member);
@@ -11883,6 +11962,8 @@ window.revWorkspace = function () {
         this.view='portal';
       } else if(route.type==='team'){
         this.view=key;
+        const teamSecs=this.hrSectionsForRoute?.(key);
+        if(teamSecs?.length)this.ensureHRSections?.(teamSecs);
       } else if(route.type==='hr'){
         const prev=this.view==='hrsuite' ? this.hrTab : '';
         if(key==='myprofile' && prev==='myprofile' && this.selectedProfileMemberId===this.userSession?.id)return;
@@ -11893,7 +11974,10 @@ window.revWorkspace = function () {
         if(this.hrTab==='payslips'){
           this.payPane=key;
           if(key==='payrun')this.preparePayInputs();
+          else this.ensureHRSections?.(this.hrSectionsForRoute(key));
           if(this.canRunPayroll&&key!=='payslips'&&prev!=='payslips'&&!this.payReview)this.initPayslipFeeder(this.payRoster.find(m=>m.id===this.payslipFeeder.memberId)?.id||this.payRoster[0]?.id);
+        } else if(key!=='myprofile'){
+          this.ensureHRSections?.(this.hrSectionsForRoute(key));
         }
       }
       this.resetMemberForm();
