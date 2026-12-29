@@ -19,11 +19,11 @@
 
     <!-- Non-blocking Deferred Core Scripts -->
     <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script defer src="app.js?v=b861743e61c5"></script>
+    <script defer src="app.js?v=71efcf81f588"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/@alpinejs/collapse@3.x.x/dist/cdn.min.js"></script>
     <script defer src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js"></script>
 
-    <link rel="stylesheet" href="styles.css?v=79c33f2d934d">
+    <link rel="stylesheet" href="styles.css?v=0635038b2c7a">
 </head>
 
 <body :class="theme === 'dark' ? 'dark bg-[#070b14] text-slate-100' : 'bg-[#eef2f7] text-slate-950'"
@@ -79,39 +79,207 @@
     </div>
 </div>
 
-<div x-show="userSession && !isImpersonating && userOnBreak" class="rc-lock" x-data="rcBreakLock()" x-transition.opacity.duration.180ms x-cloak role="dialog" aria-modal="true" aria-labelledby="rc-pause-title" @keydown.tab="trap($event,$el)">
-  <section class="rc-lock-card">
-    <div class="rc-pause">
-      <div class="rc-on-pause"><span><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-coffee"></use></svg> On break</span><span x-text="session.type || 'Break'"></span></div>
-      <div class="rc-pause-ring" :class="{'over':liveTotalBreakMins>60}" :style="{'--used':Math.min(liveTotalBreakMins/60*100,100)+'%'}">
-        <div>
-          <b x-text="Math.abs(60-liveTotalBreakMins)"></b>
-          <span x-text="liveTotalBreakMins>60 ? 'min over limit':'min remaining'"></span>
+<div x-show="!!(userSession && !isImpersonating && userOnBreak)"
+     class="rc-lock rc-lock-v3"
+     x-data="rcBreakLock()"
+     x-cloak
+     role="dialog"
+     aria-modal="true"
+     aria-labelledby="rc-pause-title"
+     @keydown.tab="trap($event,$el)">
+
+  <section class="rd-lock-card"
+           :data-state="session.type==='Split Shift' ? 'split' : (liveTotalBreakMins>60 ? 'over' : (liveTotalBreakMins>=45 ? 'warn' : 'ok'))">
+
+<!-- LEFT PANEL: Brand Navy Telemetry & Used / Outstanding Ring -->
+    <div class="rd-pause">
+      <div class="rc-lk3-glow" aria-hidden="true"></div>
+      <div class="rc-lk3-grid" aria-hidden="true"></div>
+
+      <!-- Top Bar -->
+      <div class="rd-pause-head">
+        <div class="rc-lk3-brand">
+          <img src="logo.png" alt="RevCentric" class="rc-lk3-logo">
+          <span>Workspace Locked</span>
         </div>
+        <span class="rc-lk3-live">
+          <i aria-hidden="true"></i>
+          <span x-text="pauseName"></span>
+        </span>
       </div>
-      <div class="rc-pause-facts">
-        <div><small>Started at</small><b x-text="session.start || '—'"></b></div>
-        <div><small>Break time used</small><b x-text="liveTotalBreakMins+' / 60 min'"></b></div>
-      </div>
-      <p x-show="session.type==='Split Shift'">Split shifts don’t count toward break time.</p>
-    </div>
-    <div class="rc-unlock" x-data="{show:false}" x-effect="if(!userOnBreak)show=false">
-      <img src="logo.png" alt="RevCentric Solutions">
-      <div><h2 id="rc-pause-title">Resume work</h2><p><span x-text="userSession?.firstName || userSession?.name || 'Your session'"></span>, enter your PIN to end this break and unlock your workspace.</p></div>
-      <div class="rc-lock-pin">
-        <div><label for="break-pin-input">6-digit PIN</label><button type="button" @click="show=!show" :aria-label="show?'Hide PIN':'Show PIN'"><span x-show="!show"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-eye"></use></svg> Show</span><span x-show="show"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-eye-off"></use></svg> Hide</span></button></div>
-        <div class="rc-code-box" :class="{'animate-shake':pinErrorShake}">
-          <input :type="show ? 'text' : 'password'" id="break-pin-input" x-model="breakPinInput" @keyup.enter="handleBreakUnlock()" @input="breakPinInput = (breakPinInput || '').replace(/\D/g, '').slice(0, 6); if(breakPinInput.length === 6) handleBreakUnlock()" maxlength="6" inputmode="numeric" autocomplete="one-time-code" aria-label="Enter your six digit access PIN">
-          <div aria-hidden="true">
-            <template x-for="i in 6" :key="i"><span :class="{'rc-next':(breakPinInput||'').length===i-1,'err':pinErrorShake}" x-text="(breakPinInput||'').length>=i?(show?breakPinInput[i-1]:'●'):''"></span></template>
+
+      <!-- Centerpiece: Dual-Tone Used vs. Outstanding Ring -->
+      <div class="rc-lk3-ring-wrap">
+        <div class="rc-lk3-ring"
+             role="meter"
+             aria-label="Daily break allowance used and remaining"
+             aria-valuemin="0"
+             aria-valuemax="60"
+             :aria-valuenow="Math.min(60, liveTotalBreakMins || 0)"
+             :aria-valuetext="(liveTotalBreakMins || 0) + ' minutes used, ' + Math.max(0, 60 - (liveTotalBreakMins || 0)) + ' minutes remaining'">
+          <svg viewBox="0 0 180 180" aria-hidden="true">
+            <!-- Base track -->
+            <circle class="rc-lk3-ring-bg" cx="90" cy="90" r="78" />
+            <!-- Outstanding (remaining) arc -->
+            <circle class="rc-lk3-ring-rem"
+                    x-show="session.type !== 'Split Shift' && (liveTotalBreakMins || 0) < 60"
+                    cx="90" cy="90" r="78" />
+            <!-- Used arc -->
+            <circle class="rc-lk3-ring-fg"
+                    cx="90" cy="90" r="78"
+                    stroke-dasharray="490.09"
+                    :stroke-dashoffset="session.type === 'Split Shift' ? 0 : (490.09 * (1 - Math.min(1, Math.max(0, (liveTotalBreakMins || 0) / 60))))" />
+          </svg>
+
+          <div class="rc-lk3-ring-inner">
+            <span class="rd-cup">
+              <svg class="ws-icon" aria-hidden="true"><use :href="'#rc-icon-' + pauseIcon"></use></svg>
+            </span>
+            <h2 id="rc-pause-title" class="rc-lk3-dur">
+              <span x-text="(liveTotalBreakMins || 0) + 'm'"></span><small>/60m</small>
+            </h2>
+            <span class="rc-lk3-subpill"
+                  :data-over="(liveTotalBreakMins || 0) > 60"
+                  x-text="(liveTotalBreakMins || 0) > 60 ? (((liveTotalBreakMins || 0) - 60) + 'm over') : (Math.max(0, 60 - (liveTotalBreakMins || 0)) + 'm left')"></span>
           </div>
         </div>
+
+        <!-- Used vs. Outstanding Legend -->
+        <div class="rc-lk3-legend" x-show="session.type !== 'Split Shift'">
+          <span>
+            <i class="rc-lk3-sw-used" aria-hidden="true"></i>
+            Used <b x-text="(liveTotalBreakMins || 0) + 'm'"></b>
+          </span>
+          <span class="rc-lk3-sep" aria-hidden="true">·</span>
+          <span>
+            <i class="rc-lk3-sw-rem" aria-hidden="true"></i>
+            <span x-text="(liveTotalBreakMins || 0) > 60 ? 'Over' : 'Left'"></span>
+            <b x-text="(liveTotalBreakMins || 0) > 60 ? (((liveTotalBreakMins || 0) - 60) + 'm') : (Math.max(0, 60 - (liveTotalBreakMins || 0)) + 'm')"></b>
+          </span>
+        </div>
+
+        <p class="rc-lk3-split-chip" x-show="session.type === 'Split Shift'">
+          <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-columns-2"></use></svg>
+          <span>Excluded from 60m daily allowance</span>
+        </p>
       </div>
-      <button type="button" class="ws-primary" @click="handleBreakUnlock()"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-lock-keyhole-open"></use></svg> Resume work</button>
+
+      <!-- Bottom Telemetry Strip -->
+      <dl class="rc-lk3-stats">
+        <div>
+          <dt>This Break</dt>
+          <dd x-text="formatBreakDisplay(pauseMinutes)"></dd>
+        </div>
+        <div>
+          <dt>Started</dt>
+          <dd x-text="session.start || '—'"></dd>
+        </div>
+        <div>
+          <dt>Active Shift</dt>
+          <dd x-text="formatClockDisplay(liveActiveMins)"></dd>
+        </div>
+      </dl>
     </div>
+
+    <!-- RIGHT PANEL: Tactile Unlock Console -->
+    <div class="rd-unlock">
+      <!-- Employee Identity Pill -->
+      <div class="rc-lk3-user">
+        <span class="rc-lk3-avatar"
+              x-text="(userSession?.name || userSession?.firstName || 'U').trim().split(/\s+/).slice(0,2).map(w => w[0]).join('').toUpperCase()"></span>
+        <div class="rc-lk3-user-meta">
+          <b x-text="userSession?.name || 'Employee'"></b>
+          <small x-text="[userSession?.empId, userSession?.dept, userSession?.shift].filter(Boolean).join(' · ')"></small>
+        </div>
+        <span class="rc-lk3-lockbadge" title="Session protected" aria-hidden="true">
+          <svg class="ws-icon"><use href="#rc-icon-lock-keyhole"></use></svg>
+        </span>
+      </div>
+
+      <!-- Heading -->
+      <div class="rc-lk3-copy">
+        <h3>Resume your shift<span class="rc-lk3-dot-accent">.</span></h3>
+        <p x-show="!breaksDesktopOnly">
+          Welcome back<span x-show="userSession?.firstName" x-text="', ' + userSession?.firstName"></span>. Enter your 6-digit security PIN to unlock.
+        </p>
+      </div>
+
+      <!-- Desktop-Only Notice -->
+      <div x-show="breaksDesktopOnly" class="rc-lk3-desktop" tabindex="-1" x-ref="desktopHint">
+        <span class="rc-lk3-desktop-ic">
+          <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-monitor"></use></svg>
+        </span>
+        <div>
+          <b>Desktop required</b>
+          <p>Return to your desktop workspace to end this break with your PIN.</p>
+        </div>
+      </div>
+
+      <!-- 6-Digit PIN Console -->
+      <div x-show="!breaksDesktopOnly" class="rd-pin" x-data="{ pinFocused: false }">
+        <div class="rd-pin-label">
+          <label for="break-pin-input">
+            Security PIN
+            <span class="rc-lk3-count" x-text="(breakPinInput || '').length + '/6'"></span>
+          </label>
+          <button type="button" @click="show=!show; $refs.code.focus()" :aria-label="show?'Hide PIN':'Show PIN'" :disabled="breakBusy">
+            <svg class="ws-icon" aria-hidden="true"><use :href="show?'#rc-icon-eye-off':'#rc-icon-eye'"></use></svg>
+            <span x-text="show?'Hide':'Show'"></span>
+          </button>
+        </div>
+
+        <div class="rc-code-box" :class="{'animate-shake':pinErrorShake, 'rc-focused':pinFocused, 'rc-err':!!breakMessage}">
+          <input type="password"
+                 :type="show?'text':'password'"
+                 id="break-pin-input"
+                 x-ref="code"
+                 :value="breakPinInput"
+                 :readonly="breakBusy"
+                 :disabled="breaksDesktopOnly"
+                 @focus="pinFocused = true"
+                 @blur="pinFocused = false"
+                 @keydown.enter.prevent="handleBreakUnlock()"
+                 @input="breakMessage='';breakPinInput=$el.value.replace(/[^0-9]/g,'').slice(0,6);$el.value=breakPinInput;if(breakPinInput.length===6)handleBreakUnlock()"
+                 inputmode="numeric"
+                 autocomplete="off"
+                 aria-label="Six-digit PIN"
+                 :aria-invalid="!!breakMessage"
+                 aria-describedby="rd-pin-error">
+          <div class="rc-lk3-slots" aria-hidden="true">
+            <template x-for="i in 6" :key="i">
+              <span :class="{
+                      'rc-next': pinFocused && !breakBusy && (breakPinInput||'').length === i - 1,
+                      'rc-filled': (breakPinInput||'').length >= i,
+                      'err': !!breakMessage
+                    }">
+                <em x-show="show && (breakPinInput||'').length >= i" x-text="(breakPinInput||'')[i - 1]"></em>
+                <i class="rc-lk3-pindot" x-show="!show && (breakPinInput||'').length >= i"></i>
+                <i class="rc-lk3-caret" x-show="pinFocused && !breakBusy && (breakPinInput||'').length === i - 1"></i>
+              </span>
+            </template>
+          </div>
+        </div>
+
+        <p role="alert" id="rd-pin-error" class="rc-lk3-error" x-show="breakMessage">
+          <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-triangle-alert"></use></svg>
+          <span x-text="breakMessage"></span>
+        </p>
+
+        <button type="button" class="ws-primary rd-resume" :disabled="breakBusy" @click="handleBreakUnlock()">
+          <svg x-show="!breakBusy" class="ws-icon" aria-hidden="true"><use href="#rc-icon-lock-keyhole-open"></use></svg>
+          <svg x-show="breakBusy" class="ws-icon rc-lk3-spin" aria-hidden="true"><use href="#rc-icon-refresh-cw"></use></svg>
+          <span x-text="breakBusy ? 'Verifying PIN…' : 'Resume work'"></span>
+        </button>
+
+        <p class="rc-lk3-hint">
+          <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-shield-check"></use></svg>
+          <span>Auto-unlocks on 6th digit</span>
+        </p>
+      </div>
+    </div>
+
   </section>
 </div>
-
 <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <symbol id="rc-icon-activity" viewBox="0 0 24 24">
   <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" />
@@ -999,7 +1167,6 @@
         <div x-show="userSession" class="ws-personal"><div x-show="workPane==='day'" class="ws-stack">
   <div class="ws-welcome" x-show="workPane==='day'">
     <div x-show="workPane==='day'">
-      <div class="ws-date"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-calendar-days"></use></svg><span x-text="dateLabel(initialToday,true)"></span></div>
       <h1>My day</h1>
     </div>
     <div x-show="artwork" class="ct-badge"><!-- @license lucide-static v1.96.0 - ISC -->
@@ -1038,67 +1205,200 @@
 </div>
 
 </div>
-<div class="v6-actions" x-show="workPane==='day'&&dailyActions.length"><b><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-list-checks"></use></svg> Today’s actions</b>
-  <template x-for="action in dailyActions" :key="action.route"><button :data-go="action.route" @click="go(action.route)"><span x-text="action.label"></span> <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-arrow-right"></use></svg></button></template>
-</div>
 <div class="ws-grid" x-show="workPane==='day'" :class="{'ws-preview-mode':isImpersonating}">
-  <section class="ws-shift" x-show="workPane==='day'">
-    <div class="ws-cardhead">
-      <h2><span class="ws-dot" :class="{'ws-away':userOnBreak, 'ws-off':!activeLog.in || activeLog.out}"></span><span x-text="shiftLabel"></span></h2>
-      <span class="ws-shiftname" x-text="(userSession?.shift || 'Shift') + ' · ' + dateLabel(getActiveShiftDate())"></span>
-      <span x-show="activeLog.in_ip && detectWorkMode(activeLog.in_ip)!=='Unverified'" class="ws-workplace" x-text="activeLog.in_ip ? detectWorkMode(activeLog.in_ip) : ''"></span>
-      <span class="ws-live-indicator" aria-hidden="true"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-activity"></use></svg></span>
-    </div>
-    <div class="v6-no-clock" x-show="noPunchToday"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-calendar-check"></use></svg> <b>Daily punch-in isn’t required</b><span>Your shift has no automatic punch. Your leave and production rules still apply.</span></div><div class="ws-timing" x-show="!noPunchToday">
-      <div class="ws-clock" :style="ringStyle" title="Active time in teal and breaks in orange">
-        <div>
-          <b x-text="formatClockDisplay(liveActiveMins)"></b>
-          <small>Active time</small>
+  <section class="ws-shift rc-shift-v2" x-show="workPane==='day'">
+    <!-- Top Header & Active Time + Timeline -->
+    <div class="rc-sc-top">
+      <div class="rc-sc-head">
+        <div class="rc-sc-meta">
+          <div class="rc-sc-duty" :data-state="noPunchToday||activeLog.out||!activeLog.in?'off':userOnBreak?'away':'on'">
+            <i aria-hidden="true"></i>
+            <span x-text="shiftLabel"></span>
+          </div>
+          <h2 class="rc-sc-name" x-text="myShiftInfo.name"></h2>
+          <span class="rc-sc-sep" aria-hidden="true">·</span>
+          <span class="rc-sc-date" x-text="dateLabel(getActiveShiftDate())"></span>
+          <span class="rc-sc-mode"
+                x-show="activeLog.in_ip && detectWorkMode(activeLog.in_ip)!=='Unverified'"
+                x-text="activeLog.in_ip ? detectWorkMode(activeLog.in_ip) : ''"></span>
         </div>
+        <span class="rc-sc-window" x-show="myShiftInfo.time" x-text="myShiftInfo.time"></span>
       </div>
-      <dl>
-        <div><dt><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-log-in"></use></svg> Punch in <div class="relative flex items-center" x-show="punchLogs[getActiveShiftDate()]?.[userSession?.id]?.in_ip" x-data="{ showTip: false, tipX: 0, tipY: 0 }" @mouseenter="showTip = true; tipX = $event.clientX; tipY = $event.clientY;" @mousemove="tipX = $event.clientX; tipY = $event.clientY;" @mouseleave="showTip = false">
-    <svg class="w-3.5 h-3.5 text-slate-300 dark:text-zinc-600 hover:text-emerald-500 cursor-help transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
-    <template x-teleport="body">
-        <div x-show="showTip" x-transition.opacity.duration.200ms class="fixed z-[9999] pointer-events-none transform -translate-x-1/2 -translate-y-full mb-2" :style="`left: ${tipX}px; top: ${tipY - 10}px;`">
-            <div class="bg-zinc-900 text-white text-[10px] font-bold px-3 py-2 rounded-xl shadow-xl border border-zinc-800">
-                <span class="text-zinc-400 uppercase text-[8px] tracking-widest block mb-0.5">Device Identity</span>
-                <span class="block text-emerald-400 font-mono" x-text="punchLogs[getActiveShiftDate()]?.[userSession?.id]?.in_ip"></span>
-            </div>
-        </div>
-    </template>
-</div>
-</dt><dd x-text="activeLog.in || '--:--'"></dd></div>
-        <div><dt><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-log-out"></use></svg> Punch out <div class="relative flex items-center" x-show="punchLogs[getActiveShiftDate()]?.[userSession?.id]?.out_ip" x-data="{ showTip: false, tipX: 0, tipY: 0 }" @mouseenter="showTip = true; tipX = $event.clientX; tipY = $event.clientY;" @mousemove="tipX = $event.clientX; tipY = $event.clientY;" @mouseleave="showTip = false">
-    <svg class="w-3.5 h-3.5 text-slate-300 dark:text-zinc-600 hover:text-rose-500 cursor-help transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
-    <template x-teleport="body">
-        <div x-show="showTip" x-transition.opacity.duration.200ms class="fixed z-[9999] pointer-events-none transform -translate-x-1/2 -translate-y-full mb-2" :style="`left: ${tipX}px; top: ${tipY - 10}px;`">
-            <div class="bg-zinc-900 text-white text-[10px] font-bold px-3 py-2 rounded-xl shadow-xl border border-zinc-800">
-                <span class="text-zinc-400 uppercase text-[8px] tracking-widest block mb-0.5">Device Identity</span>
-                <span class="block text-rose-400 font-mono" x-text="punchLogs[getActiveShiftDate()]?.[userSession?.id]?.out_ip"></span>
-            </div>
-        </div>
-    </template>
-</div>
-</dt><dd x-text="activeLog.out || '--:--'"></dd></div>
-        <div><dt><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-clock-3"></use></svg> Elapsed</dt><dd x-text="formatClockDisplay(liveShiftMins)"></dd></div>
-        <div><dt><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-coffee"></use></svg> Breaks</dt><dd x-text="formatBreakDisplay(liveTotalBreakMins)"></dd></div>
-      </dl>
-    </div>
-    <p class="ws-device-note" x-show="!isImpersonating&&!noPunchToday">Use a desktop to start a break.</p>
-    <div class="ws-shiftbtns" x-show="!isImpersonating&&!noPunchToday">
-      <template x-if="!isImpersonating && !userOnBreak && punchLogs[getActiveShiftDate()]?.[userSession?.id]?.in && !punchLogs[getActiveShiftDate()]?.[userSession?.id]?.out">
 
-        <div class="ws-break" x-data="{unifiedOpen:false}" @click.outside="unifiedOpen=false" @keydown.escape="unifiedOpen=false">
-          <button class="ws-coffee" @click="unifiedOpen=!unifiedOpen" type="button" :aria-expanded="unifiedOpen"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-coffee"></use></svg> Take a break <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-chevron-down"></use></svg></button>
-          <div class="ws-breakmenu custom-scrollbar" x-show="unifiedOpen" x-transition.opacity.duration.120ms x-cloak>
-            <h3>Choose a break to start</h3>
-            <template x-for="type in availableBreakTypes" :key="type"><button type="button" @click="selectedBreakType = type; unifiedOpen = false; startBreak();"><span x-text="getBreakIcon(type)"></span><span x-text="type"></span></button></template>
-            <small x-show="!availableBreakTypes.length">No break types available</small>
+      <!-- Daily Punch Exempt State -->
+      <div class="v6-no-clock" x-show="noPunchToday">
+        <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-calendar-check"></use></svg>
+        <b>Daily punch-in isn’t required</b>
+        <span>Your leave and production rules still apply.</span>
+      </div>
+
+      <!-- Hero Active Time & Timeline -->
+      <div class="rc-sc-clock" x-show="!noPunchToday">
+        <div class="rc-sc-hero">
+          <div class="rc-sc-active-wrap">
+            <span class="rc-sc-label">Active Time</span>
+            <div class="rc-sc-bigtime" :aria-label="'Active time ' + formatClockDisplay(liveActiveMins)">
+              <template x-if="(formatClockDisplay(liveActiveMins) || '').includes(':')">
+                <span><span x-text="formatClockDisplay(liveActiveMins).split(':')[0]"></span><span class="rc-sc-colon" aria-hidden="true">:</span><span x-text="formatClockDisplay(liveActiveMins).split(':')[1]"></span></span>
+              </template>
+              <template x-if="!(formatClockDisplay(liveActiveMins) || '').includes(':')">
+                <span x-text="formatClockDisplay(liveActiveMins)"></span>
+              </template>
+            </div>
+          </div>
+
+          <div class="rc-sc-legend" aria-hidden="true">
+            <span><i class="rc-dot-active"></i>Active</span>
+            <span><i class="rc-dot-break"></i>Break</span>
+            <span x-show="shiftBlocks.some(b => b.split)"><i class="rc-dot-split"></i>Split</span>
           </div>
         </div>
-      </template>
-      <button type="button" class="ws-shift-log" x-show="permitted('breaks')" @click="go('breaks')"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-history"></use></svg> Break log</button>
+
+        <div class="rc-sc-track-wrap">
+          <div class="rc-sc-now" x-show="activeLog.in && !activeLog.out" aria-hidden="true">
+            <span>NOW</span>
+            <i></i>
+          </div>
+          <div class="rd-track rc-sc-track"
+               :class="{'rd-running':activeLog.in && (liveShiftMins || shiftBlocks.length)}"
+               role="img"
+               :aria-label="'Shift activity. '+formatBreakDisplay(liveActiveMins)+' active, '+formatBreakDisplay(liveTotalBreakMins)+' on break. Split shifts excluded from totals.'">
+            <template x-for="b in shiftBlocks" :key="b.key">
+              <span :class="{'rd-split':b.split}" :style="{left:b.left+'%',width:b.width+'%'}" :title="b.label"></span>
+            </template>
+          </div>
+          <div class="rc-sc-axis" aria-hidden="true">
+            <span x-text="activeLog.in || '--:--'"></span>
+            <span x-text="activeLog.out || (activeLog.in ? 'Now' : '--:--')"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4-Column Metrics Strip -->
+    <dl class="rc-sc-metrics" x-show="!noPunchToday">
+      <!-- Punch In -->
+      <div class="rc-sc-cell">
+        <dt>
+          <span class="rc-sc-dt-label">
+            <svg class="ws-icon rc-ic-in" aria-hidden="true"><use href="#rc-icon-log-in"></use></svg>
+            Punch In
+          </span>
+          <div class="relative flex items-center"
+               x-show="punchLogs[getActiveShiftDate()]?.[userSession?.id]?.in_ip"
+               x-data="{ showTip: false, tipX: 0, tipY: 0 }"
+               @mouseenter="showTip = true; tipX = $event.clientX; tipY = $event.clientY;"
+               @mousemove="tipX = $event.clientX; tipY = $event.clientY;"
+               @mouseleave="showTip = false">
+            <svg class="w-4 h-4 text-slate-400 dark:text-zinc-500 hover:text-emerald-500 cursor-help transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+            <template x-teleport="body">
+              <div x-show="showTip" x-transition.opacity.duration.200ms class="fixed z-[9999] pointer-events-none transform -translate-x-1/2 -translate-y-full mb-2" :style="`left: ${tipX}px; top: ${tipY - 10}px;`">
+                <div class="bg-zinc-900 text-white text-[10px] font-bold px-3 py-2 rounded-xl shadow-xl border border-zinc-800">
+                  <span class="text-zinc-400 uppercase text-[8px] tracking-widest block mb-0.5">Device Identity</span>
+                  <span class="block text-emerald-400 font-mono" x-text="punchLogs[getActiveShiftDate()]?.[userSession?.id]?.in_ip"></span>
+                </div>
+              </div>
+            </template>
+          </div>
+        </dt>
+        <dd :class="{'rc-sc-muted': !activeLog.in}" x-text="activeLog.in || '--:--'"></dd>
+      </div>
+
+      <!-- Punch Out -->
+      <div class="rc-sc-cell">
+        <dt>
+          <span class="rc-sc-dt-label">
+            <svg class="ws-icon rc-ic-out" aria-hidden="true"><use href="#rc-icon-log-out"></use></svg>
+            Punch Out
+          </span>
+          <div class="relative flex items-center"
+               x-show="punchLogs[getActiveShiftDate()]?.[userSession?.id]?.out_ip"
+               x-data="{ showTip: false, tipX: 0, tipY: 0 }"
+               @mouseenter="showTip = true; tipX = $event.clientX; tipY = $event.clientY;"
+               @mousemove="tipX = $event.clientX; tipY = $event.clientY;"
+               @mouseleave="showTip = false">
+            <svg class="w-4 h-4 text-slate-400 dark:text-zinc-500 hover:text-rose-500 cursor-help transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+            <template x-teleport="body">
+              <div x-show="showTip" x-transition.opacity.duration.200ms class="fixed z-[9999] pointer-events-none transform -translate-x-1/2 -translate-y-full mb-2" :style="`left: ${tipX}px; top: ${tipY - 10}px;`">
+                <div class="bg-zinc-900 text-white text-[10px] font-bold px-3 py-2 rounded-xl shadow-xl border border-zinc-800">
+                  <span class="text-zinc-400 uppercase text-[8px] tracking-widest block mb-0.5">Device Identity</span>
+                  <span class="block text-rose-400 font-mono" x-text="punchLogs[getActiveShiftDate()]?.[userSession?.id]?.out_ip"></span>
+                </div>
+              </div>
+            </template>
+          </div>
+        </dt>
+        <dd :class="{'rc-sc-muted': !activeLog.out}" x-text="activeLog.out || '--:--'"></dd>
+      </div>
+
+      <!-- Elapsed -->
+      <div class="rc-sc-cell">
+        <dt>
+          <span class="rc-sc-dt-label">
+            <svg class="ws-icon rc-ic-elapsed" aria-hidden="true"><use href="#rc-icon-clock-3"></use></svg>
+            Elapsed
+          </span>
+        </dt>
+        <dd x-text="formatClockDisplay(liveShiftMins)"></dd>
+      </div>
+
+      <!-- Breaks -->
+      <div class="rc-sc-cell">
+        <dt>
+          <span class="rc-sc-dt-label">
+            <svg class="ws-icon rc-ic-break" aria-hidden="true"><use href="#rc-icon-coffee"></use></svg>
+            Breaks
+          </span>
+          <span class="rc-sc-rem"
+                :data-over="liveTotalBreakMins > 60"
+                x-text="liveTotalBreakMins > 60 ? ((liveTotalBreakMins - 60) + 'm over') : ((60 - liveTotalBreakMins) + 'm left')"></span>
+        </dt>
+        <dd>
+          <span x-text="formatBreakDisplay(liveTotalBreakMins)"></span>
+          <small class="rc-sc-cap">/ 60m</small>
+        </dd>
+      </div>
+    </dl>
+
+    <!-- Bottom Action Footer -->
+    <div class="rc-sc-footer" x-show="!noPunchToday">
+      <div class="rc-sc-actions">
+        <template x-if="!breaksDesktopOnly && !isImpersonating && !userOnBreak && punchLogs[getActiveShiftDate()]?.[userSession?.id]?.in && !punchLogs[getActiveShiftDate()]?.[userSession?.id]?.out">
+          <div class="ws-break" x-data="{unifiedOpen:false}" @click.outside="unifiedOpen=false" @keydown.escape="unifiedOpen=false">
+            <button class="ws-coffee rc-sc-btn-break" @click="unifiedOpen=!unifiedOpen" type="button" :aria-expanded="unifiedOpen">
+              <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-coffee"></use></svg>
+              <span>Take a break</span>
+              <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-chevron-down"></use></svg>
+            </button>
+            <div class="ws-breakmenu custom-scrollbar" x-show="unifiedOpen" x-transition.opacity.duration.120ms x-cloak>
+              <h3>Choose a break to start</h3>
+              <template x-for="type in availableBreakTypes" :key="type">
+                <button type="button" @click="selectedBreakType = type; unifiedOpen = false; startBreak();">
+                  <span x-text="getBreakIcon(type)"></span>
+                  <span x-text="type"></span>
+                </button>
+              </template>
+              <small x-show="!availableBreakTypes.length">No break types available</small>
+            </div>
+          </div>
+        </template>
+
+        <button type="button" class="ws-shift-log rc-sc-btn-log" x-show="!isImpersonating && permitted('breaks')" @click="go('breaks')">
+          <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-history"></use></svg>
+          <span>Break log</span>
+        </button>
+
+        <p class="ws-device-note rc-sc-device-note"
+           x-show="!isImpersonating && breaksDesktopOnly && activeLog.in && !activeLog.out">
+          Use a desktop to start a break.
+        </p>
+      </div>
+
+      <div class="rc-sc-allowance">
+        <span>Break allowance:</span>
+        <strong :data-over="liveTotalBreakMins > 60"
+                x-text="liveTotalBreakMins > 60 ? ((liveTotalBreakMins - 60) + 'm over') : ((60 - liveTotalBreakMins) + 'm left')"></strong>
+      </div>
     </div>
   </section>
   <section class="ws-panel rc-card ws-week" x-show="permitted('time')">
@@ -1598,7 +1898,7 @@
     <form x-show="feature('roster') && (hasHRWriteAccess('members'))" @submit.prevent="addJobHistoryEntry()" class="grid sm:grid-cols-3 gap-3 pb-4 border-b border-slate-200/70 dark:border-zinc-800" :inert="!feature('roster',true)">
         <select x-model="jobHistoryForm.changeType" class="h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]"><option>Hire</option><option>Promotion</option><option>Appraisal</option><option>Transfer</option><option>Confirmation</option></select>
         <input type="date" x-model="jobHistoryForm.effectiveDate" required class="h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]">
-        <input type="number" x-model.number="jobHistoryForm.baseSalary" placeholder="New Monthly Gross (₹)" class="h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:border-[#0f4c81]">
+        <input type="number" x-show="feature('compensation',true)" x-model.number="jobHistoryForm.baseSalary" placeholder="New Monthly Gross (₹)" class="h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:border-[#0f4c81]">
         <select x-model="jobHistoryForm.role" class="h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]"><option value="">Role...</option><template x-for="r in roles" :key="'jh-'+r"><option :value="r" x-text="r"></option></template></select>
         <select x-model="jobHistoryForm.dept" class="h-11 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]"><option value="">Department...</option><template x-for="d in departments" :key="'jhd-'+d"><option :value="d" x-text="d"></option></template></select>
         <button type="submit" class="h-11 px-5 rounded-xl bg-[#0f4c81] hover:bg-[#0a365c] text-white text-[10px] font-extrabold uppercase tracking-wider shadow-sm transition active:scale-95">+ Record Milestone</button>
@@ -3285,13 +3585,13 @@ class="space-y-4 relative animate-in fade-in duration-500">
                         <!-- ==================== VIEW: ROSTER (MEMBERS) ==================== -->
                         <div x-show="view === 'members'" x-data="{
                             rosterSearch:'', rosterFilter:'all', rosterView:window.matchMedia('(min-width: 900px)').matches?'table':'grid', rosterSort:'name', rosterProfileSection:'identity',
-                            rToday(){ return initialToday },
+                            rToday(){ return this.initialToday },
                             rExit(m){ return !!m.doe && m.doe <= this.rToday() },
                             rIs(m,f,sp){ return f==='active' ? !this.rExit(m) : f==='exit' ? this.rExit(m) : f==='verified' ? !!m.captchaEnabled : f==='exempt'?this.punchOptional(m.id): f==='split' ? (sp||[]).includes(m.id) : f==='noauth' ? !m.auth_id : true },
                             rCount(f,all,sp){ return all.filter(m => this.rIs(m,f,sp)).length },
                             rList(all,sp){
                                 const q = this.rosterSearch.trim().toLowerCase(), s = this.rosterSort;
-                                return all.filter(m => (this.rosterFilter==='all'||rcValues(this.rosterFilter).some(k=>this.rIs(m,k,sp))) && (!q || [m.name,m.empId,m.dept,m.role].some(v => (v||'').toLowerCase().includes(q))))
+                                return all.filter(m => (this.rosterFilter==='all'||rcValues(this.rosterFilter).some(k=>this.rIs(m,k,sp))) && (!q || [m.name,m.empId,m.dept,m.role].some(v => String(v??'').toLowerCase().includes(q))))
                                     .sort((a,b) => s==='joined' ? (b.doj||'').localeCompare(a.doj||'') : s==='dept' ? (a.dept||'~').localeCompare(b.dept||'~') || a.name.localeCompare(b.name) : a.name.localeCompare(b.name)) },
                             rInit(n){ return (n||'?').trim().split(/\s+/).slice(0,2).map(w => w[0]).join('').toUpperCase() },
                             rHue(n){ let h=0; for (const c of (n||'')) h=(h*31+c.charCodeAt(0))%3; return ['#0f4c81','#f26522','#0f766e'][h] },
@@ -3309,17 +3609,14 @@ class="space-y-4 relative animate-in fade-in duration-500">
                                             <span class="tabular-nums text-emerald-600 dark:text-emerald-400" x-text="rCount('active', filteredMembers, splitShiftEmps) + ' active'"></span>
                                         </p>
                                     </div>
-                                    <button x-show="feature('roster') && (hasWriteAccess('members'))" @click="openNewMemberForm()" class="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#f26522] to-[#e05212] px-5 py-2.5 text-xs font-extrabold uppercase tracking-wider text-white shadow-md shadow-[#f26522]/20 transition active:scale-95 hover:brightness-110" :disabled="!feature('roster',true)">
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-    Add employee
-</button>
+                                    <button x-show="feature('roster') && (hasWriteAccess('members'))" @click="openNewMemberForm()" type="button" class="rd-add" :disabled="!feature('roster',true)" title="Add employee" aria-label="Add employee"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-user-round-plus"></use></svg></button>
                                 </div>
 
                                 <div class="rc-card flex flex-wrap items-center gap-2.5 rounded-2xl p-2.5">
                                     <label class="relative flex-1 min-w-[200px]">
                                         <span class="sr-only">Search roster</span>
                                         <svg class="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                                        <input type="search" x-model="rosterSearch" placeholder="Search name, ID, department or role" class="w-full h-10 pl-10 pr-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-sm font-medium text-slate-800 dark:text-zinc-100 placeholder:text-slate-400 outline-none transition focus:border-[#0f4c81] focus:ring-2 focus:ring-[#0f4c81]/20">
+                                        <input type="search" x-model="rosterSearch" placeholder="Search employees" title="Search by name, ID, department or role" class="w-full h-10 pl-10 pr-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-sm font-medium text-slate-800 dark:text-zinc-100 placeholder:text-slate-400 outline-none transition focus:border-[#0f4c81] focus:ring-2 focus:ring-[#0f4c81]/20">
                                     </label>
                                     <label class="flex items-center gap-2 text-xs font-semibold text-slate-500">
                                         <span class="hidden md:inline">Filter</span>
@@ -3343,7 +3640,7 @@ class="space-y-4 relative animate-in fade-in duration-500">
                                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
                                         </button>
                                         <button @click="rosterView = 'org'" :aria-pressed="rosterView === 'org'" title="Org Chart" :class="rosterView === 'org' ? 'bg-white dark:bg-zinc-950 text-[#0f4c81] dark:text-blue-400 shadow-sm' : 'text-slate-400 hover:text-slate-700'" class="h-8 px-2.5 rounded-lg flex items-center justify-center text-[10px] font-extrabold uppercase tracking-wider transition">
-                                            Org
+                                            <span>Org chart</span>
                                         </button>
                                     </div>
                                 </div>
@@ -3466,7 +3763,8 @@ class="space-y-4 relative animate-in fade-in duration-500">
                                                                  if (!Array.isArray(newMember.managerIds)) {
                                                                      newMember.managerIds = newMember.managerId ? [newMember.managerId] : [];
                                                                  }
-                                                                 return newMember.managerIds;
+                                                                 const lookup=rcManagerIndex(members);
+                                                                 return [...new Set(newMember.managerIds.map(id=>lookup.get(rcClean(id))?.id??id))];
                                                              },
                                                              isSelected(id) {
                                                                  return this.ensureList().includes(id);
@@ -3497,15 +3795,13 @@ class="space-y-4 relative animate-in fade-in duration-500">
                                                         </div>
 
                                                         <div x-show="ensureList().length > 0" class="flex flex-wrap gap-1.5 pb-0.5">
-                                                            <template x-for="(mgrId, idx) in ensureList().slice().sort((a, b) => {
-                                                                const ma = members.find(x => x.id === a);
-                                                                const mb = members.find(x => x.id === b);
-                                                                return getRoleRank(ma?.role) - getRoleRank(mb?.role);
-                                                            })" :key="'sel-mgr-' + mgrId">
+                                                            <template x-for="(mgrId, idx) in ensureList()" :key="'sel-mgr-' + mgrId">
                                                                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0f4c81]/10 dark:bg-blue-950/60 text-[#0f4c81] dark:text-blue-300 border border-[#0f4c81]/25 dark:border-blue-800 text-[10px] font-extrabold tracking-wider">
-                                                                    <span x-show="idx === 0" class="px-1 py-0.2 rounded bg-[#0f4c81] text-white text-[8px]">TOP</span>
+                                                                    <span x-show="idx === 0" class="px-1 py-0.2 rounded bg-[#0f4c81] text-white text-[8px]">Primary</span>
                                                                     <span x-text="'#' + getRoleRank(members.find(m => m.id === mgrId)?.role)"></span>
                                                                     <span x-text="members.find(m => m.id === mgrId)?.name || mgrId"></span>
+                                                                    <button class="rd-primary-choice" type="button" x-show="idx>0 && hasWriteAccess('members') && feature('roster',true)"
+                                                                      @click="newMember.managerIds=[mgrId,...ensureList().filter(i=>i!==mgrId)]; newMember.managerId=mgrId">Make primary</button>
                                                                     <button x-show="hasWriteAccess('members')"
                                                                             type="button"
                                                                             @click="toggleMgr(mgrId)"
@@ -3697,7 +3993,7 @@ class="space-y-4 relative animate-in fade-in duration-500">
                                                 <input type="date" x-model="jobHistoryForm.effectiveDate" required class="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none">
                                                 <select x-model="jobHistoryForm.role" class="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none"><option value="">ROLE...</option><template x-for="r in roles" :key="'jh-'+r"><option :value="r" x-text="r"></option></template></select>
                                                 <select x-model="jobHistoryForm.dept" class="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none"><option value="">DEPT...</option><template x-for="d in departments" :key="'jhd-'+d"><option :value="d" x-text="d"></option></template></select>
-                                                <input type="number" x-model.number="jobHistoryForm.baseSalary" placeholder="MONTHLY GROSS" class="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none">
+                                                <input type="number" x-show="feature('compensation',true)" x-model.number="jobHistoryForm.baseSalary" placeholder="MONTHLY GROSS" class="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none">
                                                 <button type="submit" class="h-9 px-3 rounded-lg bg-[#0f4c81] hover:bg-[#0a365c] text-white text-[10px] font-extrabold tracking-wider transition">+ RECORD MILESTONE</button>
                                             </form>
                                             <div class="space-y-2">
@@ -3744,17 +4040,18 @@ class="space-y-4 relative animate-in fade-in duration-500">
 
                             <!-- Card View -->
                             <div x-show="!isAddingMember && rosterView === 'grid'" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
-                                <template x-for="m in rList(filteredMembers, splitShiftEmps)" :key="m.empId">
-                                    <article class="rc-card group flex flex-col gap-4 rounded-2xl p-4 transition duration-300 hover:-translate-y-0.5 hover:shadow-lg" :class="rExit(m) && 'opacity-65'">
+                                <template x-for="m in rList(filteredMembers, splitShiftEmps)" :key="m.id">
+                                    <article class="rc-card group flex flex-col gap-4 rounded-2xl p-4 transition duration-300 hover:-translate-y-0.5 hover:shadow-lg">
                                         <div class="flex items-center gap-3">
-                                            <div class="w-12 h-12 shrink-0 rounded-2xl flex items-center justify-center text-sm font-extrabold text-white" :style="`background:${rHue(m.name)}`" x-text="rInit(m.name)"></div>
+                                            <span class="rd-avatar rd-large" :style="{background:rHue(m.name)}">
+  <span x-text="rInit(m.name)"></span>
+  <span class="rd-state" :class="{'rd-exited':rExit(m)}" :title="rExit(m)?'Exited':'Active'" :aria-label="rExit(m)?'Exited':'Active'" role="img"></span>
+</span>
                                             <div class="min-w-0 flex-1">
                                                 <h4 class="truncate text-[15px] font-extrabold  text-slate-950 dark:text-white" x-text="m.name"></h4>
                                                 <p class="truncate text-xs text-slate-500 dark:text-zinc-400"><span class="font-bold text-[#f26522]" x-text="m.role || 'Staff'"></span> · <span class="font-mono" x-text="m.empId"></span></p>
                                             </div>
-                                            <span class="shrink-0 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold" :class="rExit(m) ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'">
-                                                <span class="w-1.5 h-1.5 rounded-full bg-current"></span><span x-text="rExit(m) ? 'Exited' : 'Active'"></span>
-                                            </span>
+
                                         </div>
 
                                         <dl class="grid grid-cols-3 gap-2 rounded-2xl bg-slate-50 dark:bg-zinc-950/60 p-3 text-xs border border-slate-100 dark:border-zinc-800/60">
@@ -3767,64 +4064,56 @@ class="space-y-4 relative animate-in fade-in duration-500">
                                             <span class="rounded-md bg-slate-100 dark:bg-zinc-800 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:text-zinc-300 truncate max-w-full" x-text="'Mgr: ' + getManagerName(m)"></span>
                                             <span class="rounded-md bg-blue-50 dark:bg-blue-950/50 px-2 py-0.5 text-[10px] font-bold text-[#0f4c81] dark:text-blue-300" x-text="'📄 ' + getDocumentsForMember(m.id).length"></span>
                                             <span class="rounded-md bg-orange-50 dark:bg-orange-950/50 px-2 py-0.5 text-[10px] font-bold text-[#f26522]" x-text="'☑ ' + getChecklistProgress(m.id).pct + '%'"></span>
-                                            <span x-show="m.captchaEnabled" class="rounded-md bg-indigo-50 dark:bg-indigo-950/50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">Captcha on</span>
-                                            <span x-show="(splitShiftEmps || []).includes(m.id)" class="rounded-md bg-cyan-50 dark:bg-cyan-950/50 px-2 py-0.5 text-[10px] font-bold text-cyan-700 dark:text-cyan-300">Split shift</span>
-<span x-show="(prodExemptEmps || []).includes(m.id)" class="rounded-md bg-slate-100 dark:bg-zinc-800 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:text-zinc-300">Prod exempt</span>
-                                            <span x-show="!m.auth_id" class="rounded-md bg-amber-50 dark:bg-amber-950/50 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">No PIN set</span>
                                         </div>
 
-                                        <div class="mt-auto flex items-center gap-1 border-t border-slate-200/70 dark:border-zinc-800 pt-3">
+                                        <div class="rd-tools rd-tools-grid mt-auto flex items-center gap-1 border-t border-slate-200/70 dark:border-zinc-800 pt-3">
     <button @click="openRosterMemberProfile(m.id, 'identity')" class="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0f4c81] py-2 text-xs font-bold text-white transition active:scale-95 hover:bg-[#0a365c]" x-show="feature('roster')">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg><span x-text="hasWriteAccess('members') ? 'Profile & Edit' : 'View Profile'"></span>
     </button>
     <button @click="viewAsStaff(m.id)" title="View staff portal" aria-label="View staff portal" class="w-9 h-9 rounded-xl flex items-center justify-center text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
     <button @click="openDocModal(m.id)" title="Document Vault" aria-label="Document Vault" class="w-9 h-9 rounded-xl flex items-center justify-center text-slate-500 hover:text-[#0f4c81] hover:bg-blue-50 dark:hover:bg-blue-950/50 transition text-sm" x-show="feature('documents')"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-folder-open"></use></svg></button>
     <button @click="openChecklistModal(m.id)" title="Onboarding / Offboarding Checklist" aria-label="Lifecycle Checklist" class="w-9 h-9 rounded-xl flex items-center justify-center text-slate-500 hover:text-[#f26522] hover:bg-orange-50 dark:hover:bg-orange-950/50 transition text-sm" x-show="feature('checklists')"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-list-checks"></use></svg></button>
-    <button x-show="feature('identity') && (hasWriteAccess('members'))" @click="toggleMemberVerification(m.id)" role="switch" :aria-checked="!!m.captchaEnabled" title="Toggle captcha verification" aria-label="Toggle captcha verification" :class="m.captchaEnabled ? 'text-indigo-600 bg-indigo-50 dark:text-indigo-300 dark:bg-indigo-950/60' : 'text-slate-400 hover:text-indigo-500 hover:bg-slate-100 dark:hover:bg-zinc-800'" class="w-9 h-9 rounded-xl flex items-center justify-center transition" :disabled="!feature('identity',true)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></button>
-    <button x-show="feature('split') && (hasWriteAccess('members'))" @click="toggleSplitShiftAccess(m.id)" role="switch" :aria-checked="(splitShiftEmps || []).includes(m.id)" title="Toggle split shift" aria-label="Toggle split shift" :class="(splitShiftEmps || []).includes(m.id) ? 'text-cyan-600 bg-cyan-50 dark:text-cyan-300 dark:bg-cyan-950/60' : 'text-slate-400 hover:text-cyan-500 hover:bg-slate-100 dark:hover:bg-zinc-800'" class="w-9 h-9 rounded-xl flex items-center justify-center transition" :disabled="!feature('split',true)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2zM22 6v12a2 2 0 0 1-2 2h-2V4h2a2 2 0 0 1 2 2z"/></svg></button>
+    <button x-show="feature('identity') && (hasWriteAccess('members'))" @click="toggleMemberVerification(m.id)" role="switch" :aria-checked="!!m.captchaEnabled" :title="'Verification · '+((!!m.captchaEnabled)?'On':'Off')" aria-label="Toggle captcha verification" class="w-9 h-9 rounded-xl flex items-center justify-center transition" :disabled="!feature('identity',true)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></button>
+    <button x-show="feature('split') && (hasWriteAccess('members'))" @click="toggleSplitShiftAccess(m.id)" role="switch" :aria-checked="(splitShiftEmps || []).includes(m.id)" :title="'Split shift · '+(((splitShiftEmps || []).includes(m.id))?'On':'Off')" aria-label="Toggle split shift" class="w-9 h-9 rounded-xl flex items-center justify-center transition" :disabled="!feature('split',true)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2zM22 6v12a2 2 0 0 1-2 2h-2V4h2a2 2 0 0 1 2 2z"/></svg></button>
     <button type="button" class="v6-punch-rule" x-show="feature('exempt')&&hasAccess('members')" :disabled="!!punchSaving||!feature('exempt',true)||!hasWriteAccess('members')" @click="toggleDailyPunch(m.id)" role="switch" :aria-label="'Daily punch exemption for '+m.name" :aria-checked="punchOptional(m.id)" :title="punchOptional(m.id)?'Punch exempt · Require daily punch':'Daily punch required · Exempt employee'"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-clock-alert"></use></svg></button>
-<button x-show="feature('prodRule') && (hasWriteAccess('members'))" @click="toggleProductionExemption(m.id)" role="switch" :aria-checked="!(prodExemptEmps || []).includes(m.id)" title="Toggle mandatory production log" aria-label="Toggle mandatory production log" :class="!(prodExemptEmps || []).includes(m.id) ? 'text-emerald-600 bg-emerald-50 dark:text-emerald-300 dark:bg-emerald-950/60' : 'text-slate-400 hover:text-emerald-500 hover:bg-slate-100 dark:hover:bg-zinc-800'" class="w-9 h-9 rounded-xl flex items-center justify-center transition" :disabled="!feature('prodRule',true)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></button>
-    <button x-show="feature('identity') && (hasWriteAccess('members'))" @click="openPinResetModal(m.id)" title="Set or Reset PIN" aria-label="Set or Reset PIN" class="w-9 h-9 rounded-xl flex items-center justify-center text-slate-500 transition hover:text-white hover:bg-[#f26522]" :disabled="!feature('identity',true)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></button>
+<button x-show="feature('prodRule') && (hasWriteAccess('members'))" @click="toggleProductionExemption(m.id)" role="switch" :aria-checked="!(prodExemptEmps || []).includes(m.id)" :title="'Production required · '+((!(prodExemptEmps || []).includes(m.id))?'On':'Off')" aria-label="Toggle mandatory production log" class="w-9 h-9 rounded-xl flex items-center justify-center transition" :disabled="!feature('prodRule',true)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></button>
+    <button x-show="feature('identity') && (hasWriteAccess('members'))" @click="openPinResetModal(m.id)" :data-linked="m.auth_id?'yes':'no'" :title="m.auth_id?'PIN linked · Reset PIN':'No PIN · Set PIN'" :aria-label="(m.auth_id?'Reset PIN for ':'Set PIN for ')+m.name" class="w-9 h-9 rounded-xl flex items-center justify-center text-slate-500 transition hover:text-white hover:bg-[#f26522]" :disabled="!feature('identity',true)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></button>
     </div>
                                     </article>
                                 </template>
                             </div>
 
                             <!-- Table View -->
-                            <div x-show="!isAddingMember && rosterView === 'table'" class="rc-card overflow-x-auto custom-scrollbar rounded-2xl">
+                            <div x-show="!isAddingMember && rosterView === 'table'" class="rd-table rc-card overflow-x-auto custom-scrollbar rounded-2xl">
                                 <table class="w-full min-w-[820px] text-left text-sm">
                                     <thead class="border-b border-slate-200/70 dark:border-zinc-800 bg-slate-50/90 dark:bg-zinc-950/50 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                                        <tr><th class="px-4 py-3.5">Person</th><th class="px-3 py-3.5">Department</th><th class="px-3 py-3.5">Shift</th><th class="px-3 py-3.5">Joined</th><th class="px-3 py-3.5">Status</th><th class="px-3 py-3.5">Flags</th><th class="px-4 py-3.5 text-right">Actions</th></tr>
+                                        <tr><th class="px-4 py-3.5">Person</th><th class="px-3 py-3.5">Department</th><th class="px-3 py-3.5">Shift</th><th class="px-3 py-3.5">Joined</th><th class="px-4 py-3.5 text-right">Actions</th></tr>
                                     </thead>
                                     <tbody class="divide-y divide-slate-100 dark:divide-zinc-800">
-                                        <template x-for="m in rList(filteredMembers, splitShiftEmps)" :key="m.empId">
-                                            <tr class="transition hover:bg-slate-50 dark:hover:bg-zinc-800/40" :class="rExit(m) && 'opacity-65'">
+                                        <template x-for="m in rList(filteredMembers, splitShiftEmps)" :key="m.id">
+                                            <tr class="transition hover:bg-slate-50 dark:hover:bg-zinc-800/40">
                                                 <td class="px-4 py-3">
                                                     <div class="flex items-center gap-3">
-                                                        <div class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center text-xs font-extrabold text-white" :style="`background:${rHue(m.name)}`" x-text="rInit(m.name)"></div>
+                                                        <span class="rd-avatar" :style="{background:rHue(m.name)}">
+  <span x-text="rInit(m.name)"></span>
+  <span class="rd-state" :class="{'rd-exited':rExit(m)}" :title="rExit(m)?'Exited':'Active'" :aria-label="rExit(m)?'Exited':'Active'" role="img"></span>
+</span>
                                                         <div class="min-w-0"><p class="truncate font-bold  text-slate-950 dark:text-white" x-text="m.name"></p><p class="truncate text-xs text-slate-500"><span x-text="m.role || 'Staff'"></span> · <span class="font-mono" x-text="m.empId"></span></p></div>
                                                     </div>
                                                 </td>
                                                 <td class="px-3 py-3 text-xs font-semibold text-slate-700 dark:text-zinc-300"><span x-text="m.dept || 'General'"></span><p class="text-[10px] text-slate-400 font-medium" x-text="'Mgr: ' + getManagerName(m)"></p></td>
                                                 <td class="px-3 py-3 text-xs font-semibold text-slate-700 dark:text-zinc-300" x-text="m.shift || 'Standard'"></td>
                                                 <td class="px-3 py-3 text-xs tabular-nums text-slate-600 dark:text-zinc-400" x-text="rSince(m.doj)"></td>
-                                                <td class="px-3 py-3"><span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold" :class="rExit(m) ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'"><span class="w-1.5 h-1.5 rounded-full bg-current"></span><span x-text="rExit(m) ? 'Exited ' + rSince(m.doe) : 'Active'"></span></span></td>
-                                                <td class="px-3 py-3"><div class="flex gap-1.5">
-                                                    <span x-show="m.captchaEnabled" class="rounded-md bg-indigo-50 dark:bg-indigo-950/50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">Captcha</span>
-                                                    <span x-show="(splitShiftEmps || []).includes(m.id)" class="rounded-md bg-cyan-50 dark:bg-cyan-950/50 px-2 py-0.5 text-[10px] font-bold text-cyan-700 dark:text-cyan-300">Split</span>
-<span x-show="(prodExemptEmps || []).includes(m.id)" class="rounded-md bg-slate-100 dark:bg-zinc-800 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:text-zinc-300">Prod Opt</span>
-                                                    <span x-show="!m.auth_id" class="rounded-md bg-amber-50 dark:bg-amber-950/50 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">No PIN</span>
-                                                </div></td>
-                                                <td class="px-4 py-3"><div class="flex items-center justify-end gap-1">
+                                                <td class="px-4 py-3"><div class="rd-tools">
     <button @click="openRosterMemberProfile(m.id, 'identity')" :title="hasWriteAccess('members') ? 'Open Full Profile & Edit' : 'View Full Profile'" aria-label="Open Full Profile" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#0f4c81] hover:bg-blue-50 dark:hover:bg-blue-950/50 transition" x-show="feature('roster')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
     <button @click="viewAsStaff(m.id)" title="View staff portal" aria-label="View staff portal" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
-    <button @click="openDocModal(m.id)" title="Document Vault" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#0f4c81] hover:bg-blue-50 dark:hover:bg-blue-950/50 transition text-xs" x-show="feature('documents')"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-folder-open"></use></svg></button>
-    <button @click="openChecklistModal(m.id)" title="Lifecycle Checklist" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#f26522] hover:bg-orange-50 dark:hover:bg-orange-950/50 transition text-xs" x-show="feature('checklists')"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-list-checks"></use></svg></button>
-    <button x-show="feature('identity') && (hasWriteAccess('members'))" @click="toggleMemberVerification(m.id)" role="switch" :aria-checked="!!m.captchaEnabled" title="Toggle captcha verification" aria-label="Toggle captcha verification" :class="m.captchaEnabled ? 'text-indigo-600 bg-indigo-50 dark:text-indigo-300 dark:bg-indigo-950/60' : 'text-slate-400 hover:text-indigo-500 hover:bg-slate-100 dark:hover:bg-zinc-800'" class="w-8 h-8 rounded-lg flex items-center justify-center transition" :disabled="!feature('identity',true)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></button>
-    <button x-show="feature('split') && (hasWriteAccess('members'))" @click="toggleSplitShiftAccess(m.id)" role="switch" :aria-checked="(splitShiftEmps || []).includes(m.id)" title="Toggle split shift" aria-label="Toggle split shift" :class="(splitShiftEmps || []).includes(m.id) ? 'text-cyan-600 bg-cyan-50 dark:text-cyan-300 dark:bg-cyan-950/60' : 'text-slate-400 hover:text-cyan-500 hover:bg-slate-100 dark:hover:bg-zinc-800'" class="w-8 h-8 rounded-lg flex items-center justify-center transition" :disabled="!feature('split',true)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2zM22 6v12a2 2 0 0 1-2 2h-2V4h2a2 2 0 0 1 2 2z"/></svg></button>
+    <button @click="openDocModal(m.id)" title="Document Vault" aria-label="Document Vault" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#0f4c81] hover:bg-blue-50 dark:hover:bg-blue-950/50 transition text-xs" x-show="feature('documents')"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-folder-open"></use></svg></button>
+    <button @click="openChecklistModal(m.id)" title="Lifecycle Checklist" aria-label="Lifecycle Checklist" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#f26522] hover:bg-orange-50 dark:hover:bg-orange-950/50 transition text-xs" x-show="feature('checklists')"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-list-checks"></use></svg></button>
+    <button x-show="feature('identity') && (hasWriteAccess('members'))" @click="toggleMemberVerification(m.id)" role="switch" :aria-checked="!!m.captchaEnabled" :title="'Verification · '+((!!m.captchaEnabled)?'On':'Off')" aria-label="Toggle captcha verification" class="w-8 h-8 rounded-lg flex items-center justify-center transition" :disabled="!feature('identity',true)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></button>
+    <button x-show="feature('split') && (hasWriteAccess('members'))" @click="toggleSplitShiftAccess(m.id)" role="switch" :aria-checked="(splitShiftEmps || []).includes(m.id)" :title="'Split shift · '+(((splitShiftEmps || []).includes(m.id))?'On':'Off')" aria-label="Toggle split shift" class="w-8 h-8 rounded-lg flex items-center justify-center transition" :disabled="!feature('split',true)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2zM22 6v12a2 2 0 0 1-2 2h-2V4h2a2 2 0 0 1 2 2z"/></svg></button>
     <button type="button" class="v6-punch-rule" x-show="feature('exempt')&&hasAccess('members')" :disabled="!!punchSaving||!feature('exempt',true)||!hasWriteAccess('members')" @click="toggleDailyPunch(m.id)" role="switch" :aria-label="'Daily punch exemption for '+m.name" :aria-checked="punchOptional(m.id)" :title="punchOptional(m.id)?'Punch exempt · Require daily punch':'Daily punch required · Exempt employee'"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-clock-alert"></use></svg></button>
-<button x-show="feature('prodRule') && (hasWriteAccess('members'))" @click="toggleProductionExemption(m.id)" role="switch" :aria-checked="!(prodExemptEmps || []).includes(m.id)" title="Toggle mandatory production log" aria-label="Toggle mandatory production log" :class="!(prodExemptEmps || []).includes(m.id) ? 'text-emerald-600 bg-emerald-50 dark:text-emerald-300 dark:bg-emerald-950/60' : 'text-slate-400 hover:text-emerald-500 hover:bg-slate-100 dark:hover:bg-zinc-800'" class="w-8 h-8 rounded-lg flex items-center justify-center transition" :disabled="!feature('prodRule',true)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></button>
-    <button x-show="feature('identity') && (hasWriteAccess('members'))" @click="openPinResetModal(m.id)" title="Set or Reset PIN" aria-label="Set or Reset PIN" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-white hover:bg-[#f26522] transition" :disabled="!feature('identity',true)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></button>
+<button x-show="feature('prodRule') && (hasWriteAccess('members'))" @click="toggleProductionExemption(m.id)" role="switch" :aria-checked="!(prodExemptEmps || []).includes(m.id)" :title="'Production required · '+((!(prodExemptEmps || []).includes(m.id))?'On':'Off')" aria-label="Toggle mandatory production log" class="w-8 h-8 rounded-lg flex items-center justify-center transition" :disabled="!feature('prodRule',true)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></button>
+    <button x-show="feature('identity') && (hasWriteAccess('members'))" @click="openPinResetModal(m.id)" :data-linked="m.auth_id?'yes':'no'" :title="m.auth_id?'PIN linked · Reset PIN':'No PIN · Set PIN'" :aria-label="(m.auth_id?'Reset PIN for ':'Set PIN for ')+m.name" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-white hover:bg-[#f26522] transition" :disabled="!feature('identity',true)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></button>
     </div></td>
                                             </tr>
                                         </template>
@@ -3832,47 +4121,63 @@ class="space-y-4 relative animate-in fade-in duration-500">
                                 </table>
                             </div>
 
-                            <!-- Org Chart View -->
-                            <div x-show="!isAddingMember && rosterView === 'org'" class="rc-card rounded-2xl p-4 space-y-5">
-                                <div class="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-800 pb-4">
-                                    <div>
-                                        <h4 class="text-lg font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Reporting Hierarchy (Org Chart)</h4>
-                                        <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Assign reporting managers on any employee profile to build multi-level routing</p>
+                            <!-- Org chart -->
+                            <template x-if="view==='members' && !isAddingMember && rosterView==='org' && feature('roster')">
+                              <section class="rc-card rd-org" aria-label="Reporting hierarchy" x-data="rcOrgView()"
+                                  x-effect="tree=rcReportingTree(rList(filteredMembers,splitShiftEmps),rosterFilter,initialToday,roleHierarchy,roles,folded)"
+                                  x-init="$watch('rosterSearch',()=>folded=[]);$watch('rosterFilter',()=>folded=[]);$watch('filterName',()=>folded=[]);$watch('filterDept',()=>folded=[])">
+                                <header>
+                                  <div><h3>Reporting hierarchy</h3>
+                                    <p x-text="tree.people+' '+(tree.people===1?'person':'people')+' · '+tree.roots+' top-level '+(tree.roots===1?'branch':'branches')"></p>
+                                  </div>
+                                  <div class="rd-tree-buttons" x-show="tree.branches.length">
+                                    <button type="button" @click="folded=[]" :disabled="!folded.length">Expand all</button>
+                                    <button type="button" @click="folded=tree.branches.slice()" :disabled="tree.branches.every(id=>folded.includes(id))">Collapse all</button>
+                                  </div>
+                                </header>
+                                <p class="rd-warning" x-show="tree.flagged" role="status">Check the marked manager assignments. The chart skips invalid links.</p>
+                                <p class="rd-warning" x-show="tree.people>1 && !tree.branches.length && !tree.flagged">No reporting links are visible. Check the filters and the reporting managers in employee profiles.</p>
+                                <div class="rd-org-body custom-scrollbar" x-ref="orgBody">
+                                  <template x-for="row in tree.rows" :key="row.key">
+                                    <div class="rd-node" :class="{'rd-top':!row.depth,'rd-ref':row.linked,'rd-no-children':!row.count}" :style="{'--level':row.depth}"
+                                         :data-depth="row.depth" :data-primary="row.linked?null:row.id" tabindex="-1">
+                                      <div class="rd-path" aria-hidden="true" x-show="row.depth">
+                                        <template x-for="level in row.lines" :key="level"><i :style="{'--line-level':level}"></i></template>
+                                        <i class="rd-elbow" :class="{'rd-last':row.last}"></i>
+                                      </div>
+                                      <button class="rd-toggle" x-show="row.count" :aria-expanded="row.open"
+                                         :aria-label="(row.open?'Collapse ':'Expand ')+row.m.name" @click="toggleBranch(row.id)" type="button">
+                                        <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-chevron-right"></use></svg>
+                                      </button>
+                                      <span class="rd-leaf" x-show="!row.count" aria-hidden="true"></span>
+                                      <span class="rd-avatar" :style="{background:rHue(row.m.name)}">
+                                        <span x-text="rInit(row.m.name)"></span>
+                                        <span class="rd-state" role="img" :class="{'rd-exited':rExit(row.m)}" :aria-label="rExit(row.m)?'Exited':'Active'" :title="rExit(row.m)?'Exited':'Active'"></span>
+                                      </span>
+                                      <div class="rd-bio">
+                                        <button type="button" @click="row.linked?jumpTo(row.id):openRosterMemberProfile(row.m.id,'identity')" :title="row.linked?'Go to primary branch':'Open employee profile'" x-text="row.m.name || row.m.empId"></button>
+                                        <small x-text="(row.m.role||'Staff')+' · '+(row.m.dept||'General')"></small>
+                                        <small class="rd-related" x-show="row.other" x-text="'Also reports to '+row.other"></small>
+                                        <small class="rd-related" x-show="row.linked && row.manager" x-text="'Primary manager · '+row.manager"></small>
+                                        <small :class="row.linked?'rd-related':'rd-issue'" x-show="row.note" x-text="row.note"></small>
+                                      </div>
+                                      <button type="button" class="rd-team" x-show="row.count" @click="toggleBranch(row.id)" :aria-expanded="row.open">
+                                        <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-users-round"></use></svg>
+                                        <b x-text="row.count"></b><span x-text="row.count===1?'direct report':'direct reports'"></span>
+                                      </button>
+                                      <button type="button" class="rd-jump" x-show="row.linked" @click="jumpTo(row.id)" :aria-label="'Find '+row.m.name+' in primary branch'" title="Go to primary branch">
+                                        <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-arrow-right"></use></svg>
+                                      </button>
                                     </div>
-                                    <span class="px-3 py-1 rounded-full bg-orange-50 dark:bg-orange-950/40 text-[#f26522] text-[10px] font-extrabold uppercase" x-text="orgChartRoots.length + ' Top-Level Node(s)'"></span>
+                                  </template>
                                 </div>
-                                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 custom-scrollbar">
-                                    <template x-for="root in orgChartRoots" :key="'org-' + root.id">
-                                        <div class="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-slate-50/80 dark:bg-zinc-950/60 space-y-3">
-                                            <div class="flex items-center justify-between gap-2">
-                                                <div class="flex items-center gap-3">
-                                                    <div class="w-10 h-10 rounded-xl flex items-center justify-center text-xs font-extrabold text-white" :style="`background:${rHue(root.name)}`" x-text="rInit(root.name)"></div>
-                                                    <div>
-                                                        <p class="text-sm font-extrabold text-slate-900 dark:text-white " x-text="root.name"></p>
-                                                        <p class="text-[11px] font-semibold text-slate-500" x-text="(root.role || 'Staff') + ' · ' + (root.dept || 'General')"></p>
-                                                    </div>
-                                                </div>
-                                                <span class="px-2.5 py-1 rounded-full bg-orange-50 dark:bg-orange-950/40 text-[#f26522] text-[10px] font-extrabold uppercase" x-text="getDirectReports(root.id).length + ' Directs'"></span>
-                                            </div>
-                                            <div x-show="getDirectReports(root.id).length > 0" class="pl-4 border-l-2 border-[#f26522]/50 space-y-2 custom-scrollbar">
-                                                <template x-for="rep in getDirectReports(root.id)" :key="'rep-' + rep.id">
-                                                    <div class="p-3 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-2">
-                                                        <div class="flex items-center justify-between text-xs">
-                                                            <div><strong class="" x-text="rep.name"></strong> <span class="text-slate-400" x-text="'· ' + (rep.role || 'Staff')"></span></div>
-                                                            <span class="text-[10px] font-bold uppercase text-slate-400" x-text="rep.dept"></span>
-                                                        </div>
-                                                        <div x-show="getDirectReports(rep.id).length > 0" class="pl-3 border-l-2 border-[#0f4c81]/40 flex flex-wrap gap-1.5">
-                                                            <template x-for="sub in getDirectReports(rep.id)" :key="'sub-' + sub.id">
-                                                                <span class="px-2 py-0.5 rounded-lg bg-blue-50 dark:bg-zinc-800 text-[10px] font-bold text-[#0f4c81] dark:text-blue-300" x-text="sub.name + ' (' + sub.role + ')'"></span>
-                                                            </template>
-                                                        </div>
-                                                    </div>
-                                                </template>
-                                            </div>
-                                        </div>
-                                    </template>
+                                <div class="rd-empty" x-show="!tree.people">
+                                  <b>No employees to display</b>
+                                  <p>Change the filters or select Exited to include former employees.</p>
+                                  <button type="button" @click="rosterSearch='';rosterFilter='all';filterName='';filterDept=''">Reset filters</button>
                                 </div>
-                            </div>
+                              </section>
+                            </template>
 
                             <div x-show="!isAddingMember && rosterView !== 'org' && rList(filteredMembers, splitShiftEmps).length === 0" class="py-16 flex flex-col items-center text-center text-slate-400">
                                 <div class="w-14 h-14 mb-3 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 flex items-center justify-center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></div>
@@ -4781,10 +5086,10 @@ class="space-y-4 relative animate-in fade-in duration-500">
     </form>
   </section>
 </div>
-<aside class="rc-approval-note" x-cloak role="status" x-show="newLeaveAlert && signedIn && pendingLeaveCount && !showNotifications && !showLeaveModal && !searchVisible && !showLogoutModal && !isImpersonating" x-transition.opacity>
+<aside class="rc-approval-note" x-cloak role="status" x-show="newLeaveAlert && signedIn && approvalCount && !showNotifications && !showLeaveModal && !searchVisible && !showLogoutModal && !isImpersonating">
   <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-bell"></use></svg>
-  <button type="button" @click="go('inbox')"><strong x-text="pendingLeaveCount+(pendingLeaveCount===1?' pending leave request':' pending leave requests')"></strong><span>Open inbox →</span></button>
-  <button type="button" class="ws-iconbtn" aria-label="Dismiss leave notification" @click="newLeaveAlert=false"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-x"></use></svg></button>
+  <button type="button" @click="go('inbox')"><strong x-text="approvalLabel"></strong><span>Open inbox →</span></button>
+  <button type="button" class="ws-iconbtn" aria-label="Dismiss approval notification" @click="newLeaveAlert=false"><svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-x"></use></svg></button>
 </aside>
 <!-- Notifications Modal -->
 <div x-show="showNotifications" class="fixed inset-0 z-[5000] flex items-center justify-center p-4" x-transition.opacity.duration.300ms x-cloak>
@@ -4814,9 +5119,9 @@ class="space-y-4 relative animate-in fade-in duration-500">
                 <button type="button" @click="showNotifications = false; showPoliciesModal = true" class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#f26522] to-[#e05212] text-white text-[10px] font-extrabold uppercase tracking-wider shrink-0">Review</button>
             </div>
 
-<div class="rc-audit-status" x-show="feature('leaveApproval') && (leaveReadIssue || leaveLoading)" role="status">
-  <span x-text="leaveLoading?'Checking pending leave…':leaveReadIssue"></span>
-  <button type="button" x-show="!leaveLoading" @click="refreshLeaveInbox()">Retry</button>
+<div class="rc-audit-status" x-show="(feature('leaveApproval') || feature('expenseApproval') || feature('swapApproval')) && (leaveReadIssue || liveInboxIssue || leaveLoading)" role="status">
+  <span x-text="leaveLoading?'Checking requests…':(leaveReadIssue||liveInboxIssue)"></span>
+  <button type="button" x-show="!leaveLoading" @click="refreshApprovalInbox()">Retry</button>
 </div>
 <!-- Pending Leave Approvals -->
 <div x-show="feature('leaveApproval') && pendingLeaveCount > 0" class="bg-slate-50 dark:bg-zinc-950/60 rounded-2xl border border-slate-200/70 dark:border-zinc-800 overflow-hidden">

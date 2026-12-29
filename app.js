@@ -2,7 +2,10 @@
 // A fresh batch belongs to one signed-in user. Only SELECT queries use this helper.
 // No raw server messages, request URLs or personal data are kept in the status panel.
 function rcReadBatch(model) {
-    const owner=model.sessionScope, active=()=>model.sessionScope===owner;
+    const owner=model.sessionScope;
+    let stamp=rcReadKey(model);
+    const active=()=>model.sessionScope===owner&&stamp===rcReadKey(model);
+    const bindRules=()=>{stamp=rcReadKey(model)};
     const issues=new Map();
     const labels={
         rules:'Access settings',leave_requests:'Leave requests',holidays:'Holidays',member_ytd_stats:'Leave balances',
@@ -50,7 +53,314 @@ function rcReadBatch(model) {
             return {data:null,error};
         }
     }
-    return {active,read,flag,problems:()=>Array.from(issues.values()).sort((a,b)=>a.section.localeCompare(b.section))};
+    return {active,bindRules,read,flag,problems:()=>Array.from(issues.values()).sort((a,b)=>a.section.localeCompare(b.section))};
+}
+
+// Workday reads use the same permission matrix as navigation. The database
+// must separately enforce grants and RLS. An empty scope always skips the read.
+const rcApprovals = {
+    leave_requests:{feature:'leaveApproval',column:'emp_id',property:'leaveRequests'},
+    expense_claims:{feature:'expenseApproval',column:'member_id',property:'expenseClaims'},
+    shift_swaps:{feature:'swapApproval',column:'requester_id',property:'shiftSwaps'}
+};
+const rcClean = value=>String(value??'').trim().toLowerCase();
+function rcRoleKey(m,role){
+    if(!role)return '';
+    if(Array.isArray(m.roleAccess?.[role]))return role;
+    const matches=Object.keys(m.roleAccess||{}).filter(k=>rcClean(k)===rcClean(role));
+    return matches.length===1?matches[0]:'';
+}
+function rcScope(model){
+    const a=model.activeAuthSession, self=model.userSession, preview=model.isImpersonating;
+    const admin=model.isAdminAuthenticated&&!preview, role=a?.role;
+    const keyRole=rcRoleKey(model,role);
+    const known=admin||!!(keyRole&&!model.ruleReadError);
+    const can=key=>known && model.feature(key) && (admin||model.permissionLevel(keyRole,key)>0)
+        && (!preview||!!rcRoleKey(model,self?.role)&&model.permissionLevel(rcRoleKey(model,self.role),key)>0);
+    const all=known&&!preview&&model.isSuperUser;
+    const mine=self?.id!=null?[self.id]:[];
+    const people=!known?[]:preview?(self?[self]:[]):all?model.members:model.members.filter(m=>
+        m.id===a?.id||!!rcClean(a?.dept)&&rcClean(m.dept)===rcClean(a.dept));
+    const ids=people.map(m=>m.id);
+    const team=all?null:ids;
+    const hr=known&&!preview&&model.hasHRHubAdminAccess()&&(admin||can('hrsuite'));
+    const roster=!preview&&can('roster'), payroll=can('runpay')&&model.payrollAllowed;
+    const time=!preview&&(can('record')||can('summary')||can('dashboard')||payroll);
+    const reviews=table=>{
+        if(preview||!can(rcApprovals[table].feature))return [];
+        return people.filter(m=>table==='leave_requests'?model.canReviewLeave({empId:m.id}):
+            m.id!==a?.id&&model.canReviewMemberRequest(m));
+    };
+    return {can,admin,known,all,mine,team,people,hr,roster,payroll,reviews,time,
+        timeIds:time?team:mine, forFeature:(key,broad=false)=>can(key)?(broad&&!preview?team:mine):[]};
+}
+function rcLeaveRefs(people){
+    const refs=new Set();
+    for(const m of people)for(const ref of [m?.id,m?.empId]){
+        const str=String(ref??'').trim();
+        if(str)for(const v of [str,str.toUpperCase(),str.toLowerCase(),str.replace(/^0+(?=\d+$)/,'')])refs.add(v);
+    }
+    return [...refs];
+}
+function rcReadKey(m){
+    const a=m.activeAuthSession;
+    return JSON.stringify([m.sessionScope,a?.role,a?.dept,m.ruleReadError,m.roleAccess?.[rcRoleKey(m,a?.role)],
+        m.isImpersonating?m.roleAccess?.[m.userSession?.role]:null]);
+}
+function rcFilter(q,column,ids){
+    if(ids===null)return q;
+    if(!ids?.length)return Promise.resolve({data:[],error:null});
+    return ids.length===1?q.eq(column,ids[0]):q.in(column,ids);
+}
+// Split large ID lists to keep PostgREST URLs bounded. Never retry without a filter.
+async function rcScopedRead(m,batch,table,ids,opts={}){
+    if(ids!==null&&!ids?.length)return [];
+    const {column='member_id',fields='*',order,status,limit=200}=opts;
+    const lists=ids===null?[null]:[];
+    if(ids)for(let i=0;i<ids.length;i+=80)lists.push(ids.slice(i,i+80));
+    const rows=[];
+    for(const list of lists){
+        const {data,error}=await batch.read(table,async()=>{
+            const build=projection=>{
+                let q=m.supabase.from(table).select(projection);
+                if(status)q=q.ilike('status',status);
+                if(order)q=q.order(order,{ascending:false}).limit(limit);
+                return rcFilter(q,column,list);
+            };
+            const result=await build(fields);
+            if(opts.legacyFields&&batch.active()&&['42703','PGRST204'].includes(result?.error?.code))return build(opts.legacyFields);
+            return result;
+        });
+        if(error||!batch.active())return null;
+        const allowed=list&&new Set(list.map(String));
+        for(const row of data)if((!allowed||allowed.has(String(row[column])))&&(!status||rcClean(row.status)===status))rows.push(row);
+    }
+    return rows;
+}
+function rcMergeRows(groups,key='id'){
+    if(groups.some(rows=>rows===null))return null;
+    const merged=new Map();
+    for(const rows of groups)for(const row of rows)merged.set(row[key],{...merged.get(row[key]),...row});
+    return [...merged.values()];
+}
+function rcReviewIds(s,table){
+    const people=s.reviews(table);
+    return table==='leave_requests'?rcLeaveRefs(people):people.map(m=>m.id);
+}
+function rcApprovalRow(m,table,r){
+    if(table==='leave_requests')return m.parseLeaveRows([r])[0];
+    if(table==='expense_claims')return {
+        id:r.id,memberId:r.member_id,empId:r.emp_id,memberName:r.member_name,dept:r.dept,
+        expenseDate:r.expense_date,category:r.category,amount:Number(r.amount||0),currency:r.currency||'INR',
+        receiptUrl:r.receipt_url||'',description:r.description||'',status:rcClean(r.status),
+        reviewedByName:r.reviewed_by_name||'',reviewedAt:r.reviewed_at,createdAt:r.created_at
+    };
+    return {id:r.id,requesterId:r.requester_id,requesterName:r.requester_name,targetId:r.target_id,
+        targetName:r.target_name,dept:r.dept,swapDate:r.swap_date,requesterShift:r.requester_shift,
+        targetShift:r.target_shift,reason:r.reason||'',status:rcClean(r.status),createdAt:r.created_at,
+        reviewedByName:r.reviewed_by_name||'',reviewedAt:r.reviewed_at};
+}
+function rcEligible(m,table,row){
+    if(!row||m.isImpersonating||!m.feature(rcApprovals[table].feature)||m.ruleReadError)return false;
+    if(table==='leave_requests')return m.canReviewLeave(row);
+    const person=m.resolveMember(table==='expense_claims'?row.memberId:row.requesterId);
+    const a=m.activeAuthSession;
+    return !!person&&person.id!==a?.id&&(m.isSuperUser||!!rcClean(a?.dept)&&rcClean(person.dept)===rcClean(a.dept))&&m.canReviewMemberRequest(person);
+}
+function rcLiveApprovals(model){
+    let channels=[], identity='',generation=0,check=null;
+    const pending=new Map(),down=new Set();
+    const issue=m=>{m.liveInboxIssue=down.size?'Live approvals unavailable for '+[...down].join(', ')+'. Open the inbox or retry to check for requests.':''};
+    function drain(m){
+        if(m.fullSync||m.leaveLoading||m.reviewingLeave.length||m.hrReading)return;
+        for(const [key,{table,event,stamp}] of pending){
+            pending.delete(key);
+            if(stamp!==rcReadKey(m)||!rcScope(m).can(rcApprovals[table].feature)||m.isImpersonating)continue;
+            const prop=rcApprovals[table].property;
+            const id=event.eventType==='DELETE'?event.old?.id:event.new?.id;
+            if(id==null)continue;
+            const previous=m[prop].find(r=>r.id===id);
+            const row=event.eventType==='DELETE'?null:rcApprovalRow(m,table,event.new);
+            const eligible=rcEligible(m,table,row);
+            if(!eligible&&(!previous||row&&!rcEligible(m,table,previous)))continue;
+            const rest=m[prop].filter(r=>r.id!==id);
+            m[prop]=eligible&&(previous||row.status==='pending')?[row,...rest]:rest;
+        }
+    }
+    model.drainApprovals=function(){drain(this)};
+    model.stopApprovals=function(){
+        identity='';generation++;pending.clear();down.clear();check=null;
+        this.liveInboxIssue='';this.leaveLoading=false;this.leaveReadIssue='';
+        for(const ch of channels)this.supabase?.removeChannel?.(ch);
+        channels=[];
+    };
+    model.connectApprovals=function(){
+        const m=this,s=rcScope(m);
+        const next=rcReadKey(m)+JSON.stringify(Object.keys(rcApprovals).map(t=>rcReviewIds(s,t)));
+        if(next===identity)return;
+        m.stopApprovals();
+        if(!s.known||m.isImpersonating||!m.supabase?.channel)return;
+        identity=next;
+        const epoch=generation,stamp=rcReadKey(m);
+        const current=()=>epoch===generation&&stamp===rcReadKey(m);
+        for(const [table,{feature,column}] of Object.entries(rcApprovals)){
+            if(!s.can(feature))continue;
+            const ids=rcReviewIds(s,table).map(String);
+            if(!ids.length&&!s.all)continue;
+            const valid=ids.filter(id=>/^[a-zA-Z0-9_.@-]+$/.test(id));
+            const label=({leave_requests:'leave',expense_claims:'expenses',shift_swaps:'shifts'})[table];
+            if(!s.all&&valid.length!==ids.length){down.add(label);issue(m);continue}
+            // One channel per feature. A missing optional publication cannot break leave.
+            const ch=m.supabase.channel('workday-'+table+'-'+epoch);
+            const receive=event=>{
+                if(!current())return;
+                const id=event.new?.id??event.old?.id;
+                if(id==null)return;
+                pending.set(table+'|'+id,{table,event,stamp});
+                drain(m);
+            };
+            const config={event:'*',schema:'public',table};
+            if(s.all)ch.on('postgres_changes',config,receive);
+            else for(let i=0;i<valid.length;i+=80)ch.on('postgres_changes',{...config,filter:column+'=in.('+valid.slice(i,i+80).join(',')+')'},receive);
+            channels.push(ch);
+            let joined=false;
+            ch.subscribe(status=>{
+                if(!current())return;
+                if(status==='SUBSCRIBED'){
+                    const reconnect=joined||down.has(label);
+                    joined=true;down.delete(label);issue(m);
+                    // Reconcile once at join to close the gap between SELECT and subscription.
+                    if(reconnect||!m.fullSync)m.refreshApprovalInbox();
+                    else m._syncInFlight?.then(()=>{if(current())m.refreshApprovalInbox()});
+                }else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)){
+                    down.add(label);issue(m);
+                }
+            });
+        }
+    };
+    model.refreshApprovalInbox=function(){
+        const m=this;
+        if(check)return check;
+        if(m.isImpersonating||!m.supabase||m.reviewingLeave.length||!rcScope(m).known)return;
+        const stamp=rcReadKey(m),epoch=generation;
+        const current=()=>stamp===rcReadKey(m)&&epoch===generation;
+        const task=async()=>{
+            if(m._syncInFlight)await m._syncInFlight;
+            if(!current()||m.reviewingLeave.length)return;
+            const s=rcScope(m),batch=rcReadBatch(m),version=m.leaveEpoch;
+            m.leaveLoading=true;
+            const errors=[];
+            await Promise.all(Object.entries(rcApprovals).map(async([table,{column,feature,property}])=>{
+                if(!s.can(feature))return;
+                const ids=rcReviewIds(s,table);
+                const rows=await rcScopedRead(m,batch,table,ids,{column,status:'pending'});
+                if(!current()||version!==m.leaveEpoch||m.reviewingLeave.length)return;
+                if(rows===null){errors.push(table);return}
+                const eligible=rows.map(r=>rcApprovalRow(m,table,r)).filter(r=>rcEligible(m,table,r));
+                const keys=new Set(eligible.map(r=>r.id));
+                const keep=m[property].filter(r=>!keys.has(r.id)&&(r.status!=='pending'||!rcEligible(m,table,r)));
+                m[property]=[...eligible,...keep];
+            }));
+            if(current())m.leaveReadIssue=errors.length?'Could not refresh all pending requests. Check your access and retry.':'';
+        };
+        check=task().catch(()=>{if(current())m.leaveReadIssue='Could not refresh requests. Retry when online.'})
+            .finally(()=>{if(epoch===generation){m.leaveLoading=false;check=null;drain(m)}});
+        return check;
+    };
+    model.refreshLeaveInbox=model.refreshApprovalInbox;
+    model.liveInboxIssue='';
+}
+
+// A payroll grant is independent of the personal services section. Pull team
+// pay inputs only when payroll is opened, and only fields needed for payroll.
+async function rcHRData(m,batch){
+    const s=rcScope(m), {can,team,mine,hr,roster}=s;
+    const pay=s.payroll&&m.payInputs;
+    const register=can('register')&&!m.isImpersonating&&(m.hasHRWriteAccess('summary')||m.hasWriteAccess('master'));
+    const slips=register?team:s.forFeature('payslips');
+    const comp=can('compensation')&&!m.isImpersonating;
+    const staff=hr||roster&&m.hasWriteAccess('members');
+    const read=(table,ids,order,opts={})=>rcScopedRead(m,batch,table,ids,{order,...opts});
+    const scoped=(table,key,order,wide,opts)=>read(table,s.forFeature(key,wide),order,opts);
+    const combine=async(parts,key)=>rcMergeRows(await Promise.all(parts),key);
+    const info='member_id,email,phone,address,employment_type,probation_end,emergency_name,emergency_relation,emergency_phone,bank_name,bank_account_last4,tax_id';
+    const history='id,member_id,member_name,change_type,effective_date,role,dept,notes,created_by';
+    const amounts='member_id,base_salary,currency';
+    const profileParts=[];
+    if(roster&&comp)profileParts.push(read('member_profiles',team));
+    else {
+        profileParts.push(read('member_profiles',roster?team:s.forFeature('myprofile'),null,{
+            fields:info+',bank_ifsc,uan_number',legacyFields:info
+        }));
+        if(comp||pay)profileParts.push(read('member_profiles',team,null,{
+            fields:amounts+',basic_pay,hra_pay,special_allowance,other_allowance,employer_contribution,pf_deduction,esi_deduction,pt_deduction,tds_deduction,other_deduction,pf_enabled,esi_enabled,pt_enabled',
+            legacyFields:amounts
+        }));
+    }
+    const expenses=[scoped('expense_claims','expenses','created_at',hr)];
+    if(can('expenseApproval')&&!(hr&&can('expenses')))expenses.push(read('expense_claims',rcReviewIds(s,'expense_claims'),'created_at',{status:'pending'}));
+    if(pay&&!(hr&&can('expenses')))expenses.push(read('expense_claims',team,'created_at',{
+        fields:'id,member_id,expense_date,amount,status',status:'approved'
+    }));
+    const swaps=[scoped('shift_swaps','swaps','created_at',hr,{column:'requester_id'})];
+    if(can('swaps')&&mine.length&&!hr)swaps.push(read('shift_swaps',mine,'created_at',{column:'target_id'}));
+    if(can('swapApproval')&&!(hr&&can('swaps')))swaps.push(read('shift_swaps',rcReviewIds(s,'shift_swaps'),'created_at',{column:'requester_id',status:'pending'}));
+    const hiring=hr&&can('recruiting')?(s.all?null:rcClean(m.activeAuthSession?.dept)?[m.activeAuthSession.dept]:[]):[];
+    const shared=async()=>{
+        if(slips!==null&&!slips.length&&!pay&&!can('comms'))return {};
+        try{
+            const {data,error}=await m.supabase.from('system_config').select('key,value').eq('key','company_address');
+            const address=data?.find(row=>row.key==='company_address')?.value;
+            if(batch.active()&&!error&&typeof address==='string'){
+                if(m.companyAddressDraft===m.companyAddress)m.companyAddressDraft=address;
+                m.companyAddress=address;
+            }
+        }catch{}
+        return {};
+    };
+    return Promise.all([
+        shared(),combine(profileParts,'member_id'),
+        read('ctc_schedules',comp||pay?team:[],'effective_from'),
+        read('job_history',roster?team:s.forFeature('myprofile'),'effective_date',{fields:comp?'*':history}),
+        scoped('performance_goals','performance','updated_at',hr),
+        scoped('performance_reviews','performance','updated_at',hr),
+        combine(expenses),scoped('company_assets','assets','updated_at',staff,{column:'assigned_member_id'}),
+        read('job_openings',hiring,'created_at',{column:'dept'}),
+        read('candidates',hiring,'created_at',{column:'dept'}),
+        scoped('training_assignments','training','created_at',staff),
+        read('pulse_surveys',can('engage')?null:[],'created_at'),
+        scoped('pulse_responses','engage','created_at',hr,{fields:'id,survey_id,member_id,score,is_anonymous,created_at'}),
+        scoped('hr_tickets','engage','created_at',hr),
+        read('payslips',slips,'generated_at'),combine(swaps)
+    ]);
+}
+function rcClearPrivate(m){
+    m.hrEpoch++;m.leaveEpoch++;m.stopApprovals();m.payInputs=false;
+    m.memberProfiles={};m.employeeChecklists={};m.profileRead='failed';m.hrReading=false;
+    m.isAddingMember=false;m.showDocModal=false;
+    if(!m.userSession&&!m.isAdminAuthenticated){m.attendanceData={};m.punchLogs={};m.ytdStats={}}
+    for(const k of [...Object.values(m._hrTableStateMap),'employeeDocuments','compOffRequests','policyAcknowledgements',
+        'kudosFeed','productionLogs','leaveRequests','auditLogs','userExceptionHistory'])if(k!=='memberProfiles')m[k]=[];
+    m.activePayslipModal=null;m.payReview=null;m.editingOwn=false;m.editingCtcScheduleId='';
+    m.selectedProfileMemberId='';m.profileForm={};m.payReadError=true;m.payHistoryReadError=true;
+    m.initPayslipFeeder(m.userSession?.id);
+}
+
+async function rcLeaveRead(m,batch,s){
+    // Attendance needs approved dates for punch/absence logic, even when
+    // personal leave or approval screens are disabled. Omit reasons and balances.
+    const own=m.userSession?[m.userSession]:[];
+    const reviewers=s.reviews('leave_requests');
+    const full=[...reviewers,...(s.can('leave')?own:[])];
+    const covered=new Set(full.map(x=>x.id));
+    const dates=(s.time?s.people:own).filter(x=>!covered.has(x.id));
+    const data=rcMergeRows(await Promise.all([
+        rcScopedRead(m,batch,'leave_requests',rcLeaveRefs(full),{column:'emp_id'}),
+        rcScopedRead(m,batch,'leave_requests',rcLeaveRefs(dates),{
+            column:'emp_id',fields:'id,emp_id,type,start_date,end_date,start_time,end_time,status',status:'approved'
+        })
+    ]));
+    return {data,error:data===null};
 }
 
 const FULL_SHIFT_MINS = 480;
@@ -1363,6 +1673,7 @@ get activeHolidayBgStyle() {
             this.supabase.auth.onAuthStateChange((event) => {
                 if (event === 'SIGNED_OUT' || event === 'USER_DELETED') {
                     this.isAdminAuthenticated = false;
+                    this.members=[];this.roleAccess={};
                     this.userSession = null;
                     this.originalAdminSession = null;
                     this.isImpersonating = false;
@@ -1373,11 +1684,7 @@ get activeHolidayBgStyle() {
 
             localStorage.removeItem('rc_admin_pin');
 
-            const [, sessionRes] = await Promise.all([
-                this.syncInitialConfig(),
-                this.supabase.auth.getSession()
-            ]);
-
+            const sessionRes=await this.supabase.auth.getSession();
             await this.restoreSession(sessionRes);
 
             this.$watch('currentDate', (newDate) => {
@@ -1481,7 +1788,9 @@ get activeHolidayBgStyle() {
                     return;
                 }
 
-                if (session.user.email === 'master@revcentric.local') {
+                const master=session.user.email==='master@revcentric.local';
+                await this.syncInitialConfig(session.user.id,master);
+                if (master) {
                     this.isAdminAuthenticated = true;
                     localStorage.setItem('rc_admin_authenticated', 'true');
                     this.setupUserRealtime();
@@ -1597,34 +1906,40 @@ get activeHolidayBgStyle() {
             const actor = this.activeAuthSession;
             if (!actor && !this.isAdminAuthenticated) return;
 
-            if (this.isManagerOrLead || this.isAdminAuthenticated) {
-                this.userSyncChannel = this.supabase.channel('admin-tracking')
-                    .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, p => this.handleRealtimePayload(p))
-                    .on('postgres_changes', { event: '*', schema: 'public', table: 'punch_logs' }, p => this.handleRealtimePayload(p))
-                    .on('postgres_changes', { event: '*', schema: 'public', table: 'break_logs' }, p => this.handleRealtimePayload(p))
-                    .on('postgres_changes', { event: '*', schema: 'public', table: 'captcha_logs' }, p => this.handleRealtimePayload(p))
-                    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'members' }, p => this.handleRealtimePayload(p))
-                    .subscribe();
-            } else {
-                const myId = actor.id;
-                this.userSyncChannel = this.supabase.channel(`user-${myId}-tracking`)
-                    .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance', filter: `member_id=eq.${myId}` }, p => this.handleRealtimePayload(p))
-                    .on('postgres_changes', { event: '*', schema: 'public', table: 'punch_logs', filter: `member_id=eq.${myId}` }, p => this.handleRealtimePayload(p))
-                    .on('postgres_changes', { event: '*', schema: 'public', table: 'break_logs', filter: `member_id=eq.${myId}` }, p => this.handleRealtimePayload(p))
-                    .on('postgres_changes', { event: '*', schema: 'public', table: 'captcha_logs', filter: `member_id=eq.${myId}` }, p => this.handleRealtimePayload(p))
-                    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'members', filter: `id=eq.${myId}` }, p => this.handleRealtimePayload(p))
-                    .subscribe();
+            const scope=rcScope(this);
+            const stream=this.supabase.channel('workday-time-'+(actor?.id||'admin'));
+            const ids=scope.timeIds?.map(String).filter(id=>/^[a-zA-Z0-9_.@-]+$/.test(id));
+            for(const table of ['attendance','punch_logs','break_logs','captcha_logs']){
+                const spec={event:'*',schema:'public',table};
+                const receive=p=>{
+                    const member=p.new?.member_id??p.old?.member_id;
+                    const allowed=rcScope(this).timeIds;
+                    if(!allowed||allowed.some(k=>String(k)===String(member)))this.handleRealtimePayload(p);
+                };
+                if(scope.timeIds===null)stream.on('postgres_changes',spec,receive);
+                else if(ids?.length)for(let i=0;i<ids.length;i+=80){
+                    const list=ids.slice(i,i+80);
+                    stream.on('postgres_changes',{...spec,filter:'member_id='+(list.length===1?'eq.'+list[0]:'in.('+list.join(',')+')')},receive);
+                }
             }
+            if(actor?.id!=null)stream.on('postgres_changes',{event:'UPDATE',schema:'public',table:'members',filter:'id=eq.'+actor.id},p=>this.handleRealtimePayload(p));
+            this.userSyncChannel=stream.subscribe();
 
             if (this.systemBroadcastChannel) {
                 this.supabase.removeChannel(this.systemBroadcastChannel);
             }
 
             this.systemBroadcastChannel = this.supabase.channel('public-events')
-                .on('postgres_changes',{event:'*',schema:'public',table:'leave_requests'},()=>{
-                    if(this.feature('leaveApproval'))this.refreshLeaveInbox();
+                .on('postgres_changes',{event:'*',schema:'public',table:'system_config',filter:'key=in.(role_access,punch_exempt_periods,celebration_schedule_v1)'},change=>{
+                    const row=change.new;
+                    if(row?.key==='celebration_schedule_v1'){this.onThemeChange?.(row.value);return}
+                    const before=rcReadKey(this);
+                    this.applyRuleRow(row);
+                    if(before!==rcReadKey(this)){
+                        rcClearPrivate(this);
+                        this.syncAfterGrantChange();
+                    }
                 })
-                .on('postgres_changes', {event:'*',schema:'public',table:'system_config',filter:'key=in.(role_access,punch_exempt_periods)'}, change=>this.applyRuleRow(change.new))
                 .on('broadcast', { event: 'send_wish' }, (payload) => {
                     if (this.userSession && payload.payload.targetId === this.userSession.id) {
                         if (!this.receivedWishes.includes(payload.payload.senderName)) {
@@ -1726,14 +2041,14 @@ get activeHolidayBgStyle() {
         },
 
         handleRealtimePayload(payload) {
-            if (this.isEditingLog || this.isAddingMember) return;
-
             const { table, eventType, new: newRecord } = payload;
+            if (table!=='members'&&(this.isEditingLog||this.isAddingMember))return;
 
             if (table === 'members' && eventType === 'UPDATE') {
                 const actor = this.activeAuthSession;
                 if (actor && newRecord.id === actor.id && !this.isImpersonating) {
-                    if (newRecord.current_session !== this.localSessionToken) {
+                    if (newRecord.current_session !== this.localSessionToken ||
+                        ('role' in newRecord&&newRecord.role!==actor.role)||('dept' in newRecord&&newRecord.dept!==actor.dept)) {
                         this.logoutUser();
                         this.showNote("Logged out from another device/session", "error");
                         return;
@@ -2132,10 +2447,10 @@ get activeHolidayBgStyle() {
             }
         },
 
-        async syncInitialConfig() {
+        async syncInitialConfig(authId,master=false,setupId=null) {
             this.isSyncing = true;
             try {
-                const [{ data: cData, error: cErr }, { data: mData, error: mErr }] = await Promise.all([
+                const [{ data: cData, error: cErr }, { data: own, error: mErr }] = await Promise.all([
                     this.supabase
                         .from('system_config')
                         .select('key, value')
@@ -2156,9 +2471,9 @@ get activeHolidayBgStyle() {
                             'workstreams',
                             'target_quotas'
                         ]),
-                    this.supabase
-                        .from('members')
-                        .select('id, emp_id, first_name, last_name, dept, role, shift, doj, doe, dob, allowed_pl, allowed_sl, allowed_perm, captcha_enabled, auth_id, current_session')
+                    master?{data:[]}:this.supabase.from('members')
+                        .select('id,emp_id,first_name,last_name,dept,role,shift,doj,doe,dob,allowed_pl,allowed_sl,allowed_perm,captcha_enabled,auth_id,current_session')
+                        .eq(setupId!=null?'id':'auth_id',setupId??authId).limit(2)
                 ]);
 
                 if (cErr) throw cErr;
@@ -2196,7 +2511,29 @@ get activeHolidayBgStyle() {
                     });
                 }
 
+                if(!master&&(!Array.isArray(own)||own.length!==1))throw new Error('Account mapping unavailable');
+                const current=own?.[0],role=current?.role;
+                const assigned=Array.isArray(this.roleAccess?.[role]);
+                const allowed=k=>master||assigned&&this.permissionLevel(role,k)>0;
+                const all=master||assigned&&this.roleAccess[role].includes('superuser');
+                const directory=allowed('roster');
+                const time=allowed('record')||allowed('dashboard')||allowed('summary')||allowed('runpay');
+                const basic='id,emp_id,first_name,last_name,dept,role,shift,doj,doe';
+                const fields=basic+(allowed('company')?',dob':'');
+                const detail=directory?'dob,allowed_pl,allowed_sl,allowed_perm,captcha_enabled,auth_id':'allowed_pl,allowed_sl,allowed_perm,captcha_enabled';
+                const extended=directory||time;
+                const result=await this.supabase.from('members').select(extended&&all?basic+','+detail+(directory||!allowed('company')?'':',dob'):fields);
+                if(result.error||!Array.isArray(result.data))throw result.error||new Error('Directory unavailable');
+                const mData=result.data;
+                const extra=new Map();
+                if(extended&&!all&&current?.dept){
+                    const dept=await this.supabase.from('members').select('id,'+detail).eq('dept',current.dept);
+                    if(dept.error||!Array.isArray(dept.data))throw dept.error||new Error('Department unavailable');
+                    for(const row of dept.data)extra.set(row.id,row);
+                }
+                if(current)extra.set(current.id,current);
                 if (mData) {
+                    for(const m of mData)if(extra.has(m.id))Object.assign(m,extra.get(m.id));
                     this.members = mData.map(m => ({
                         id: m.id, empId: m.emp_id, firstName: m.first_name, lastName: m.last_name,
                         name: `${m.first_name} ${m.last_name || ''}`.trim(),
@@ -2207,6 +2544,7 @@ get activeHolidayBgStyle() {
                     }));
                     this.members.sort((a, b) => a.empId.localeCompare(b.empId, undefined, { numeric: true, sensitivity: 'base' }));
                 }
+                this.directoryLoaded=true;
                 invalidateMemo();
                 this.syncError = (this.pendingSyncQueue || []).length > 0;
             } catch (e) {
@@ -2284,16 +2622,23 @@ async fetchExceptionHistory() {
 
         async syncUserData(silent = false, batch=rcReadBatch(this)) {
             this.coreReadOK=false;
+            const before=rcReadKey(this);
             await this.refreshAccessRules(batch);
+            if(before!==rcReadKey(this)&&!this.ruleReadError&&this._syncOwner===this.sessionScope){
+                rcClearPrivate(this);
+                if(this.supabase?.channel)this.setupUserRealtime();
+            }
+            batch.bindRules();
             if(!batch.active())return;
             this.isSyncing = true;
             try {
-                const mine=(!this.isAdminAuthenticated&&!this.isManagerOrLead)?this.userSession?.id:null;
+                const scope=rcScope(this),allowed=scope.timeIds;
+                this.connectApprovals();
                 const since=this.scopeStartStr,leaveEpoch=this.leaveEpoch;
                 const select=(table,dateColumn,memberScoped=false)=>batch.read(table,()=>{
                     let q=this.supabase.from(table).select('*');
                     if(dateColumn)q=q.gte(dateColumn,since);
-                    if(memberScoped&&mine)q=q.eq('member_id',mine);
+                    if(memberScoped)return rcFilter(q,'member_id',allowed);
                     return q;
                 });
                 const [
@@ -2305,7 +2650,7 @@ async fetchExceptionHistory() {
                     { data: bData, error: bDataErr6 },
                     { data: capData, error: capDataErr6 }
                 ] = await Promise.all([
-                    select('leave_requests'),select('holidays'),select('member_ytd_stats',null,true),
+                    rcLeaveRead(this,batch,scope),select('holidays'),select('member_ytd_stats',null,true),
                     select('attendance','date',true),select('punch_logs','date',true),
                     select('break_logs','log_date',true),select('captcha_logs','log_date',true)
                 ]);
@@ -2374,7 +2719,7 @@ async fetchExceptionHistory() {
                 if(pDataErr6||bDataErr6||capDataErr6){
                     for(const [date,prior] of Object.entries(this.punchLogs||{})){
                         for(const [id,row] of Object.entries(prior||{})){
-                            if(mine&&String(mine)!==id)continue;
+                            if(allowed&&!allowed.some(k=>String(k)===id))continue;
                             const hasPunch=pDataErr6&&(row.in||row.out||row.in_ip||row.out_ip);
                             if(!hasPunch&&!(bDataErr6&&row.breaks?.length)&&!(capDataErr6&&row.captchas?.length))continue;
                             const day=newPunch[date]||(newPunch[date]={});
@@ -2403,7 +2748,7 @@ async fetchExceptionHistory() {
                 }
 
                 if(!capDataErr6&&!pDataErr6&&!bDataErr6)this.checkExpiredCaptchas();
-                if(!this.ruleReadError&&![lDataErr6,hDataErr6,aDataErr6,pDataErr6].some(Boolean))this.processAutoLopForMissingPunches();
+                if(!this.ruleReadError&&!this.isImpersonating&&![lDataErr6,hDataErr6,aDataErr6,pDataErr6].some(Boolean))this.processAutoLopForMissingPunches();
                 setTimeout(() => {
                     this.renderUserCharts();
                     this.renderDashboardChart();
@@ -2432,10 +2777,10 @@ async fetchExceptionHistory() {
                     { data: bData },
                     { data: capData }
                 ] = await Promise.all([
-                    this.supabase.from('attendance').select('*').eq('date', targetDate),
-                    this.supabase.from('punch_logs').select('*').eq('date', targetDate),
-                    this.supabase.from('break_logs').select('*').eq('log_date', targetDate),
-                    this.supabase.from('captcha_logs').select('*').eq('log_date', targetDate)
+                    rcFilter(this.supabase.from('attendance').select('*').eq('date', targetDate),'member_id',rcScope(this).timeIds),
+                    rcFilter(this.supabase.from('punch_logs').select('*').eq('date', targetDate),'member_id',rcScope(this).timeIds),
+                    rcFilter(this.supabase.from('break_logs').select('*').eq('log_date', targetDate),'member_id',rcScope(this).timeIds),
+                    rcFilter(this.supabase.from('captcha_logs').select('*').eq('log_date', targetDate),'member_id',rcScope(this).timeIds)
                 ]);
 
                 if (aData) {
@@ -2882,7 +3227,7 @@ async fetchExceptionHistory() {
             return !assigned.length || assigned.some(id=>this.isSameMemberRef(id,actor));
         },
         get pendingLeaveRequests() {
-            if(!this.feature('leaveApproval')||this.isImpersonating)return [];
+            if(!this.feature('leaveApproval')||this.ruleReadError||this.isImpersonating)return [];
             return this.leaveRequests.filter(r=>String(r.status).toLowerCase()==='pending'&&this.canReviewLeave(r));
         },
         reviewingLeave:[],leaveLoading:false,leaveReadIssue:'',leaveEpoch:0,
@@ -2904,25 +3249,22 @@ async fetchExceptionHistory() {
                     name:names.get(l.emp_id)||this.leaveOwner(l.emp_id)?.name||''};
             });
         },
-        async refreshLeaveInbox() {
-            if(!this.feature('leaveApproval')||this.isImpersonating||this.leaveLoading||this.reviewingLeave.length||!this.supabase)return;
+        get approvalKeys(){
+            return [...this.pendingLeaveRequests.map(r=>'leave:'+r.id),
+                ...this.pendingExpenseClaims.map(r=>'expense:'+r.id),
+                ...this.pendingShiftSwaps.map(r=>'shift:'+r.id)];
+        },
+        get approvalCount(){return this.approvalKeys.length},
+        get approvalLabel(){
+            const n=this.approvalCount;
+            return n+(n===this.pendingLeaveCount?' pending leave request':' pending request')+(n===1?'':'s');
+        },
+        async syncAfterGrantChange(){
             const owner=this.sessionScope;
             if(this._syncInFlight)await this._syncInFlight;
-            if(this.sessionScope!==owner||this.reviewingLeave.length||this.leaveLoading||!this.feature('leaveApproval'))return;
-            this.leaveLoading=true;
-            const epoch=this.leaveEpoch;
-            try{
-                const {data,error}=await this.supabase.from('leave_requests').select('*').ilike('status','pending');
-                if(this.sessionScope!==owner||epoch!==this.leaveEpoch||!this.feature('leaveApproval'))return;
-                if(error||!Array.isArray(data))throw error||new Error();
-                const pending=this.parseLeaveRows(data).filter(r=>this.canReviewLeave(r));
-                const keep=this.leaveRequests.filter(r=>r.status!=='pending'||!this.canReviewLeave(r));
-                const ids=new Set(pending.map(r=>r.id));
-                this.leaveRequests=[...pending,...keep.filter(r=>!ids.has(r.id))];
-                this.leaveReadIssue='';
-            }catch{
-                if(this.sessionScope===owner)this.leaveReadIssue='Unable to refresh pending leave. Check access and try again.';
-            }finally{if(this.sessionScope===owner)this.leaveLoading=false}
+            if(owner!==this.sessionScope||(!this.isAdminAuthenticated&&!this.userSession)||this.isImpersonating)return;
+            this.setupUserRealtime();
+            return this.syncUserData(true);
         },
         get pendingLeaveCount() { return this.pendingLeaveRequests.length; },
 
@@ -3096,7 +3438,7 @@ async fetchExceptionHistory() {
             if (!idOrEmpId) return null;
             return this.members.find(m => m.id === idOrEmpId || m.empId === idOrEmpId) || null;
         },
-	
+
 	getApprovedLeaveForDate(session, dateStr) {
     if (!session || !dateStr) return null;
     const norm = (v) => String(v ?? '').trim().toUpperCase().replace(/^0+(?=\d+$)/, '');
@@ -3276,7 +3618,7 @@ if (duration <= 0 || duration > 720) {
                 if(owner===this.sessionScope)this.showNote('Could not confirm all changes. Refresh before trying again.','error');
                 return false;
             }finally{
-                if(owner===this.sessionScope){this.leaveEpoch++;this.reviewingLeave=this.reviewingLeave.filter(id=>id!==reqId)}
+                if(owner===this.sessionScope){this.leaveEpoch++;this.reviewingLeave=this.reviewingLeave.filter(id=>id!==reqId);this.drainApprovals()}
             }
         },
         approveLeave(id){return this.decideLeave(id,'approved')},
@@ -3308,9 +3650,8 @@ if (duration <= 0 || duration > 720) {
             const bulkRecords = [];
             const weekOffSet = new Set(Array.isArray(this.weekOffDays) ? this.weekOffDays : [0, 6]);
 
-            const targetMembers = (this.isAdminAuthenticated || this.isManagerOrLead)
-                ? this.members
-                : (this.userSession ? [this.userSession] : []);
+            const scope=rcScope(this);
+            const targetMembers=scope.time?scope.people:(this.userSession?[this.userSession]:[]);
 
             const shiftMap = new Map(this.shifts.map(s => [s.name, s]));
             const approvedLeaves = this.leaveRequests.filter(l => l.status === 'approved');
@@ -3635,29 +3976,38 @@ if (duration <= 0 || duration > 720) {
             setTimeout(() => { const el = document.getElementById('break-pin-input'); if (el) el.focus(); }, 100);
         },
 
+        breakBusy:false,
+        breakMessage:'',
+        get breaksDesktopOnly(){return isMobileDevice()},
         async handleBreakUnlock() {
-            if (this.isImpersonating || !this.userSession) return;
-            const candidatePin = String(this.breakPinInput || '').trim();
-            if (!candidatePin) return;
-            try {
-                const { data: verified, error } = await this.supabase.rpc('verify_member_pin', {
-                    p_member_id: this.userSession.id,
-                    p_pin: candidatePin
-                });
-                if (error || verified !== true) {
-                    this.pinErrorShake = true;
-                    setTimeout(() => this.pinErrorShake = false, 500);
-                    this.showNote("Invalid PIN.", "error");
-                    this.breakPinInput = '';
+            if(this.breakBusy||this.isImpersonating||!this.userSession||!this.userOnBreak||isMobileDevice())return;
+            const pin=String(this.breakPinInput||'');
+            const input=document.getElementById('break-pin-input');
+            if(!/^\d{6}$/.test(pin)){
+                this.breakMessage='Enter all six digits.';input?.focus();return;
+            }
+            const date=this.getActiveShiftDate(), uid=this.userSession.id;
+            const start=this.punchLogs[date]?.[uid]?.breaks?.at(-1)?.start;
+            const current=()=>this.userSession?.id===uid&&this.userOnBreak&&!this.isImpersonating&&
+                this.getActiveShiftDate()===date&&this.punchLogs[date]?.[uid]?.breaks?.at(-1)?.start===start;
+            this.breakBusy=true;this.breakMessage='';
+            try{
+                const {data,error}=await this.supabase.rpc('verify_member_pin',{p_member_id:uid,p_pin:pin});
+                if(!current())return;
+                if(error||typeof data!=='boolean')throw Error('Verification unavailable');
+                if(data!==true){
+                    this.breakMessage='Incorrect PIN. Please try again.';
+                    this.pinErrorShake=true;setTimeout(()=>this.pinErrorShake=false,500);
                     return;
                 }
                 await this.endBreak();
-                this.breakPinInput = '';
-                try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(e => e); } catch (e) { logDebug("Fullscreen exit skipped:", e); }
-            } catch (e) {
-                logDebug("Break unlock RPC error:", e);
-                this.showNote("Unable to verify PIN right now.", "error");
-                this.breakPinInput = '';
+                if(this.userOnBreak){this.breakMessage='Could not end the break. Please try again.';return}
+                if(document.fullscreenElement&&document.exitFullscreen)await document.exitFullscreen().catch(()=>{});
+            }catch{
+                if(current())this.breakMessage='Unable to verify your PIN. Please try again.';
+            }finally{
+                this.breakPinInput='';this.breakBusy=false;
+                if(current())this.$nextTick(()=>input?.focus());
             }
         },
 
@@ -3689,10 +4039,10 @@ if (duration <= 0 || duration > 720) {
                 } catch (e) {
                     logDebug("Break end error", e);
                     this.syncError = true;
-                    this.showNote("Break end failed to sync", "error");
+                    this.showNote("Break ended locally. Check the connection and verify the break log.", "error");
                 }
 
-                this.showNote("Break Ended", "success");
+                if(!this.syncError)this.showNote("Break Ended", "success");
                 this.selectedBreakType = '';
                 this.scheduleNextCaptcha();
             }
@@ -3891,7 +4241,7 @@ if (duration <= 0 || duration > 720) {
 		const statusMap = new Map(this.statusOptions.map(s => [s.id, s]));
                 const stats = { periodTotals: {}, history: [] };
                 this.statusOptions.forEach(opt => stats.periodTotals[opt.id] = 0);
-                
+
 
                 const userShift = this.shifts.find(s => s.name === user.shift) || { inTime: '09:00', outTime: '18:00' };
                 const totalShiftMins = this.diffInMins(userShift.inTime, userShift.outTime) || 540;
@@ -4443,10 +4793,10 @@ if (duration <= 0 || duration > 720) {
             this.isSyncing = true;
             try {
                 const [{ data: aData }, { data: pData }, { data: bData }, { data: capData }] = await Promise.all([
-                    this.supabase.from('attendance').select('*').gte('date', this.logStartDate).lte('date', this.logEndDate),
-                    this.supabase.from('punch_logs').select('*').gte('date', this.logStartDate).lte('date', this.logEndDate),
-                    this.supabase.from('break_logs').select('*').gte('log_date', this.logStartDate).lte('log_date', this.logEndDate),
-                    this.supabase.from('captcha_logs').select('*').gte('log_date', this.logStartDate).lte('log_date', this.logEndDate)
+                    rcFilter(this.supabase.from('attendance').select('*').gte('date', this.logStartDate).lte('date', this.logEndDate),'member_id',rcScope(this).timeIds),
+                    rcFilter(this.supabase.from('punch_logs').select('*').gte('date', this.logStartDate).lte('date', this.logEndDate),'member_id',rcScope(this).timeIds),
+                    rcFilter(this.supabase.from('break_logs').select('*').gte('log_date', this.logStartDate).lte('log_date', this.logEndDate),'member_id',rcScope(this).timeIds),
+                    rcFilter(this.supabase.from('captcha_logs').select('*').gte('log_date', this.logStartDate).lte('log_date', this.logEndDate),'member_id',rcScope(this).timeIds)
                 ]);
 
                 if (aData) {
@@ -4878,7 +5228,7 @@ if (duration <= 0 || duration > 720) {
                 l.endDate >= activeDate
             );
 
-            
+
             const penaltyStatus = getLopPenaltyFromShortage(finalActiveMins, activeLeave?.type);
             if (penaltyStatus && !this.isDateLocked?.(activeDate) && this.attendanceData?.[activeDate]?.[uId] !== activeLeave?.type) {
 
@@ -4967,7 +5317,14 @@ if (duration <= 0 || duration > 720) {
             this.userFailedAttempts[uid] = 0;
             this.isImpersonating = false;
             this.originalAdminSession = null;
-            this.userSession = JSON.parse(JSON.stringify(this.tempUser));
+            await this.syncInitialConfig(authData.user.id);
+            const authenticated=this.members.find(m=>m.id===uid&&m.auth_id===authData.user.id);
+            if(!authenticated||authenticated.doe&&authenticated.doe<getISTString()){
+                await this.supabase.auth.signOut();
+                this.cancelLogin();
+                return this.showNote('Unable to confirm active employee access. Check the account link.','error');
+            }
+            this.userSession = JSON.parse(JSON.stringify(authenticated));
             this.userSession.auth_id = authData.user.id;
 
             this.localSessionToken = generateSecureId();
@@ -5080,7 +5437,15 @@ if (duration <= 0 || duration > 720) {
                 return this.showNote(msg, "error");
             }
 
-            const idx = this.members.findIndex(m => m.id === this.tempUser.id);
+            if(!authData?.user?.id||!authData.session){
+                this.cancelLogin();return this.showNote('Complete account confirmation before signing in.','error');
+            }
+            await this.syncInitialConfig(authData.user.id,false,uid);
+            const idx=this.members.findIndex(m=>m.id===uid&&(!m.auth_id||m.auth_id===authData.user.id));
+            if(idx<0){
+                await this.supabase.auth.signOut();this.cancelLogin();
+                return this.showNote('Account link unavailable. Ask an administrator to check your record.','error');
+            }
             if (idx !== -1) {
                 this.members[idx].auth_id = authData.user.id;
                 await this.upsertMemberCloud(this.members[idx]);
@@ -5157,6 +5522,7 @@ if (duration <= 0 || duration > 720) {
         },
 
         async logoutUser() {
+            this.stopApprovals();
             this.clearCaptchaTimers();
             this.currentCaptchaTime = null;
             this.userSession = null;
@@ -5186,7 +5552,24 @@ if (duration <= 0 || duration > 720) {
         async handleIdEntry() {
             if (!this.loginIdInput) return;
             const empIdClean = this.loginIdInput.trim().toUpperCase();
-            const matched = this.members.find(m => m.empId.toUpperCase() === empIdClean);
+            if(!empIdClean||this.idLookupBusy||this.userSession||this.isAdminAuthenticated)return;
+            this.idLookupBusy=true;
+            let matched;
+            try{
+                if(empIdClean.includes('*'))return this.showNote('Enter the complete employee ID.','error');
+                const pattern=empIdClean.replace(/[\\_%]/g,ch=>'\\'+ch);
+                const {data,error}=await this.supabase.from('members')
+                    .select('id,emp_id,first_name,last_name,doe,auth_id').ilike('emp_id',pattern).limit(2);
+                if(error||!Array.isArray(data))throw error||Error('Employee lookup failed');
+                if(this.loginStep!=='id'||this.loginIdInput.trim().toUpperCase()!==empIdClean)return;
+                const person=data.length===1?data[0]:null;
+                if(person&&String(person.emp_id).trim().toUpperCase()===empIdClean){
+                    matched={id:person.id,empId:person.emp_id,firstName:person.first_name,doe:person.doe,
+                        name:[person.first_name,person.last_name].filter(Boolean).join(' '),auth_id:person.auth_id};
+                }
+            }catch{
+                return this.showNote('Employee lookup failed. Check the connection and access, then retry.','error');
+            }finally{this.idLookupBusy=false}
 
             if (matched) {
                 const todayStr = getISTString();
@@ -5232,6 +5615,7 @@ if (duration <= 0 || duration > 720) {
                     throw authError;
                 }
 
+                await this.syncInitialConfig(null,true);
                 this.isAdminAuthenticated = true;
                 localStorage.setItem('rc_admin_authenticated', 'true');
                 localStorage.removeItem('rc_admin_pin');
@@ -5700,10 +6084,10 @@ if (duration <= 0 || duration > 720) {
             this.showNote("Fetching historical report data...", "success");
 
             try {
-                const attQuery = this.supabase.from('attendance').select('*').gte('date', this.summaryStartDate).lte('date', this.summaryEndDate);
-                const punchQuery = this.supabase.from('punch_logs').select('*').gte('date', this.summaryStartDate).lte('date', this.summaryEndDate);
-                const breakQuery = this.supabase.from('break_logs').select('*').gte('log_date', this.summaryStartDate).lte('log_date', this.summaryEndDate);
-                const apiQuery = this.supabase.from('captcha_logs').select('*').gte('log_date', this.summaryStartDate).lte('log_date', this.summaryEndDate);
+                const attQuery = rcFilter(this.supabase.from('attendance').select('*').gte('date', this.summaryStartDate).lte('date', this.summaryEndDate),'member_id',rcScope(this).timeIds);
+                const punchQuery = rcFilter(this.supabase.from('punch_logs').select('*').gte('date', this.summaryStartDate).lte('date', this.summaryEndDate),'member_id',rcScope(this).timeIds);
+                const breakQuery = rcFilter(this.supabase.from('break_logs').select('*').gte('log_date', this.summaryStartDate).lte('log_date', this.summaryEndDate),'member_id',rcScope(this).timeIds);
+                const apiQuery = rcFilter(this.supabase.from('captcha_logs').select('*').gte('log_date', this.summaryStartDate).lte('log_date', this.summaryEndDate),'member_id',rcScope(this).timeIds);
 
                 const [{ data: aData }, { data: pData }, { data: bData }, { data: capData }] = await Promise.all([
                     attQuery, punchQuery, breakQuery, apiQuery
@@ -6251,7 +6635,6 @@ if (duration <= 0 || duration > 720) {
             rejectLeave: app.rejectLeave,
             submitLeave: app.submitLeave,
             resetUserPin: app.resetUserPin,
-            handleBreakUnlock: app.handleBreakUnlock,
             checkSecurityFlag: app.checkSecurityFlag,
             addMember: app.addMember,
             savePoliciesNote: app.savePoliciesNote,
@@ -6270,7 +6653,7 @@ if (duration <= 0 || duration > 720) {
             quotaDraft: { client: '', workstream: '', quota: 0 },
 
             // Production Log
-            productionLogs: (() => { try { return JSON.parse(localStorage.getItem('rc_production_logs')) || []; } catch { return []; } })(),
+            productionLogs: [],
             productionForm: { date: '', client: '', workstream: '', volume: '', hoursWorked: '', notes: '' },
             prodRangeStart: '',
             prodRangeEnd: '',
@@ -6488,7 +6871,7 @@ if (duration <= 0 || duration > 720) {
                             )
                         )
                     ];
-                    try { localStorage.setItem('rc_production_logs', JSON.stringify(this.productionLogs)); } catch {}
+
                     this.syncError = false;
                     this.showNote('Production log saved — Punch Out is now enabled', 'success');
                 } catch (e) {
@@ -6500,19 +6883,10 @@ if (duration <= 0 || duration > 720) {
 
             async fetchProductionLogs(batch=rcReadBatch(this)) {
                 try {
-                    const {data,error}=await batch.read('production_logs',()=>{
-                        let q = this.supabase
-                            .from('production_logs')
-                            .select('*')
-                            .order('work_date', { ascending: false })
-                            .limit(300);
-
-                        if (!this.isAdminAuthenticated && !this.isManagerOrLead && this.userSession) {
-                            q = q.eq('member_id', this.userSession.id);
-                        }
-
-                        return q;
-                    });
+                    const s=rcScope(this);
+                    const ids=s.can('reviewWork')&&!this.isImpersonating?s.team:s.forFeature('entry');
+                    const data=await rcScopedRead(this,batch,'production_logs',ids,{order:'work_date',limit:300});
+                    const error=data===null;
                     if(!batch.active())return;
                     if (error) {this.extendedFailed=true;return}
                     this.productionLogs = (data || []).map(p => ({
@@ -6535,7 +6909,7 @@ if (duration <= 0 || duration > 720) {
                         reviewedAt: p.reviewed_at || '',
                         createdAt: p.created_at
                     }));
-                    try { localStorage.setItem('rc_production_logs', JSON.stringify(this.productionLogs)); } catch {}
+
                 } catch (e) {
                     this.extendedFailed=true;batch.flag('production_logs',e);logDebug('fetchProductionLogs error:', e?.message);
                 }
@@ -6707,7 +7081,7 @@ if (duration <= 0 || duration > 720) {
                         ? { ...p, status, managerRemark: managerRemark || p.managerRemark || '', reviewedByName: reviewer.name, reviewedAt }
                         : p
                 );
-                try { localStorage.setItem('rc_production_logs', JSON.stringify(this.productionLogs)); } catch {}
+
 
                 try {
                     const patch = {
@@ -6744,7 +7118,7 @@ if (duration <= 0 || duration > 720) {
                         ? { ...p, status, managerRemark, reviewedByName: reviewer.name, reviewedAt }
                         : p
                 );
-                try { localStorage.setItem('rc_production_logs', JSON.stringify(this.productionLogs)); } catch {}
+
 
                 try {
                     const { error } = await this.supabase
@@ -6890,36 +7264,15 @@ if (duration <= 0 || duration > 720) {
             getManagerNames(memberOrIds) {
                 const ids = this.normalizeManagerIds(memberOrIds);
                 if (!ids.length) return ['Top Level'];
-                return ids.map(id =>
-                    this.members.find(m => m.id === id || m.empId === id)?.name || 'Unassigned'
-                );
+                return ids.map(id=>{
+                    const key=rcClean(id);
+                    const matches=this.members.filter(m=>key&&(rcClean(m.id)===key||rcClean(m.empId)===key));
+                    return matches.length===1?matches[0].name:'Unassigned';
+                });
             },
 
             getManagerName(memberOrIds) {
                 return this.getManagerNames(memberOrIds).join(', ');
-            },
-
-            getDirectReports(memberId) {
-                return this.members
-                    .filter(m => (!m.doe || m.doe >= this.initialToday) && this.normalizeManagerIds(m).includes(memberId))
-                    .sort((a, b) => {
-                        const rankDiff = this.getRoleRank(a.role) - this.getRoleRank(b.role);
-                        return rankDiff !== 0 ? rankDiff : String(a.name || '').localeCompare(String(b.name || ''));
-                    });
-            },
-
-            get orgChartRoots() {
-                const active = this.filteredMembers.filter(m => !m.doe || m.doe >= this.initialToday);
-                const ids = new Set(active.map(m => m.id));
-                return active
-                    .filter(m => {
-                        const mgrs = this.normalizeManagerIds(m);
-                        return mgrs.length === 0 || !mgrs.some(id => ids.has(id));
-                    })
-                    .sort((a, b) => {
-                        const rankDiff = this.getRoleRank(a.role) - this.getRoleRank(b.role);
-                        return rankDiff !== 0 ? rankDiff : String(a.name || '').localeCompare(String(b.name || ''));
-                    });
             },
 
             canReviewMemberRequest(targetMember) {
@@ -7042,7 +7395,7 @@ if (duration <= 0 || duration > 720) {
                 this.auditLogs=[];this.auditReadIssue='';if(!keepFailures)this.auditFailures=[];
                 this.auditActions='';this.auditActors='';this.auditSearch='';
             },
-            get mayReadAudit(){return !this.isImpersonating&&this.feature('audit')},
+            get mayReadAudit(){return !this.isImpersonating&&rcScope(this).can('audit')},
             auditMessage(error){
                 const code=String(error?.code||'');
                 const reason=({
@@ -7559,11 +7912,12 @@ if (duration <= 0 || duration > 720) {
             async saveChecklistCloud(memberId) {
                 const tasks = this.employeeChecklists[memberId] || [];
                 try {
-                    await this.supabase.from('employee_checklists').upsert({
+                    const {error}=await this.supabase.from('employee_checklists').upsert({
                         member_id: memberId, tasks, updated_at: new Date().toISOString()
                     });
+                    if(error)throw error;
                 } catch (e) {
-                    this.upsertConfigCloud('employee_checklists', this.employeeChecklists);
+                    this.syncError=true;this.showNote('Checklist save unconfirmed. Check table access.','error');
                 }
             },
 
@@ -7722,25 +8076,19 @@ if (duration <= 0 || duration > 720) {
             // ================= EXTENDED DATA SYNC =================
             async syncExtendedHRData(batch=rcReadBatch(this)) {
                 this.extendedFailed=false;
-                const safeFetch=async(table,orderCol=null,enabled=true)=>{
-                    if(!enabled)return [];
-                    const {data,error}=await batch.read(table,()=>{
-                        let q=this.supabase.from(table).select('*');
-                        return orderCol?q.order(orderCol,{ascending:false}).limit(200):q;
-                    });
-                    if(error&&batch.active())this.extendedFailed=true;
+                const s=rcScope(this);
+                const fetchFor=async(table,ids,order,extra={})=>{
+                    const data=await rcScopedRead(this,batch,table,ids,{order,...extra});
+                    if(data===null&&batch.active())this.extendedFailed=true;
                     return data;
                 };
-
-                // The removed correction form has no refresh dependency. Only pay
-                // reviewers need the historical approved hours for pay calculations.
                 const [audits,comps,docs,checks,kudos,acks]=await Promise.all([
                     this.refreshAudit(batch),
-                    safeFetch('comp_off_requests','requested_at',this.payrollAllowed),
-                    safeFetch('employee_documents','created_at',this.feature('documents')),
-                    safeFetch('employee_checklists',null,this.feature('checklists')),
-                    safeFetch('kudos_feed','created_at',this.feature('recognition')),
-                    safeFetch('policy_acknowledgements','acknowledged_at',this.feature('policies'))
+                    fetchFor('comp_off_requests',s.payroll&&this.payInputs?s.team:[],'requested_at',{status:'approved',fields:'id,member_id,work_date,request_kind,hours,status'}),
+                    fetchFor('employee_documents',s.forFeature('documents',s.roster),'created_at'),
+                    fetchFor('employee_checklists',s.forFeature('checklists',true),null,{fields:'member_id,tasks'}),
+                    fetchFor('kudos_feed',s.can('recognition')?null:[],'created_at'),
+                    fetchFor('policy_acknowledgements',s.forFeature('policies',s.can('comms')),'acknowledged_at')
                 ]);
                 if(!batch.active())return;
                 if(!this.isImpersonating)this.payHistoryReadError=comps===null;
@@ -7759,8 +8107,8 @@ if (duration <= 0 || duration > 720) {
                     uploadedBy: d.uploaded_by, createdAt: d.created_at
                 }));
 
-                if (checks?.length) {
-                    const map = { ...this.employeeChecklists };
+                if (checks) {
+                    const map = {};
                     checks.forEach(row => { map[row.member_id] = row.tasks || []; });
                     this.employeeChecklists = map;
                 }
@@ -7783,14 +8131,16 @@ if (duration <= 0 || duration > 720) {
 
         Object.defineProperties(app, Object.getOwnPropertyDescriptors(extensions));
 
-        app.syncInitialConfig = async function () {
-            await orig.syncInitialConfig.call(this);
+        app.syncInitialConfig = async function (authId,master=false,setupId=null) {
+            this.members=[];this.directoryLoaded=false;this.roleAccess={};
+            await orig.syncInitialConfig.call(this,authId,master,setupId);
+            if(!this.directoryLoaded)return;
             try {
                 const [{ data: cData, error: cErr }, { data: mData, error: mErr }] = await Promise.all([
                     this.supabase
                         .from('system_config')
                         .select('key, value')
-                        .in('key', ['locked_months', 'trusted_office_ips', 'webhook_config', 'policy_version', 'employee_checklists', 'member_managers']),
+                        .in('key', ['locked_months', 'trusted_office_ips', 'webhook_config', 'policy_version', 'member_managers']),
                     this.supabase.from('members').select('id, manager_id')
                 ]);
                 if (cErr) throw cErr;
@@ -7802,9 +8152,6 @@ if (duration <= 0 || duration > 720) {
                         if (row.key === 'trusted_office_ips' && Array.isArray(row.value)) this.trustedOfficeIps = row.value;
                         if (row.key === 'webhook_config' && row.value) this.webhookConfig = { ...this.webhookConfig, ...row.value };
                         if (row.key === 'policy_version' && row.value) this.policyVersion = String(row.value);
-                        if (row.key === 'employee_checklists' && row.value && Object.keys(this.employeeChecklists).length === 0) {
-                            this.employeeChecklists = row.value;
-                        }
                         if (row.key === 'member_managers' && row.value && typeof row.value === 'object') {
                             savedMemberManagers = row.value;
                         }
@@ -7949,30 +8296,6 @@ if (duration <= 0 || duration > 720) {
             }
         };
 
-        app.handleBreakUnlock = async function () {
-            if (this.isImpersonating) return;
-            try {
-                const { data, error } = await this.supabase.rpc('verify_member_pin', {
-                    p_member_id: this.userSession.id,
-                    p_pin: this.breakPinInput
-                });
-                if (!error && typeof data === 'boolean') {
-                    if (data) {
-                        this.endBreak();
-                        this.breakPinInput = '';
-                        try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {}); } catch (e) { logDebug('Fullscreen exit skipped:', e); }
-                    } else {
-                        this.pinErrorShake = true;
-                        setTimeout(() => this.pinErrorShake = false, 500);
-                        this.showNote('Invalid PIN.', 'error');
-                        this.breakPinInput = '';
-                    }
-                    return;
-                }
-            } catch (e) { logDebug('verify_member_pin RPC fallback:', e); }
-            return orig.handleBreakUnlock.call(this);
-        };
-
         app.checkSecurityFlag = async function (netString, memberName) {
             await orig.checkSecurityFlag.call(this, netString, memberName);
             if (this.webhookConfig?.enabled && this.webhookConfig?.notifySecurity) {
@@ -7983,6 +8306,12 @@ if (duration <= 0 || duration > 720) {
         };
 
         app.addMember = function () {
+            const former=this.isEditing?this.members.find(m=>m.id===this.newMember.id):null;
+            const changed=!former||JSON.stringify(this.normalizeManagerIds(former))!==JSON.stringify(this.normalizeManagerIds(this.newMember));
+            if(changed&&rcManagerLoop(this.newMember,this.members)){
+                this.showNote('This manager assignment creates a reporting loop. Choose another manager.','error');
+                return;
+            }
             const targetEmpId = this.newMember?.empId;
             orig.addMember.call(this);
             if (targetEmpId) {
@@ -8044,21 +8373,10 @@ if (duration <= 0 || duration > 720) {
         return dt.toISOString().slice(0, 10);
     };
 
-    const readLocal = (key, fallback) => {
-        try {
-            const raw = localStorage.getItem('rc_hrv2_' + key);
-            return raw ? JSON.parse(raw) : fallback;
-        } catch {
-            return fallback;
-        }
-    };
-    const writeLocal = (key, val) => {
-        try {
-            localStorage.setItem('rc_hrv2_' + key, JSON.stringify(val));
-        } catch (e) {
-            logDebug('Local storage write skipped:', key, e);
-        }
-    };
+    // HR records stay in authorized in-memory views. Remove stale legacy caches.
+    try{
+        for(const key of Object.keys(localStorage))if(key.startsWith('rc_hrv2_')||key==='rc_production_logs')localStorage.removeItem(key);
+    }catch{}
 
     window.attendanceApp = () => {
         const app = prevFactory();
@@ -8107,10 +8425,10 @@ if (duration <= 0 || duration > 720) {
             },
 
             // 1. ESS Profile, Effective-Dated CTC Schedules & Job History
-            memberProfiles: readLocal('member_profiles', {}),
-            ctcSchedules: readLocal('ctc_schedules', []),
+            memberProfiles: {},
+            ctcSchedules: [],
             editingCtcScheduleId: '',
-            jobHistory: readLocal('job_history', []),
+            jobHistory: [],
             selectedProfileMemberId: '',
             profileForm: {
                 email: '', phone: '', address: '', employmentType: 'Full-Time', probationEnd: '',
@@ -8127,46 +8445,46 @@ if (duration <= 0 || duration > 720) {
             },
 
             // 2. Performance (OKRs & Reviews)
-            performanceGoals: readLocal('performance_goals', []),
-            performanceReviews: readLocal('performance_reviews', []),
+            performanceGoals: [],
+            performanceReviews: [],
             goalForm: { memberId: '', cycle: currentQuarter(), title: '', description: '', dueDate: '' },
             reviewForm: { memberId: '', cycle: currentQuarter(), selfRating: 4, selfFeedback: '' },
             managerReviewDrafts: {},
 
             // 3. Expenses
-            expenseClaims: readLocal('expense_claims', []),
+            expenseClaims: [],
             expenseForm: { date: '', category: 'Travel', amount: '', currency: 'INR', receiptUrl: '', description: '' },
 
             // 4. IT Assets
-            companyAssets: readLocal('company_assets', []),
+            companyAssets: [],
             assetForm: {
                 assetTag: '', assetType: 'Laptop', model: '', serialNumber: '',
                 assignedMemberId: '', assignedDate: '', condition: 'Good', status: 'assigned', notes: ''
             },
 
             // 5. Recruiting / ATS
-            jobOpenings: readLocal('job_openings', []),
-            candidates: readLocal('candidates', []),
+            jobOpenings: [],
+            candidates: [],
             jobForm: { title: '', dept: '', role: '', openings: 1, priority: 'Normal' },
             candidateForm: { jobId: '', fullName: '', email: '', phone: '', rating: 3, notes: '' },
 
             // 6. Training / LMS
-            trainingAssignments: readLocal('training_assignments', []),
+            trainingAssignments: [],
             trainingForm: { targetScope: 'all', memberId: '', dept: '', courseTitle: '', category: 'Compliance', courseUrl: '', dueDate: '' },
 
             // 7. Pulse Surveys
-            pulseSurveys: readLocal('pulse_surveys', []),
-            pulseResponses: readLocal('pulse_responses', []),
+            pulseSurveys: [],
+            pulseResponses: [],
             newSurveyQuestion: '',
             pulseVoteForm: { surveyId: '', score: 5, comment: '', isAnonymous: true },
 
             // 8. HR Helpdesk
-            hrTickets: readLocal('hr_tickets', []),
+            hrTickets: [],
             ticketForm: { category: 'Payroll', priority: 'Normal', subject: '', description: '', isAnonymous: false },
             ticketResolutionDrafts: {},
 
             // 9. Payslips (Manual Date-Range Data Feeder) & Shift Swaps
-            payslips: readLocal('payslips', []),
+            payslips: [],
             payslipMonth: String(app.initialToday || new Date().toISOString().slice(0, 10)).slice(0, 7),
             payslipFeeder: {
                 memberId: '',
@@ -8197,10 +8515,10 @@ if (duration <= 0 || duration > 720) {
                 expenseReimbursement: 0
             },
             activePayslipModal: null,
-            companyAddress: readLocal('company_address', 'RevCentric Solutions Pvt. Ltd. · Corporate Office'),
-            companyAddressDraft: readLocal('company_address', 'RevCentric Solutions Pvt. Ltd. · Corporate Office'),
+            companyAddress: 'RevCentric Solutions Pvt. Ltd. · Corporate Office',
+            companyAddressDraft: 'RevCentric Solutions Pvt. Ltd. · Corporate Office',
 
-            shiftSwaps: readLocal('shift_swaps', []),
+            shiftSwaps: [],
             swapForm: { targetId: '', swapDate: '', reason: '' },
 
             hasHRHubAdminAccess() {
@@ -8680,7 +8998,7 @@ if (duration <= 0 || duration > 720) {
                 else workingList.unshift(newEntry);
 
                 this.ctcSchedules = workingList;
-                writeLocal('ctc_schedules', this.ctcSchedules);
+
 
                 // Keep memberProfiles[targetId] synced with the currently active CTC schedule
                 const activeSlab = this.getActiveCtcSchedule(targetId, this.initialToday) || newEntry;
@@ -8707,7 +9025,7 @@ if (duration <= 0 || duration > 720) {
                     updatedAt: new Date().toISOString()
                 };
                 this.memberProfiles = { ...this.memberProfiles, [targetId]: syncedProf };
-                writeLocal('member_profiles', this.memberProfiles);
+
 
                 await this.persistTable('member_profiles', {
                     member_id: targetId,
@@ -8781,7 +9099,7 @@ if (duration <= 0 || duration > 720) {
                 const deleted = await this.persistTable('ctc_schedules', schedId, 'delete');
                 if (!deleted) return;
                 this.ctcSchedules = (this.ctcSchedules || []).filter(s => s.id !== schedId);
-                writeLocal('ctc_schedules', this.ctcSchedules);
+
                 if (this.editingCtcScheduleId === schedId) this.editingCtcScheduleId = '';
                 this.loadProfileForm(this.selectedProfileMemberId);
                 this.showNote('CTC schedule removed', 'success');
@@ -8862,7 +9180,7 @@ if (duration <= 0 || duration > 720) {
                 };
 
                 this.memberProfiles = { ...this.memberProfiles, [targetId]: clean };
-                writeLocal('member_profiles', this.memberProfiles);
+
 
                 if (isHR && this.feature('compensation',true) && (Number(this.profileForm.baseSalary || 0) > 0 || Number(this.profileForm.basicPay || 0) > 0 || this.editingCtcScheduleId)) {
                     const savedSched = await this.saveCtcScheduleEntry(targetId, this.profileForm, {
@@ -8888,13 +9206,13 @@ if (duration <= 0 || duration > 720) {
                         emergency_phone: clean.emergencyPhone, bank_name: clean.bankName,
                         bank_account_last4: clean.bankAccountLast4, bank_ifsc: clean.bankIfsc,
                         uan_number: clean.uanNumber, tax_id: clean.taxId,
-                        base_salary: prevProf.baseSalary || 0, currency: prevProf.currency || 'INR',
+                        ...(this.feature('compensation',true)?{base_salary:prevProf.baseSalary||0,currency:prevProf.currency||'INR'}:{}),
                         updated_at: clean.updatedAt
                     });
                 }
 
                 if(this.profileSaveFailed){
-                    this.memberProfiles={...this.memberProfiles,[targetId]:prevProf};writeLocal('member_profiles',this.memberProfiles);
+                    this.memberProfiles={...this.memberProfiles,[targetId]:prevProf};
                     this.showNote('Profile changes were not confirmed. Review your edits and retry.','error');return false;
                 }
                 this.editingOwn=false;
@@ -8915,19 +9233,19 @@ if (duration <= 0 || duration > 720) {
                     effectiveDate: this.jobHistoryForm.effectiveDate,
                     role: this.jobHistoryForm.role || m.role,
                     dept: this.jobHistoryForm.dept || m.dept,
-                    baseSalary: Number(this.jobHistoryForm.baseSalary || 0),
+                    baseSalary: this.feature('compensation',true)?Number(this.jobHistoryForm.baseSalary || 0):0,
                     notes: (this.jobHistoryForm.notes || '').trim(),
                     createdBy: this.getLeaveReviewerInfo().name,
                     createdAt: new Date().toISOString()
                 };
                 this.jobHistory = [rec, ...this.jobHistory];
-                writeLocal('job_history', this.jobHistory);
 
-                if (rec.baseSalary > 0) {
+
+                if (rec.baseSalary > 0 && this.feature('compensation',true)) {
                     const cur = this.memberProfiles[m.id] || {};
                     const updatedProf = { ...cur, baseSalary: rec.baseSalary, updatedAt: new Date().toISOString() };
                     this.memberProfiles = { ...this.memberProfiles, [m.id]: updatedProf };
-                    writeLocal('member_profiles', this.memberProfiles);
+
                     await this.persistTable('member_profiles', {
                         member_id: m.id,
                         email: updatedProf.email || '',
@@ -8989,7 +9307,7 @@ if (duration <= 0 || duration > 720) {
                     updatedAt: new Date().toISOString()
                 };
                 this.performanceGoals = [rec, ...this.performanceGoals];
-                writeLocal('performance_goals', this.performanceGoals);
+
 
                 const saved = await this.persistTable('performance_goals', {
                     id: rec.id, member_id: rec.memberId, member_name: rec.memberName,
@@ -9007,7 +9325,7 @@ if (duration <= 0 || duration > 720) {
                 this.performanceGoals = this.performanceGoals.map(g =>
                     g.id === goalId ? { ...g, progress: pct, status, updatedAt: new Date().toISOString() } : g
                 );
-                writeLocal('performance_goals', this.performanceGoals);
+
                 await this.updateTable('performance_goals', goalId, { progress: pct, status, updated_at: new Date().toISOString() });
             },
 
@@ -9035,7 +9353,7 @@ if (duration <= 0 || duration > 720) {
                     updatedAt: new Date().toISOString()
                 };
                 this.performanceReviews = [rec, ...this.performanceReviews];
-                writeLocal('performance_reviews', this.performanceReviews);
+
 
                 const saved = await this.persistTable('performance_reviews', {
                     id: rec.id, member_id: rec.memberId, member_name: rec.memberName, dept: rec.dept,
@@ -9062,7 +9380,7 @@ if (duration <= 0 || duration > 720) {
                     status: 'completed',
                     updatedAt: now
                 } : r);
-                writeLocal('performance_reviews', this.performanceReviews);
+
 
                 const saved = await this.updateTable('performance_reviews', reviewId, {
                     manager_rating: Number(draft.rating), manager_feedback: draft.feedback.trim(),
@@ -9101,7 +9419,7 @@ if (duration <= 0 || duration > 720) {
                     createdAt: new Date().toISOString()
                 };
                 this.expenseClaims = [rec, ...this.expenseClaims];
-                writeLocal('expense_claims', this.expenseClaims);
+
 
                 const saved = await this.persistTable('expense_claims', {
                     id: rec.id, member_id: rec.memberId, emp_id: rec.empId, member_name: rec.memberName,
@@ -9116,7 +9434,7 @@ if (duration <= 0 || duration > 720) {
 
             get pendingExpenseClaims() {
                 if (!this.hasHRHubAdminAccess() && !this.hasWriteAccess('record') && !this.hasWriteAccess('members')) return [];
-                return this.expenseClaims.filter(e => e.status === 'pending' && this.canReviewMemberRequest(this.resolveMember(e.memberId)));
+                return this.expenseClaims.filter(e => e.status === 'pending' && rcEligible(this,'expense_claims',e));
             },
 
             get visibleExpenseClaims() {
@@ -9137,7 +9455,7 @@ if (duration <= 0 || duration > 720) {
                 claim.reviewedByName = reviewer;
                 claim.reviewedAt = now;
                 this.expenseClaims = [...this.expenseClaims];
-                writeLocal('expense_claims', this.expenseClaims);
+
 
                 const saved = await this.updateTable('expense_claims', id, { status: newStatus, reviewed_by_name: reviewer, reviewed_at: now });
                 if(saved)await this.recordAuditLog(`EXPENSE_${newStatus.toUpperCase()}`, { id: claim.memberId, name: claim.memberName }, 'expense_claims', 'pending', `${newStatus} (${claim.currency} ${claim.amount})`, claim.expenseDate);
@@ -9167,7 +9485,7 @@ if (duration <= 0 || duration > 720) {
                     updatedAt: new Date().toISOString()
                 };
                 this.companyAssets = [rec, ...this.companyAssets];
-                writeLocal('company_assets', this.companyAssets);
+
 
                 const saved = await this.persistTable('company_assets', {
                     id: rec.id, asset_tag: rec.assetTag, asset_type: rec.assetType, model: rec.model,
@@ -9194,7 +9512,7 @@ if (duration <= 0 || duration > 720) {
                 a.status = 'available';
                 a.updatedAt = new Date().toISOString();
                 this.companyAssets = [...this.companyAssets];
-                writeLocal('company_assets', this.companyAssets);
+
 
                 const saved = await this.updateTable('company_assets', assetId, {
                     assigned_member_id: null, assigned_member_name: null,
@@ -9233,7 +9551,7 @@ if (duration <= 0 || duration > 720) {
                     createdAt: new Date().toISOString()
                 };
                 this.jobOpenings = [rec, ...this.jobOpenings];
-                writeLocal('job_openings', this.jobOpenings);
+
                 const saved = await this.persistTable('job_openings', {
                     id: rec.id, title: rec.title, dept: rec.dept, role: rec.role,
                     openings: rec.openings, priority: rec.priority, status: 'open', created_at: rec.createdAt
@@ -9263,7 +9581,7 @@ if (duration <= 0 || duration > 720) {
                     createdAt: new Date().toISOString()
                 };
                 this.candidates = [rec, ...this.candidates];
-                writeLocal('candidates', this.candidates);
+
                 const saved = await this.persistTable('candidates', {
                     id: rec.id, job_id: rec.jobId, job_title: rec.jobTitle, dept: rec.dept, role: rec.role,
                     full_name: rec.fullName, email: rec.email, phone: rec.phone,
@@ -9276,7 +9594,7 @@ if (duration <= 0 || duration > 720) {
             async updateCandidateStage(candId, stage) {
                 if (!this.hasHRWriteAccess('members')) return;
                 this.candidates = this.candidates.map(c => c.id === candId ? { ...c, stage } : c);
-                writeLocal('candidates', this.candidates);
+
                 const saved = await this.updateTable('candidates', candId, { stage });
                 if (saved) this.showNote(`Candidate moved to ${stage}`, 'success');
             },
@@ -9303,12 +9621,12 @@ if (duration <= 0 || duration > 720) {
                     ...this.memberProfiles,
                     [suggestedId]: { ...(this.memberProfiles[suggestedId] || {}), email: cand.email || '', phone: cand.phone || '' }
                 };
-                writeLocal('member_profiles', this.memberProfiles);
+
 
                 cand.stage = 'hired';
                 cand.convertedEmpId = suggestedId;
                 this.candidates = [...this.candidates];
-                writeLocal('candidates', this.candidates);
+
                 this.updateTable('candidates', cand.id, { stage: 'hired', converted_emp_id: suggestedId });
 
                 this.view = 'members';
@@ -9346,7 +9664,7 @@ if (duration <= 0 || duration > 720) {
                 }));
 
                 this.trainingAssignments = [...newItems, ...this.trainingAssignments];
-                writeLocal('training_assignments', this.trainingAssignments);
+
 
                 let allSaved = true;
                 for (const t of newItems) {
@@ -9367,7 +9685,7 @@ if (duration <= 0 || duration > 720) {
                 this.trainingAssignments = this.trainingAssignments.map(t =>
                     t.id === id ? { ...t, status, completedAt } : t
                 );
-                writeLocal('training_assignments', this.trainingAssignments);
+
                 const saved = await this.updateTable('training_assignments', id, { status, completed_at: completedAt });
                 if (saved) this.showNote(`Training marked ${status.replace('_', ' ')}`, 'success');
             },
@@ -9392,7 +9710,7 @@ if (duration <= 0 || duration > 720) {
                     createdAt: new Date().toISOString()
                 };
                 this.pulseSurveys = [rec, ...this.pulseSurveys];
-                writeLocal('pulse_surveys', this.pulseSurveys);
+
                 const saved = await this.persistTable('pulse_surveys', {
                     id: rec.id, question: rec.question, active: true, created_by: rec.createdBy, created_at: rec.createdAt
                 }, 'insert');
@@ -9415,7 +9733,7 @@ if (duration <= 0 || duration > 720) {
                     createdAt: new Date().toISOString()
                 };
                 this.pulseResponses = [rec, ...this.pulseResponses];
-                writeLocal('pulse_responses', this.pulseResponses);
+
                 const saved = await this.persistTable('pulse_responses', {
                     id: rec.id, survey_id: rec.surveyId, member_id: rec.memberId,
                     score: rec.score, comment: rec.comment, is_anonymous: rec.isAnonymous, created_at: rec.createdAt
@@ -9457,7 +9775,7 @@ if (duration <= 0 || duration > 720) {
                     updatedAt: now
                 };
                 this.hrTickets = [rec, ...this.hrTickets];
-                writeLocal('hr_tickets', this.hrTickets);
+
                 const saved = await this.persistTable('hr_tickets', {
                     id: rec.id, member_id: rec.memberId, member_name: rec.memberName, dept: rec.dept,
                     category: rec.category, priority: rec.priority, subject: rec.subject,
@@ -9482,7 +9800,7 @@ if (duration <= 0 || duration > 720) {
                     resolvedBy: status === 'resolved' ? actor : t.resolvedBy,
                     updatedAt: now
                 } : t);
-                writeLocal('hr_tickets', this.hrTickets);
+
                 const saved = await this.updateTable('hr_tickets', ticketId, {
                     status, resolution_note: note || undefined, resolved_by: status === 'resolved' ? actor : undefined, updated_at: now
                 });
@@ -9829,7 +10147,19 @@ if (duration <= 0 || duration > 720) {
                     ...metrics
                 };
             },
-            payReview:null,payBusy:false,payWindowPending:false,
+            payReview:null,payBusy:false,payWindowPending:false,hrReading:false,payInputs:false,
+            async preparePayInputs(){
+                if(this.payInputs||!this.payrollAllowed||this.payWindowPending)return;
+                const stamp=rcReadKey(this);
+                this.payWindowPending=true;
+                try{
+                    if(this._syncInFlight)await this._syncInFlight;
+                    if(stamp!==rcReadKey(this)||!rcScope(this).payroll)return;
+                    this.payInputs=true;
+                    await this.syncUserData(true);
+                    if(stamp===rcReadKey(this)&&this.payInputs)this.initPayslipFeeder(this.payRoster.find(m=>m.id===this.payslipFeeder.memberId)?.id||this.payRoster[0]?.id);
+                }finally{this.payWindowPending=false}
+            },
             async selectPayWindow(){
                 if(!this.payrollAllowed||this.payWindowPending)return;
                 const f=this.payslipFeeder,start=f.startDate;
@@ -9862,7 +10192,7 @@ if (duration <= 0 || duration > 720) {
                 if(!this.payrollAllowed)return 'Payroll access required.';
                 if(!a||!b||b<a||!isFinite(Date.parse(a))||!isFinite(Date.parse(b)))return 'Choose a valid date range.';
                 if(this.isRangeLocked(a,b))return 'This period includes a locked month.';
-                if(this.payWindowPending||this.fullSync)return 'Waiting for payroll data to refresh.';
+                if(!this.payInputs||this.payWindowPending||this.fullSync)return 'Waiting for payroll data to refresh.';
                 if(this.payHistoryReadError)return 'Refresh payroll history before reviewing.';
                 if(this.payReadError||this.refreshFailed&&!this.coreReadOK)return 'Refresh payroll and attendance before reviewing.';
                 if(this.scopeStartStr&&a<this.scopeStartStr)return 'Load attendance for this period before reviewing.';
@@ -9937,7 +10267,7 @@ if (duration <= 0 || duration > 720) {
                         if(!slip){failed.push(row);continue}
                         done.push(slip);
                         this.payslips=[slip,...this.payslips.filter(p=>p.id!==slip.id)];
-                        writeLocal('payslips',this.payslips);
+
                     }
                     this.payReview=failed.length?{...rev,rows:failed,failed:true}:null;
                     if(done.length){
@@ -10035,7 +10365,7 @@ if (duration <= 0 || duration > 720) {
                     if(this.sessionScope!==owner)return;
                     if(!ok){this.swapFailure=true;return this.showNote('Shift swap unconfirmed. Your details are ready to retry.','error')}
                     this.shiftSwaps=[found||rec,...this.shiftSwaps.filter(r=>r.id!==rec.id)];
-                    writeLocal('shift_swaps',this.shiftSwaps);
+
                     this.swapForm={targetId:'',swapDate:'',reason:''};this.swapDraft=null;this.swapFailure=false;
                     if(!found&&this.webhookConfig?.enabled&&this.webhookConfig?.notifyLeaves)this.sendWebhookAlert('Shift Swap Request',rec.requesterName+' requested to swap shifts with '+rec.targetName+' on '+rec.swapDate+'. Reason: '+rec.reason);
                     this.showNote('Shift swap request confirmed','success');
@@ -10135,22 +10465,34 @@ if (duration <= 0 || duration > 720) {
             },
             applyRuleRow(row){
                 if(row?.key==='punch_exempt_periods'&&Array.isArray(row.value))this.exemptPeriods=row.value;
-                if(row?.key==='role_access'&&row.value&&typeof row.value==='object'&&!Array.isArray(row.value))this.roleAccess=row.value;
+                if(row?.key==='role_access'){
+                    const v=row.value;
+                    if(v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length&&Object.values(v).every(a=>Array.isArray(a)&&a.every(k=>typeof k==='string'))){
+                        this.roleAccess=v;this.ruleReadError=false;
+                    }else if(!this.isAdminAuthenticated)this.ruleReadError=true;
+                }
             },
             async refreshAccessRules(batch=rcReadBatch(this)){
                 const owner=this.sessionScope;
                 try{
                     const {data,error}=await batch.read('rules',()=>this.supabase.from('system_config').select('key,value').in('key',['role_access','punch_exempt_periods']));
-                    if(error||!Array.isArray(data))throw new Error('Access rules unavailable');
-                    if(owner!==this.sessionScope)return;
+                    const rules=data?.find?.(row=>row.key==='role_access')?.value;
+                    if(error||!Array.isArray(data)||(!this.isAdminAuthenticated&&(!rules||typeof rules!=='object'||Array.isArray(rules)||
+                        !Object.keys(rules).length||!Object.values(rules).every(list=>Array.isArray(list)&&list.every(k=>typeof k==='string'))))){
+                        batch.flag('rules',error||{});throw new Error('Access rules unavailable');
+                    }
+                    if(owner!==this.sessionScope||!batch.active())return;
+                    if(!this.isAdminAuthenticated&&!Object.keys(rules).some(k=>rcClean(k)===rcClean(this.activeAuthSession?.role))){
+                        batch.flag('rules',{code:'42501'});throw Error('Unknown access role');
+                    }
                     for(const row of data)if(!this.securitySaving&&!this.punchSaving)this.applyRuleRow(row);
                     this.ruleReadError=false;
-                }catch{if(batch.active())this.ruleReadError=true}
+                }catch{if(owner===this.sessionScope){this.ruleReadError=true;rcClearPrivate(this)}}
             },
 
             get pendingShiftSwaps() {
                 if (!this.hasHRHubAdminAccess() && !this.hasWriteAccess('record') && !this.hasWriteAccess('members')) return [];
-                return this.shiftSwaps.filter(s => s.status === 'pending' && this.canReviewMemberRequest(this.resolveMember(s.requesterId)));
+                return this.shiftSwaps.filter(s => s.status === 'pending' && rcEligible(this,'shift_swaps',s));
             },
 
             get pendingIncomingShiftSwaps() {
@@ -10168,7 +10510,7 @@ if (duration <= 0 || duration > 720) {
                 swap.reviewedByName = reviewer;
                 swap.reviewedAt = now;
                 this.shiftSwaps = [...this.shiftSwaps];
-                writeLocal('shift_swaps', this.shiftSwaps);
+
 
                 const saved = await this.updateTable('shift_swaps', id, { status: newStatus, reviewed_by_name: reviewer, reviewed_at: now });
                 if(saved)await this.recordAuditLog(`SHIFT_SWAP_${newStatus.toUpperCase()}`, { id: swap.requesterId, name: swap.requesterName }, 'shift_swaps', swap.requesterShift, `Swapped with ${swap.targetName}`, swap.swapDate);
@@ -10179,7 +10521,7 @@ if (duration <= 0 || duration > 720) {
                 if (!this.hasWriteAccess('master')) return this.showNote('Read-only access for Master Config', 'error');
                 const val = String(this.companyAddressDraft || '').trim();
                 this.companyAddress = val;
-                writeLocal('company_address', val);
+
                 this.upsertConfigCloud('company_address', val);
                 this.showNote('Company address updated for payslips', 'success');
             },
@@ -10443,126 +10785,48 @@ ${markup}
             // ================= CLOUD SYNC FOR HR SUITE V2 =================
             async syncHRSuiteV2(batch=rcReadBatch(this)) {
                 const owner=this.sessionScope,run=++this.hrEpoch;
-                const isPrivileged = this.hasHRHubAdminAccess() || this.hasWriteAccess('members') || this.hasWriteAccess('summary');
-                const myId = this.userSession?.id || '';
-
-                const pull = async (table, orderCol = null, scopeMode = null) => {
-                    if (!isPrivileged) {
-                        if (scopeMode === 'skip') return [];
-                        if (scopeMode && !myId) return [];
-                    }
-                    const {data}=await batch.read(table,()=>{
-                        let q = this.supabase.from(table).select('*');
-                        if (!isPrivileged && scopeMode && myId) {
-                            if (scopeMode === 'swap') {
-                                q = q.or(`requester_id.eq.${myId},target_id.eq.${myId}`);
-                            } else {
-                                q = q.eq(scopeMode, myId);
-                            }
-                        }
-                        if (orderCol) q = q.order(orderCol, { ascending: false }).limit(200);
-                        return q;
-                    });
-                    return data;
-                };
-
-                const pullConfigFallback = async () => {
-                    try {
-                        const { data, error } = await this.supabase
-                            .from('system_config')
-                            .select('key, value')
-                            .eq('key', 'company_address');
-                        if (error || !data) return {};
-                        const map = {};
-                        data.forEach(row => { map[row.key] = row.value; });
-                        if (typeof map.company_address === 'string') {
-                            this.companyAddress = map.company_address;
-                            this.companyAddressDraft = map.company_address;
-                            writeLocal('company_address', map.company_address);
-                        }
-                        return map;
-                    } catch (e) {
-                        logDebug('Company address pull skipped:', e);
-                        return {};
-                    }
-                };
-
-                const [cfgMap, profs, ctcScheds, hist, goals, revs, exps, assets, jobs, cands, trns, survs, resps, tix, slips, swaps] = await Promise.all([
-                    pullConfigFallback(),
-                    pull('member_profiles', null, 'member_id'),
-                    pull('ctc_schedules', 'effective_from', 'member_id'),
-                    pull('job_history', 'effective_date', 'member_id'),
-                    pull('performance_goals', 'updated_at', 'member_id'),
-                    pull('performance_reviews', 'updated_at', 'member_id'),
-                    pull('expense_claims', 'created_at', 'member_id'),
-                    pull('company_assets', 'updated_at', 'assigned_member_id'),
-                    pull('job_openings', 'created_at', 'skip'),
-                    pull('candidates', 'created_at', 'skip'),
-                    pull('training_assignments', 'created_at', 'member_id'),
-                    pull('pulse_surveys', 'created_at'),
-                    pull('pulse_responses', 'created_at'),
-                    pull('hr_tickets', 'created_at', 'member_id'),
-                    pull('payslips', 'generated_at', 'member_id'),
-                    pull('shift_swaps', 'created_at', 'swap')
-                ]);
-
+                const myId=this.userSession?.id||'';
+                this.hrReading=true;
+                try{
+                const [,profs,ctcScheds,hist,goals,revs,exps,assets,jobs,cands,trns,survs,resps,tix,slips,swaps]=await rcHRData(this,batch);
+                if(!batch.active())return;
                 if(this.sessionScope!==owner||this.hrEpoch!==run)return;
                 this.profileRead=profs===null?'failed':profs.some(p=>p.member_id===myId)?'ready':'missing';
                 this.payReadError=[profs,ctcScheds,slips,exps].some(x=>x===null);
                 this.hrReadError=this.payReadError||[hist,goals,revs,assets,jobs,cands,trns,survs,resps,tix,swaps].some(x=>x===null);
-                if(myId&&this.profileRead==='missing'&&!cfgMap.hrv2_member_profiles?.[myId]){
-                    const next={...this.memberProfiles};delete next[myId];this.memberProfiles=next;writeLocal('member_profiles',next);
-                }
-                const applyList = (table, prop, dbRows, mapper, scopeFilter = null) => {
-                    if (Array.isArray(dbRows) && dbRows.length > 0) {
-                        this[prop] = dbRows.map(mapper);
-                        writeLocal(table, this[prop]);
-                    } else if (Array.isArray(cfgMap[`hrv2_${table}`])) {
-                        const raw = cfgMap[`hrv2_${table}`];
-                        this[prop] = (!isPrivileged && scopeFilter) ? raw.filter(scopeFilter) : raw;
-                        writeLocal(table, this[prop]);
-                    } else if (Array.isArray(dbRows)) {
-                        this[prop] = [];
-                    }
+                const applyList = (table, prop, dbRows, mapper) => {
+                    if(Array.isArray(dbRows))this[prop]=dbRows.map(mapper);
                 };
-
-                const cfgProfs = (cfgMap.hrv2_member_profiles && typeof cfgMap.hrv2_member_profiles === 'object') ? cfgMap.hrv2_member_profiles : {};
-                if (Array.isArray(profs) && profs.length > 0) {
-                    const map = isPrivileged ? { ...this.memberProfiles } : {};
+                if (Array.isArray(profs)) {
+                    const map = {};
                     profs.forEach(p => {
-                        const fb = cfgProfs[p.member_id] || {};
                         map[p.member_id] = {
                             email: p.email || '', phone: p.phone || '', address: p.address || '',
                             employmentType: p.employment_type || 'Full-Time', probationEnd: p.probation_end || '',
                             emergencyName: p.emergency_name || '', emergencyRelation: p.emergency_relation || '',
                             emergencyPhone: p.emergency_phone || '', bankName: p.bank_name || '',
                             bankAccountLast4: p.bank_account_last4 || '',
-                            bankIfsc: p.bank_ifsc ?? fb.bankIfsc ?? '',
-                            uanNumber: p.uan_number ?? fb.uanNumber ?? '',
+                            bankIfsc: p.bank_ifsc ?? '',
+                            uanNumber: p.uan_number ?? '',
                             taxId: p.tax_id || '',
                             baseSalary: Number(p.base_salary || 0), currency: p.currency || 'INR',
-                            basicPay: Number(p.basic_pay ?? fb.basicPay ?? 0),
-                            hraPay: Number(p.hra_pay ?? fb.hraPay ?? 0),
-                            specialAllowance: Number(p.special_allowance ?? fb.specialAllowance ?? 0),
-                            otherAllowance: Number(p.other_allowance ?? fb.otherAllowance ?? 0),
-                            employerContribution: Number(p.employer_contribution ?? fb.employerContribution ?? 0),
-                            pfDeduction: Number(p.pf_deduction ?? fb.pfDeduction ?? 0),
-                            esiDeduction: Number(p.esi_deduction ?? fb.esiDeduction ?? 0),
-                            ptDeduction: Number(p.pt_deduction ?? fb.ptDeduction ?? 0),
-                            tdsDeduction: Number(p.tds_deduction ?? fb.tdsDeduction ?? 0),
-                            otherDeduction: Number(p.other_deduction ?? fb.otherDeduction ?? 0),
-                            pfEnabled: p.pf_enabled !== undefined ? !!p.pf_enabled : (fb.pfEnabled !== false),
-                            esiEnabled: p.esi_enabled !== undefined ? !!p.esi_enabled : (fb.esiEnabled !== false),
-                            ptEnabled: p.pt_enabled !== undefined ? !!p.pt_enabled : (fb.ptEnabled !== false)
+                            basicPay: Number(p.basic_pay ?? 0),
+                            hraPay: Number(p.hra_pay ?? 0),
+                            specialAllowance: Number(p.special_allowance ?? 0),
+                            otherAllowance: Number(p.other_allowance ?? 0),
+                            employerContribution: Number(p.employer_contribution ?? 0),
+                            pfDeduction: Number(p.pf_deduction ?? 0),
+                            esiDeduction: Number(p.esi_deduction ?? 0),
+                            ptDeduction: Number(p.pt_deduction ?? 0),
+                            tdsDeduction: Number(p.tds_deduction ?? 0),
+                            otherDeduction: Number(p.other_deduction ?? 0),
+                            pfEnabled: p.pf_enabled !== undefined ? !!p.pf_enabled : true,
+                            esiEnabled: p.esi_enabled !== undefined ? !!p.esi_enabled : true,
+                            ptEnabled: p.pt_enabled !== undefined ? !!p.pt_enabled : true
                         };
                     });
                     this.memberProfiles = map;
-                    writeLocal('member_profiles', map);
-                } else if (cfgMap.hrv2_member_profiles && typeof cfgMap.hrv2_member_profiles === 'object') {
-                    const src = cfgMap.hrv2_member_profiles;
-                    const scoped = isPrivileged ? src : (myId && src[myId] ? { [myId]: src[myId] } : {});
-                    this.memberProfiles = scoped;
-                    writeLocal('member_profiles', scoped);
+
                 }
 
                 applyList('ctc_schedules', 'ctcSchedules', ctcScheds, s => ({
@@ -10577,57 +10841,52 @@ ${markup}
                     ptDeduction: Number(s.pt_deduction || 0), tdsDeduction: Number(s.tds_deduction || 0),
                     otherDeduction: Number(s.other_deduction || 0),
                     pfEnabled: true, esiEnabled: true, ptEnabled: true
-                }), s => s.memberId === myId);
+                }));
 
                 applyList('job_history', 'jobHistory', hist, h => ({
                     id: h.id, memberId: h.member_id, memberName: h.member_name, changeType: h.change_type,
                     effectiveDate: h.effective_date, role: h.role, dept: h.dept, baseSalary: Number(h.base_salary || 0),
                     notes: h.notes || '', createdBy: h.created_by || ''
-                }), h => h.memberId === myId);
+                }));
 
                 applyList('performance_goals', 'performanceGoals', goals, g => ({
                     id: g.id, memberId: g.member_id, memberName: g.member_name, cycle: g.cycle,
                     title: g.title, description: g.description || '', progress: Number(g.progress || 0),
                     status: g.status, dueDate: g.due_date || ''
-                }), g => g.memberId === myId);
+                }));
 
                 applyList('performance_reviews', 'performanceReviews', revs, r => ({
                     id: r.id, memberId: r.member_id, memberName: r.member_name, dept: r.dept, cycle: r.cycle,
                     selfRating: Number(r.self_rating || 0), selfFeedback: r.self_feedback || '',
                     managerRating: Number(r.manager_rating || 0), managerFeedback: r.manager_feedback || '',
                     reviewerName: r.reviewer_name || '', status: r.status
-                }), r => r.memberId === myId);
+                }));
 
-                applyList('expense_claims', 'expenseClaims', exps, e => ({
-                    id: e.id, memberId: e.member_id, empId: e.emp_id, memberName: e.member_name, dept: e.dept,
-                    expenseDate: e.expense_date, category: e.category, amount: Number(e.amount || 0),
-                    currency: e.currency || 'INR', receiptUrl: e.receipt_url || '', description: e.description || '',
-                    status: e.status, reviewedByName: e.reviewed_by_name || '', reviewedAt: e.reviewed_at
-                }), e => e.memberId === myId);
+                applyList('expense_claims','expenseClaims',exps,r=>rcApprovalRow(this,'expense_claims',r));
 
                 applyList('company_assets', 'companyAssets', assets, a => ({
                     id: a.id, assetTag: a.asset_tag, assetType: a.asset_type, model: a.model,
                     serialNumber: a.serial_number || '', assignedMemberId: a.assigned_member_id || '',
                     assignedMemberName: a.assigned_member_name || '', assignedDate: a.assigned_date || '',
                     returnDate: a.return_date || '', condition: a.condition || 'Good', status: a.status, notes: a.notes || ''
-                }), a => a.assignedMemberId === myId);
+                }));
 
                 applyList('job_openings', 'jobOpenings', jobs, j => ({
                     id: j.id, title: j.title, dept: j.dept, role: j.role,
                     openings: Number(j.openings || 1), priority: j.priority || 'Normal', status: j.status
-                }), () => false);
+                }));
 
                 applyList('candidates', 'candidates', cands, c => ({
                     id: c.id, jobId: c.job_id, jobTitle: c.job_title, dept: c.dept, role: c.role,
                     fullName: c.full_name, email: c.email || '', phone: c.phone || '',
                     stage: c.stage, rating: Number(c.rating || 0), notes: c.notes || '', convertedEmpId: c.converted_emp_id || ''
-                }), () => false);
+                }));
 
                 applyList('training_assignments', 'trainingAssignments', trns, t => ({
                     id: t.id, memberId: t.member_id, memberName: t.member_name, courseTitle: t.course_title,
                     category: t.category, courseUrl: t.course_url || '', dueDate: t.due_date || '',
                     status: t.status, score: t.score, completedAt: t.completed_at
-                }), t => t.memberId === myId);
+                }));
 
                 applyList('pulse_surveys', 'pulseSurveys', survs, s => ({
                     id: s.id, question: s.question, active: s.active, createdBy: s.created_by, createdAt: s.created_at
@@ -10643,35 +10902,30 @@ ${markup}
                     category: t.category, priority: t.priority, subject: t.subject, description: t.description || '',
                     isAnonymous: !!t.is_anonymous, status: t.status, resolutionNote: t.resolution_note || '',
                     resolvedBy: t.resolved_by || '', createdAt: t.created_at
-                }), t => t.memberId === myId);
+                }));
 
-                const cfgSlipById = {};
-                if (Array.isArray(cfgMap.hrv2_payslips)) {
-                    cfgMap.hrv2_payslips.forEach(s => { cfgSlipById[s.id] = s; });
-                }
                 applyList('payslips', 'payslips', slips, p => {
-                    const fb = cfgSlipById[p.id] || {};
                     const base = Number(p.base_salary || 0);
-                    const basic = Number(p.basic_pay ?? fb.basicPay ?? 0);
-                    const hra = Number(p.hra_pay ?? fb.hraPay ?? 0);
-                    const special = Number(p.special_allowance ?? fb.specialAllowance ?? 0);
-                    const otherAllow = Number(p.other_allowance ?? fb.otherAllowance ?? 0);
-                    const employerContrib = Number(p.employer_contribution ?? fb.employerContribution ?? 0);
-                    const pf = Number(p.pf_deduction ?? fb.pfDeduction ?? 0);
-                    const esi = Number(p.esi_deduction ?? fb.esiDeduction ?? 0);
-                    const pt = Number(p.pt_deduction ?? fb.ptDeduction ?? 0);
-                    const tds = Number(p.tds_deduction ?? fb.tdsDeduction ?? 0);
-                    const otherDed = Number(p.other_deduction ?? fb.otherDeduction ?? 0);
+                    const basic = Number(p.basic_pay ?? 0);
+                    const hra = Number(p.hra_pay ?? 0);
+                    const special = Number(p.special_allowance ?? 0);
+                    const otherAllow = Number(p.other_allowance ?? 0);
+                    const employerContrib = Number(p.employer_contribution ?? 0);
+                    const pf = Number(p.pf_deduction ?? 0);
+                    const esi = Number(p.esi_deduction ?? 0);
+                    const pt = Number(p.pt_deduction ?? 0);
+                    const tds = Number(p.tds_deduction ?? 0);
+                    const otherDed = Number(p.other_deduction ?? 0);
                     const totalTax = Number(p.tax_deduction || (pf + esi + pt + tds + otherDed));
-                    const monthlyCtc = Number(p.monthly_ctc ?? fb.monthlyCtc ?? (Math.max(base, basic + hra + special + otherAllow) + employerContrib));
-                    const annualCtc = Number(p.annual_ctc ?? fb.annualCtc ?? (monthlyCtc * 12));
+                    const monthlyCtc = Number(p.monthly_ctc ?? (Math.max(base, basic + hra + special + otherAllow) + employerContrib));
+                    const annualCtc = Number(p.annual_ctc ?? (monthlyCtc * 12));
                     return {
                         id: p.id, month: p.month,
-                        startDate: p.start_date || fb.startDate || `${p.month}-01`,
-                        endDate: p.end_date || fb.endDate || `${p.month}-28`,
-                        ctcEffectiveFrom: p.ctc_effective_from || fb.ctcEffectiveFrom || p.start_date || `${p.month}-01`,
-                        ctcEffectiveTo: p.ctc_effective_to || fb.ctcEffectiveTo || '',
-                        matchedSlabSummary: p.matched_slab_summary || fb.matchedSlabSummary || '',
+                        startDate: p.start_date || `${p.month}-01`,
+                        endDate: p.end_date || `${p.month}-28`,
+                        ctcEffectiveFrom: p.ctc_effective_from || p.start_date || `${p.month}-01`,
+                        ctcEffectiveTo: p.ctc_effective_to || '',
+                        matchedSlabSummary: p.matched_slab_summary || '',
                         memberId: p.member_id, empId: p.emp_id, memberName: p.member_name,
                         dept: p.dept, role: p.role, baseSalary: base,
                         basicPay: basic, hraPay: hra, specialAllowance: special, otherAllowance: otherAllow,
@@ -10684,18 +10938,17 @@ ${markup}
                         taxDeduction: totalTax,
                         netPay: Number(p.net_pay || 0), currency: p.currency || 'INR', status: p.status
                     };
-                }, p => p.memberId === myId);
+                });
 
-                applyList('shift_swaps', 'shiftSwaps', swaps, s => ({
-                    id: s.id, requesterId: s.requester_id, requesterName: s.requester_name,
-                    targetId: s.target_id, targetName: s.target_name, dept: s.dept, swapDate: s.swap_date,
-                    requesterShift: s.requester_shift, targetShift: s.target_shift, reason: s.reason || '',
-                    status: s.status, reviewedByName: s.reviewed_by_name || ''
-                }), s => s.requesterId === myId || s.targetId === myId);
+                applyList('shift_swaps','shiftSwaps',swaps,r=>rcApprovalRow(this,'shift_swaps',r));
+
 
                 if(!this.editingOwn)this.loadProfileForm(this.userSession?.id);
                 if(this.view!=='hrsuite'||this.hrTab!=='payslips')this.initPayslipFeeder(this.userSession?.id);
                 if (!this.hasHRHubAdminAccess() && !this.hasWriteAccess('members') && this.hrTab === 'profile') this.hrTab = 'myprofile';
+                }finally{
+                    if(this.hrEpoch===run){this.hrReading=false;this.drainApprovals()}
+                }
             }
         };
 
@@ -10711,9 +10964,10 @@ ${markup}
                 return this.syncUserData(silent);
             }
             const epoch=++this._syncEpoch, batch=rcReadBatch(this);
-            const account=this.isAdminAuthenticated?'admin':'user-'+(this.activeAuthSession?.id||'');
+            const account=this.sessionScope;
             if(this._readAccount && this._readAccount!==account){
                 // A new login on a shared device cannot reuse the previous user's data.
+                rcClearPrivate(this);
                 this.lastSync=0;this.lastSyncAttempt=0;this.syncIssues=[];
                 this.attendanceData={};this.punchLogs={};this.ytdStats={};
                 this.leaveRequests=[];this.employeeDocuments=[];this.employeeChecklists={};
@@ -10736,7 +10990,7 @@ ${markup}
                     this.coreReadOK=false;
                 }finally{
                     if(this._syncEpoch===epoch){
-                        this._syncInFlight=null;this.fullSync=false;
+                        this._syncInFlight=null;this.fullSync=false;this.drainApprovals();
                         if(batch.active()){
                             this.syncIssues=batch.problems();
                             this.refreshFailed=!this.coreReadOK||this.hrReadError||this.extendedFailed||this.syncIssues.length>0;
@@ -10919,6 +11173,15 @@ window.RevCelebrations=(()=>{
       draw();
     }
     let pull=0;
+    async function accept(value){
+      if(busy||!value)return;
+      try{
+        const remote=checkIndex(value);
+        if(loaded&&!failed&&remote.revision&&remote.revision===data.revision)return;
+        ++pull;data=remote;loaded=true;failed='';
+        await apply();
+      }catch{failed='The new schedule could not be displayed. Refresh the schedule.';draw()}
+    }
     async function refresh(){
       if(busy)return;
       const token=++pull;
@@ -11121,7 +11384,7 @@ window.RevCelebrations=(()=>{
       }
       return {host,render};
     }
-    return {attach,refresh,apply,draw,disposeEditor(){if(currentPanel){currentPanel.host.replaceChildren();currentPanel=null}}};
+    return {attach,refresh,apply,draw,accept,disposeEditor(){if(currentPanel){currentPanel.host.replaceChildren();currentPanel=null}}};
   }
   return {create,uid,next,current,issue,overlaps};
 })();
@@ -11135,6 +11398,8 @@ window.revAttendance = function () {
   if (!Number.isFinite(model._syncEpoch)) model._syncEpoch = 0;
   if (model._syncInFlight == null) model._syncInFlight = null;
   model.requestLabel=rcRequestLabel;
+  model.onThemeChange=null;
+  rcLiveApprovals(model);
   setupFeatureGuards(model);
   return model;
 };
@@ -11207,30 +11472,36 @@ window.revWorkspace = function () {
     openCelebrations(node){if(this.feature('celebrations'))celebrations?.attach(node)},
     init() {
       celebrations=rcCelebrationService(this);
-      this.$watch('pendingLeaveRequests.map(r=>r.id)',(ids,prior=[])=>{
+      this.$watch('approvalKeys',(ids,prior=[])=>{
         if(!ids.length)this.newLeaveAlert=false;
         else if(this.signedIn&&!this.showNotifications&&ids.some(id=>!prior.includes(id)))this.newLeaveAlert=true;
       });
       const updateInbox=()=>{
-        if(!document.hidden && this.signedIn && this.feature('leaveApproval') && !this.isImpersonating && !this.fullSync)this.refreshLeaveInbox();
+        if(this.signedIn&&!this.isImpersonating&&!this.fullSync)this.refreshApprovalInbox();
       };
-      window.setInterval(updateInbox,60000);
-      document.addEventListener('visibilitychange',updateInbox);
       window.addEventListener('online',updateInbox);
-      const refreshArt=()=>{if(this.supabase)return celebrations.refresh()};
+      let themeKey='',themeCheck=null;
+      const refreshArt=()=>{
+        if(!this.supabase)return;
+        const key=this.initialToday+'|'+(this.signedIn?'staff':'public');
+        if(themeKey===key)return themeCheck;
+        themeKey=key;
+        themeCheck=celebrations.refresh();
+        return themeCheck;
+      };
+      this.onThemeChange=value=>celebrations.accept(value);
       this.$nextTick(refreshArt);
       this.$watch('initialToday',()=>{this.holidayBannerDismissed=false;celebrations.apply();refreshArt()});
       this.$watch('sessionScope',()=>{
         this.newLeaveAlert=false;this.leaveReadIssue='';this.leaveLoading=false;this.reviewingLeave=[];this.leaveEpoch++;
+        if(!this.signedIn||this.isImpersonating)this.stopApprovals();
+        if(!this.signedIn)rcClearPrivate(this);
+        else if(!this.isImpersonating&&!this.fullSync&&this._readAccount===this.sessionScope)this.connectApprovals();
         this.resetAuditState();
         celebrations.disposeEditor();
         celebrations.apply();refreshArt();
       });
-      this.$watch('lastSync',refreshArt);
       this.$watch('roleAccess',()=>celebrations.draw());
-      document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshArt()});
-      window.addEventListener('online',refreshArt);
-      window.setInterval(()=>{if(!document.hidden)refreshArt()},5*60*1000);
       this.$watch('userSession?.id', () => {
         this.resetSessionUI();this.chooseBook('leave');this.swapEditor=false;this.showDocModal=false;this.breakTarget='';this.workPane='day'; this.payPane='payslips';this.showLeaveModal=false;
         profileRequest++;this.profileState='idle';this.profileEdited=false;
@@ -11300,17 +11571,6 @@ window.revWorkspace = function () {
       }catch{this.refreshFailed=true;this.showNote('Unable to refresh. Check your connection.','error')}
       finally{this.refreshBusy=false}
     },
-    get dailyActions(){
-      if(!this.userSession||this.isImpersonating)return [];
-      const a=[],n=(this.feature('leaveApproval')?this.pendingLeaveCount:0)+(this.feature('expenseApproval')?this.pendingExpenseClaims.length:0)+(this.feature('swapApproval')?this.pendingShiftSwaps.length:0);
-      if(!this.noPunchToday&&!this.isProductionInfoComplete&&this.permitted('entry'))a.push({route:'entry',label:'Complete production log'});
-      if(n)a.push({route:'inbox',label:'Review '+n+' request'+(n===1?'':'s')});
-      if(!this.hasAcknowledgedPolicy&&this.feature('policies',true))a.push({route:'policies',label:'Acknowledge policy'});
-      if(this.feature('swaps')&&this.pendingIncomingShiftSwaps.length)a.push({route:'swaps',label:'Check shift swaps'});
-      if(this.swapFailure&&this.permitted('swaps'))a.push({route:'swaps',label:'Retry shift swap'});
-      if(this.payReview?.failed&&this.permitted('payrun'))a.push({route:'payrun',label:'Review unsaved payslips'});
-      return a;
-    },
     get shiftProgress(){
       if(!this.userSession)return {volume:0,target:0,pct:0,left:0};
       const logs=this.getActiveProductionLogs(),target=this.getDailyProductionTarget(logs);
@@ -11329,10 +11589,21 @@ window.revWorkspace = function () {
     get nextHoliday(){
       return (this.individualStats?.holidays || []).filter(h=>h.date>=this.initialToday).sort((a,b)=>a.date.localeCompare(b.date))[0];
     },
-    get ringStyle(){
-      const active=Number(this.liveActiveMins)||0, breaks=Number(this.liveTotalBreakMins)||0;
-      const ratio=active+breaks ? 100*active/(active+breaks):0;
-      return {'--active':ratio+'%', '--rest':breaks ? '#ff975f' : '#315776'};
+    get shiftBlocks(){
+      // Use recorded IST minutes and the existing midnight-aware time difference.
+      const log=this.activeLog;
+      if(!log.in)return [];
+      const tick=this.liveMinuteTick;
+      const end=log.out || this.getCurrentTimeIST();
+      const span=this.diffInMins(log.in,end);
+      if(!span)return [];
+      return (log.breaks||[]).map((b,i)=>{
+        const start=this.diffInMins(log.in,b.start);
+        const minutes=Math.min(span-start,this.diffInMins(b.start,b.end||end));
+        if(!b.start||minutes<=0)return null;
+        return {key:i,split:b.type==='Split Shift',left:start*100/span,width:minutes*100/span,
+          label:(b.type||'Break')+' · '+b.start+' – '+(b.end||'Now')};
+      }).filter(Boolean);
     },
     openDay(date){
       const [year,month]=date.split('-').map(Number);
@@ -11592,7 +11863,7 @@ window.revWorkspace = function () {
       this.navDrawerOpen=false;this.showUserDropdown=false;this.showWorld=false;
       if(this.searchVisible)this.closeTasks(false);
       switch(key){
-        case 'inbox': this.newLeaveAlert=false;this.showNotifications=true;this.refreshLeaveInbox();return;
+        case 'inbox': this.newLeaveAlert=false;this.showNotifications=true;this.refreshApprovalInbox();return;
         case 'entry': this.go('day');this.jumpTo('entry');return;
         case 'policies': this.showPoliciesModal=true; return;
         case 'leave': this.showLeaveModal=true;return;
@@ -11621,6 +11892,7 @@ window.revWorkspace = function () {
         if(key==='myprofile')this.openMyProfile();
         if(this.hrTab==='payslips'){
           this.payPane=key;
+          if(key==='payrun')this.preparePayInputs();
           if(this.canRunPayroll&&key!=='payslips'&&prev!=='payslips'&&!this.payReview)this.initPayslipFeeder(this.payRoster.find(m=>m.id===this.payslipFeeder.memberId)?.id||this.payRoster[0]?.id);
         }
       }
@@ -11757,15 +12029,29 @@ window.rcTimeOff=function(){
 };
 window.rcBreakLock=function(){
   return {
-    trap:rcTrap,
+    trap:rcTrap,show:false,
     init(){
       this.$watch('userOnBreak',active=>{
-        if(active && !this.isImpersonating)this.$nextTick(()=>document.getElementById('break-pin-input')?.focus());
+        this.show=false;this.breakPinInput='';this.breakMessage='';
+        if(active&&!this.isImpersonating)this.$nextTick(()=>(this.breaksDesktopOnly?this.$refs.desktopHint:this.$refs.code)?.focus());
       });
+      this.$watch('breakBusy',busy=>{if(busy)this.show=false});
     },
     get session(){
       const breaks=this.punchLogs?.[this.getActiveShiftDate()]?.[this.userSession?.id]?.breaks || [];
       return breaks[breaks.length-1] || {};
+    },
+    get pauseIcon(){
+      return ({Lunch:'utensils',Dinner:'utensils',Meeting:'users-round','Split Shift':'circle-pause',Penalty:'shield-alert'})[this.session.type]||'coffee';
+    },
+    get pauseName(){
+      const type=this.session.type;
+      if(!type||type==='Other')return 'On break';
+      return ['Lunch','Dinner','Tea','Bio','Penalty'].includes(type)?type+' break':type;
+    },
+    get pauseMinutes(){
+      const tick=this.liveMinuteTick;
+      return this.session.start?this.diffInMins(this.session.start,this.session.end||this.getCurrentTimeIST()):0;
     }
   };
 };
@@ -13035,4 +13321,132 @@ function rcYears(previous,next){
     return rcIncludes(previous,'upcoming')?years.filter(y=>y!=='upcoming'):['upcoming'];
   }
   return years;
+}
+
+// Build from the visible roster only. A second manager gets a link to the
+// person's main branch so a shared team is never expanded twice.
+function rcReportingTree(list, filter, today, hierarchy, roles, folded) {
+  const clean=v=>String(v??'').trim().toLowerCase();
+  const chosen=rcValues(filter);
+  const visible=list.filter(m=>!m.doe||m.doe>today||chosen.includes('exit'));
+  const rank=m=>{
+    const n=Number(hierarchy?.[m.role]);
+    if(n>0&&Number.isFinite(n))return n;
+    const pos=(roles||[]).findIndex(role=>clean(role)===clean(m.role));
+    return pos<0?999:pos+1;
+  };
+  const nodes=visible.map((m,i)=>({m,i,id:String(m.id),rank:rank(m),parents:[],children:[],issues:[]}));
+  const compare=(a,b)=>a.rank-b.rank||a.i-b.i;
+  const refs=new Map();
+  for(const node of nodes){
+    for(const key of new Set([clean(node.id),clean(node.m.empId)])){
+      if(key)refs.set(key,refs.has(key)?null:node);
+    }
+  }
+  for(const node of nodes){
+    const m=node.m;
+    const values=[m.managerId,m.manager_id,...(Array.isArray(m.managerIds)?m.managerIds:[]),...(Array.isArray(m.manager_ids)?m.manager_ids:[])];
+    for(const key of new Set(values.map(clean).filter(Boolean))){
+      const parent=refs.get(key);
+      if(parent===node)node.issues.push('Self-reference');
+      else if(parent===null)node.issues.push('Ambiguous manager ID');
+      else if(!parent)node.issues.push('Manager unavailable in this view');
+      else if(!node.parents.includes(parent))node.parents.push(parent);
+    }
+    node.parent=node.parents[0]||null;
+  }
+  // Each employee has at most one primary parent. Detect cycles iteratively,
+  // detach a deterministic edge for display only and retain all people.
+  const checked=new Set();
+  for(const start of nodes){
+    const chain=[],position=new Map();
+    let current=start;
+    while(current&&!checked.has(current)){
+      if(position.has(current)){
+        const loop=chain.slice(position.get(current));
+        const group=new Set(loop);
+        for(const item of loop)item.issues.push('Reporting cycle');
+        const pivot=loop.slice().sort(compare).find(n=>n.parents.some(p=>!group.has(p)&&!p.parent))||loop.slice().sort(compare)[0];
+        pivot.parent=pivot.parents.find(p=>!group.has(p)&&!p.parent)||null;
+        break;
+      }
+      position.set(current,chain.length);
+      chain.push(current);current=current.parent;
+    }
+    for(const item of chain)checked.add(item);
+  }
+  for(const node of nodes){
+    if(node.parent)node.parent.children.push({node,linked:false});
+    for(const parent of node.parents){
+      if(parent===node.parent)continue;
+      let a=parent;
+      while(a&&a!==node)a=a.parent;
+      if(a===node){if(!node.issues.includes('Reporting cycle'))node.issues.push('Reporting cycle');continue}
+      parent.children.push({node,linked:true});
+    }
+  }
+  const roots=nodes.filter(n=>!n.parent).sort(compare);
+  const collapsed=new Set(folded);
+  const branches=nodes.filter(n=>n.children.length).map(n=>n.id);
+  const output=[],stack=roots.slice().reverse().map(node=>({node,depth:0,lines:[],last:true,linked:false}));
+  let flagged=0;
+  while(stack.length){
+    const {node,depth,lines,last,linked,via}=stack.pop();
+    const {m,id,children}=node;
+    const count=linked?0:children.length;
+    const open=count>0&&!collapsed.has(id);
+    const note=linked?'Also reports here':Array.from(new Set(node.issues)).join(' · ');
+    if(!linked&&node.issues.some(issue=>issue!=='Manager unavailable in this view'))flagged++;
+    output.push({key:JSON.stringify([linked?via:null,id]),id,m,linked,open,count,note,depth,lines,last,
+      manager:node.parent?.m.name||'',other:linked?'':node.parents.filter(p=>p!==node.parent&&!node.issues.includes('Reporting cycle')).map(p=>p.m.name).join(', ')});
+    if(!open)continue;
+    const next=depth&&!last?[...lines,depth]:lines;
+    children.sort((a,b)=>compare(a.node,b.node));
+    for(let i=children.length-1;i>=0;i--)stack.push({...children[i],via:id,depth:depth+1,lines:next,last:i===children.length-1});
+  }
+  return {rows:output,branches,people:nodes.length,roots:roots.length,flagged};
+}
+function rcOrgView(){
+  return {
+    tree:{rows:[],branches:[],people:0,roots:0,flagged:0},folded:[],
+    toggleBranch(id){
+      this.folded=this.folded.includes(id)?this.folded.filter(k=>k!==id):[...this.folded,id];
+    },
+    jumpTo(id){
+      this.folded=[];
+      this.$nextTick(()=>{
+        const el=Array.from(this.$refs.orgBody.querySelectorAll('[data-primary]')).find(e=>e.dataset.primary===id);
+        if(el){el.scrollIntoView({block:'center',inline:'nearest'});el.focus({preventScroll:true})}
+      });
+    }
+  };
+}
+
+// Resolve legacy employee codes without guessing when two staff IDs collide.
+function rcManagerIndex(people){
+  const byRef=new Map();
+  for(const person of people){
+    for(const key of new Set([rcClean(person.id),rcClean(person.empId)])){
+      if(key)byRef.set(key,byRef.has(key)?null:person);
+    }
+  }
+  return byRef;
+}
+function rcManagerLoop(person,people){
+  const self=new Set([rcClean(person.id),rcClean(person.empId)].filter(Boolean));
+  const byRef=rcManagerIndex(people),seen=new Set();
+  const links=m=>Array.isArray(m.managerIds)&&m.managerIds.length?m.managerIds:[m.managerId];
+  const todo=[...links(person)];
+  while(todo.length){
+    const key=rcClean(todo.pop());
+    if(!key||seen.has(key))continue;
+    if(self.has(key))return true;
+    seen.add(key);
+    const parent=byRef.get(key);
+    if(parent){
+      if(self.has(rcClean(parent.id))||self.has(rcClean(parent.empId)))return true;
+      todo.push(...links(parent));
+    }
+  }
+  return false;
 }
