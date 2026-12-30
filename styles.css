@@ -1408,7 +1408,7 @@ body .ra-search input:focus{border:none!important;box-shadow:none!important;outl
 .ct-field{display:block}
 .ct-field small{color:var(--muted);font-weight:550;font-size:11px}
 .ct-panel :is(input[type=date],input[type=text],select){border:1px solid var(--line);border-radius:10px;color:var(--ink);background:var(--soft);padding:0 12px;min-width:0;max-width:100%;height:41px;font-weight:600;font-size:13px;font-family:inherit}
-.ct-panel .ct-field input:not([type=file]){display:block;margin-top:6px;width:100%}
+.ct-panel .ct-field :is(input:not([type=file]),select){display:block;margin-top:6px;width:100%}
 .ct-panel .ct-field input[type=date]{padding-inline:9px}
 .ct-panel .ct-demo input{height:32px;font-size:12px;padding:0 7px;max-width:150px}
 .ct-days{display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -3335,1134 +3335,6 @@ input.rc-dp-active {
   }
 }
 
-/* rc-layout-consistency - overrides from the document head */
-
-/* ==========================================================================
-   WORKSPACE LAYOUT CONSISTENCY, CARD RESIZING & INTERNAL SCROLLING
-   (Scoped strictly to .ws-content & modals — right-side name menu untouched)
-   ========================================================================== */
-
-/* 1. Consistent Page Widths & Section Spacing */
-.ws-content .ws-wrap {
-  max-width: 1680px;
-  padding: 20px var(--gutter) 32px;
-}
-
-.ws-content .ws-day-width,
-.ws-content .ws-wrap:has(.ws-hr:not([style*="display: none"])),
-.ws-content .ws-wrap:has(.at-view),
-.ws-content .ws-wrap:has(.rc-break-view),
-.ws-content .ws-wrap:has(.rc-planner),
-.ws-content .ws-wrap:has(.ws-admin-landing:not([style*="display: none"])) {
-  max-width: 1460px;
-}
-
-.ws-content .ws-page-heading {
-  margin-bottom: 16px;
-}
-
-.ws-content .ws-page-heading .ws-tabs {
-  margin: 10px 0 0;
-}
-
-/* 2. Admin Landing — Symmetrical 3x2 Grid */
-.ws-content .ws-admin-landing {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-}
-
-.ws-content .ws-admin-landing .rc-card {
-  padding: 18px 20px;
-  min-height: 104px;
-  align-content: space-between;
-}
-
-.ws-content .ws-admin-landing b {
-  font-size: 28px;
-  line-height: 1.15;
-}
-
-@media (max-width: 900px) {
-  .ws-content .ws-admin-landing {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 520px) {
-  .ws-content .ws-admin-landing {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-/* 3. My Day — Balanced Cards & Scrollable Recent Requests */
-.ws-content .ws-grid {
-  align-items: stretch;
-}
-
-.ws-content .ws-recent .ws-requests {
-  max-height: 270px;
-  overflow-y: auto;
-  padding-right: 4px;
-  scrollbar-width: thin;
-}
-
-.ws-content .ws-holiday-note {
-  max-height: 128px;
-  min-height: 92px;
-  margin-top: auto;
-}
-
-.ws-content .rc-shoutouts .rc-recognition {
-  max-height: 340px;
-  overflow-y: auto;
-}
-
-/* 4. My Production History — Vertical Scroll + Sticky Header */
-.ws-content #log-history .overflow-x-auto {
-  max-height: min(460px, calc(100dvh - 340px));
-  overflow: auto;
-  scrollbar-width: thin;
-}
-
-.ws-content #log-history thead {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-}
-
-/* 5. Attendance Overview — Proportional Calendar & Equal Chart Heights */
-.ws-content .at-grid {
-  grid-auto-rows: minmax(52px, 72px);
-}
-
-.ws-content #attendance-charts > .rc-card > div:last-child {
-  height: 185px !important;
-  flex: none;
-}
-
-/* 6. Break Log — Equal-Height 2-Column Layout, Budget Bar & Guaranteed Internal Scroll */
-.ws-content .rc-break-view {
-  --break-panel-h: clamp(430px, calc(100dvh - 250px), 500px);
-  grid-template-columns: minmax(0, 1.55fr) minmax(320px, 0.95fr);
-  align-items: stretch;
-  gap: 16px;
-}
-
-.ws-content .rc-log-card {
-  height: var(--break-panel-h);
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.ws-content .rc-log-card > .rc-cardtop {
-  flex: none;
-  padding: 14px 20px;
-  border-bottom: 1px solid var(--line);
-  gap: 10px 14px;
-}
-
-.ws-content .rc-log-card h2 {
-  font-size: 17px;
-}
-
-.ws-content .rc-log-title-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.ws-content .rc-punch-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--hover);
-  color: var(--link);
-  font-size: 11px;
-  font-weight: 750;
-  white-space: nowrap;
-}
-
-.ws-content .rc-log-stats {
-  flex: none;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
-  gap: 10px;
-  padding: 12px 20px 8px;
-  margin: 0;
-  background: transparent;
-  border-radius: 0;
-}
-
-.ws-content .rc-log-stats > div {
-  background: var(--soft);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 10px 12px;
-  gap: 10px;
-  flex: none;
-}
-
-.ws-content .rc-log-stats > div + div {
-  border-left: 1px solid var(--line);
-  padding-left: 12px;
-}
-
-.ws-content .rc-log-stats .rc-stamp {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-}
-
-.ws-content .rc-log-stats span {
-  font-size: 11px;
-}
-
-.ws-content .rc-log-stats b {
-  font-size: 17px;
-  margin-top: 2px;
-}
-
-.ws-content .rc-break-budget {
-  flex: none;
-  margin: 2px 20px 12px;
-  padding: 9px 13px;
-  border-radius: 12px;
-  background: var(--soft);
-  border: 1px solid var(--line);
-}
-
-.ws-content .rc-budget-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 11.5px;
-  color: var(--muted);
-  font-weight: 650;
-}
-
-.ws-content .rc-budget-row strong {
-  color: var(--ink);
-  font-weight: 800;
-}
-
-.ws-content .rc-break-budget[data-state="warn"] .rc-budget-row strong {
-  color: #b45309;
-}
-
-.dark .ws-content .rc-break-budget[data-state="warn"] .rc-budget-row strong {
-  color: #fbbf24;
-}
-
-.ws-content .rc-break-budget[data-state="over"] .rc-budget-row strong {
-  color: #be123c;
-}
-
-.dark .ws-content .rc-break-budget[data-state="over"] .rc-budget-row strong {
-  color: #fda4af;
-}
-
-.ws-content .rc-budget-track {
-  height: 6px;
-  margin-top: 6px;
-  border-radius: 999px;
-  background: var(--line);
-  overflow: hidden;
-}
-
-.ws-content .rc-budget-track > i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: #0d9488;
-  transition: width 0.25s ease;
-}
-
-.ws-content .rc-break-budget[data-state="warn"] .rc-budget-track > i {
-  background: #f59e0b;
-}
-
-.ws-content .rc-break-budget[data-state="over"] .rc-budget-track > i {
-  background: #e11d48;
-}
-
-/* Scrollable break sessions viewport fills remaining card height exactly */
-.ws-content .rc-log-sessions-wrap {
-  display: block;
-  flex: 1 1 0;
-  min-height: 0;
-  max-height: none;
-  overflow-y: auto;
-  overflow-x: auto;
-  overscroll-behavior: contain;
-  border-top: 1px solid var(--line);
-  scrollbar-width: thin;
-  scrollbar-color: rgba(100, 116, 139, 0.55) transparent;
-  scrollbar-gutter: stable;
-}
-
-.ws-content .rc-log-sessions-wrap .rc-empty {
-  min-height: 100%;
-  padding: 24px 16px;
-}
-
-.ws-content .rc-log-heading {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  background: var(--soft);
-  border-bottom: 1px solid var(--line);
-  padding: 9px 20px;
-}
-
-.ws-content .rc-log-lines {
-  max-height: none;
-  overflow: visible;
-}
-
-.ws-content .rc-log-lines li.rc-log-grid {
-  padding: 11px 20px;
-}
-
-.ws-content .rc-log-lines li:first-child {
-  border-top: 0;
-}
-
-/* Right sidebar matches Break Log card height identically */
-.ws-content .rc-log-bottom {
-  height: var(--break-panel-h);
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.ws-content .rc-log-bottom > section {
-  flex: 1 1 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.ws-content .rc-log-bottom .rc-cardtop {
-  flex: none;
-  padding: 13px 18px;
-}
-
-.ws-content .rc-log-bottom .rc-cardtop h2 {
-  font-size: 15px;
-}
-
-.ws-content .rc-log-bottom .rc-list {
-  flex: 1 1 0;
-  min-height: 0;
-  max-height: none;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(100, 116, 139, 0.55) transparent;
-  scrollbar-gutter: stable;
-}
-
-.ws-content .rc-log-bottom .rc-list > li {
-  padding: 11px 18px;
-}
-
-.ws-content .rc-log-bottom .rc-no-items {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  padding: 20px 18px;
-}
-
-@media (max-width: 1080px) {
-  .ws-content .rc-break-view {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .ws-content .rc-log-card {
-    height: 440px;
-  }
-  .ws-content .rc-log-bottom {
-    height: auto;
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: stretch;
-  }
-  .ws-content .rc-log-bottom > section {
-    height: 360px;
-  }
-}
-
-@media (max-width: 700px) {
-  .ws-content .rc-log-card {
-    height: auto;
-    max-height: 500px;
-  }
-  .ws-content .rc-log-sessions-wrap {
-    max-height: 260px;
-  }
-  .ws-content .rc-log-bottom {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .ws-content .rc-log-bottom > section {
-    height: auto;
-    max-height: 340px;
-  }
-  .ws-content .rc-log-bottom .rc-list {
-    max-height: 260px;
-  }
-  .ws-content .rc-log-card > .rc-cardtop,
-  .ws-content .rc-log-stats {
-    padding-inline: 14px;
-  }
-  .ws-content .rc-break-budget {
-    margin-inline: 14px;
-  }
-  .ws-content .rc-log-lines li.rc-log-grid {
-    padding: 11px 14px;
-  }
-}
-
-/* 6B. Leave & Shifts — Reworked Compact Summary, Direct CTA & Scrollable History */
-.ws-content .sv-leave {
-  gap: 14px;
-  --sv-pad: 18px;
-}
-
-.ws-content .sv-leave .sv-summary {
-  gap: 14px;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(310px, 1.25fr);
-  align-items: stretch;
-}
-
-.ws-content .sv-leave .sv-tile {
-  padding: 14px 18px;
-  gap: 13px;
-}
-
-.ws-content .sv-leave .sv-tile .sv-symbol {
-  width: 40px;
-  height: 40px;
-  border-radius: 11px;
-}
-
-.ws-content .sv-leave .sv-tile svg.ws-icon {
-  width: 19px;
-  height: 19px;
-}
-
-.ws-content .sv-leave .sv-tile h2 {
-  font-size: 12px;
-}
-
-.ws-content .sv-leave .sv-tile strong {
-  font-size: 22px;
-  margin: 2px 0 1px;
-}
-
-.ws-content .sv-leave .sv-tile.sv-schedule strong {
-  font-size: 17px;
-}
-
-.ws-content .sv-leave .sv-header {
-  padding: 12px var(--sv-pad);
-  gap: 10px;
-}
-
-.ws-content .sv-header-tools {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-left: auto;
-}
-
-.ws-content .sv-leave .sv-books button {
-  min-height: 36px;
-  padding: 5px 12px;
-  font-size: 12.5px;
-}
-
-.ws-content .sv-leave .sv-select select {
-  height: 36px;
-  font-size: 12.5px;
-}
-
-.ws-content .sv-leave .sv-leave-cta {
-  min-height: 36px;
-  padding: 0 13px;
-  font-size: 12px;
-  background: var(--brand);
-  border-color: var(--brand);
-  color: #fff;
-}
-
-.ws-content .sv-leave .sv-leave-cta:hover {
-  background: #dc501c;
-  border-color: #dc501c;
-}
-
-.ws-content .sv-leave .sv-editor {
-  padding: 14px var(--sv-pad) 16px;
-}
-
-.ws-content .sv-leave .sv-editor header {
-  margin-bottom: 12px;
-}
-
-.ws-content .sv-leave .sv-swap-form {
-  grid-template-columns: minmax(0, 1.15fr) 155px minmax(0, 1.35fr) auto;
-  gap: 10px 12px;
-}
-
-.ws-content .sv-list-scroll {
-  max-height: clamp(280px, calc(100dvh - 365px), 520px);
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-
-.ws-content .sv-list-scroll .sv-cols {
-  position: sticky;
-  top: 0;
-  z-index: 4;
-  background: var(--soft);
-  padding-block: 9px;
-}
-
-.ws-content .sv-leave .sv-grid.sv-row {
-  padding: 11px var(--sv-pad);
-}
-
-.ws-content .sv-leave .sv-record .sv-symbol {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-}
-
-.ws-content .sv-leave .sv-detail {
-  margin: 0 var(--sv-pad) 12px;
-  padding: 11px 14px;
-  border-radius: 10px;
-  background: var(--card);
-  border: 1px solid var(--line);
-}
-
-.ws-content .sv-leave .sv-review {
-  padding: 0 var(--sv-pad) 12px;
-}
-
-.ws-content .sv-leave .sv-empty {
-  padding: 36px 16px;
-}
-
-@container (max-width: 860px) {
-  .ws-content .sv-leave .sv-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .ws-content .sv-leave .sv-schedule {
-    grid-column: 1 / -1;
-  }
-  .ws-content .sv-leave .sv-swap-form {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@container (max-width: 640px) {
-  .ws-content .sv-header-tools {
-    width: 100%;
-    margin-left: 0;
-  }
-  .ws-content .sv-header-tools .sv-select {
-    flex: 1;
-  }
-  .ws-content .sv-leave .sv-swap-form {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-/* 7. HR Hub — Uniform Padding & Scrollable Record Lists */
-.ws-content .ws-hr .rc-card {
-  padding: clamp(16px, 1.4vw, 22px);
-}
-
-.ws-content .ws-hr section > .space-y-2\.5,
-.ws-content .ws-hr section > .space-y-3 {
-  max-height: 380px;
-  overflow-y: auto;
-  padding-right: 4px;
-  scrollbar-width: thin;
-}
-
-.ws-content .ws-hr .overflow-x-auto:has(table.ws-payslips) {
-  max-height: min(480px, calc(100dvh - 300px));
-  overflow: auto;
-  scrollbar-width: thin;
-}
-
-.ws-content .ws-hr table.ws-payslips thead {
-  position: sticky;
-  top: 0;
-  z-index: 15;
-}
-
-.ws-content .ws-hr .flex.flex-wrap.gap-2:has(> span.rounded-xl) {
-  max-height: 160px;
-  overflow-y: auto;
-  padding-right: 4px;
-  scrollbar-width: thin;
-}
-
-/* 8. Team Overview (Dashboard) — Resize Oversized KPI & Health Cards */
-.ws-content [x-show*="view === 'dashboard'"] .exec-kpi-hero,
-.ws-content [x-show*="view === 'dashboard'"] .grid.xl\:grid-cols-4 > .rc-card {
-  min-height: 110px;
-  padding: 16px 18px;
-}
-
-.ws-content [x-show*="view === 'dashboard'"] .grid.xl\:grid-cols-4 h3.text-5xl {
-  font-size: 2rem;
-  line-height: 1.15;
-}
-
-.ws-content [x-show*="view === 'dashboard'"] .max-h-\[calc\(100dvh-340px\)\] {
-  max-height: min(400px, calc(100dvh - 340px));
-}
-
-.ws-content [x-show*="view === 'dashboard'"] .max-h-\[290px\] {
-  max-height: 235px;
-}
-
-.ws-content [x-show*="view === 'dashboard'"] .w-48.h-48 {
-  width: 156px;
-  height: 156px;
-  margin-block: 8px;
-}
-
-.ws-content [x-show*="view === 'dashboard'"] .w-48.h-48 .text-4xl {
-  font-size: 1.75rem;
-}
-
-/* 9. Team Attendance Log — Eliminate Double Vertical Scrollbar */
-.ws-content [x-show*="view === 'record'"] .max-h-\[calc\(100dvh-148px\)\] {
-  max-height: calc(100dvh - 250px);
-  min-height: 360px;
-}
-
-/* 10. Team Production Review — Uniform KPI Tiles & Viewport-Fit Table */
-.ws-content .ws-review-stats > .rc-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  min-height: 76px;
-}
-
-.ws-content .ws-review-holder > .overflow-x-auto {
-  max-height: min(540px, calc(100dvh - 330px));
-}
-
-/* 11. Roster (Card, Table & Org Chart Views) */
-.ws-content [x-show*="view === 'members'"] article.rc-card {
-  padding: 15px;
-  gap: 12px;
-}
-
-.ws-content [x-show*="view === 'members'"] article.rc-card > div:last-child {
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.ws-content [x-show*="view === 'members'"] article.rc-card > div:last-child > button:first-child {
-  min-width: 120px;
-}
-
-.ws-content [x-show*="view === 'members'"] article.rc-card > div:last-child > button.w-9.h-9 {
-  width: 32px;
-  height: 32px;
-}
-
-.ws-content [x-show*="rosterView === 'table'"] {
-  max-height: calc(100dvh - 275px);
-  min-height: 340px;
-  overflow: auto;
-  scrollbar-width: thin;
-}
-
-.ws-content [x-show*="rosterView === 'table'"] thead {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-}
-
-/* 12. Reports (Summary) — Compact Hero, Aligned Toolbar & Clean Table Scroll */
-.ws-content [x-show*="view === 'summary'"] > div:first-child {
-  padding: 16px 20px;
-}
-
-.ws-content [x-show*="view === 'summary'"] > div:first-child .grid > div {
-  padding: 8px 12px;
-}
-
-.ws-content [x-show*="view === 'summary'"] > div:first-child .text-2xl {
-  font-size: 1.25rem;
-  line-height: 1.2;
-}
-
-.ws-content [x-show*="view === 'summary'"] .rc-card.z-30 :is(button, input[type="text"], select) {
-  min-height: 40px;
-}
-
-.ws-content #summary-content > div:first-child {
-  padding: 14px 18px;
-}
-
-.ws-content #audit-table-scroll {
-  max-height: calc(100dvh - 340px);
-  min-height: 340px;
-}
-
-/* 13. Master Config — Multi-Column Departments, Balanced Tabs & Scroll Caps */
-.ws-content [x-show*="masterSection === 'org'"] .max-h-\[360px\] {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
-  gap: 8px;
-  max-height: 400px;
-}
-
-.ws-content [x-show*="masterSection === 'org'"] .max-h-\[360px\] > * {
-  margin-top: 0 !important;
-}
-
-.ws-content .v6-security {
-  align-items: stretch;
-}
-
-.ws-content .v6-roles .max-h-\[520px\] {
-  max-height: calc(100dvh - 360px);
-}
-
-.ws-content .v6-matrix {
-  max-height: calc(100dvh - 235px);
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-
-.ws-content [x-show*="masterSection === 'schedule'"] > .grid,
-.ws-content [x-show*="masterSection === 'production'"] {
-  align-items: stretch;
-}
-
-.ws-content [x-show*="masterSection === 'schedule'"] > .grid > .rc-card,
-.ws-content [x-show*="masterSection === 'production'"] > .rc-card {
-  display: flex;
-  flex-direction: column;
-}
-
-.ws-content [x-show*="masterSection === 'production'"] .max-h-72,
-.ws-content [x-show*="masterSection === 'production'"] .max-h-56 {
-  max-height: 260px;
-  flex: 1;
-}
-
-.ws-content .ct-plan {
-  max-height: 460px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-
-.ws-content [x-show*="masterSection === 'audit'"] .max-h-\[420px\] {
-  max-height: clamp(340px, calc(100dvh - 300px), 560px);
-}
-
-.ws-content [x-show*="masterSection === 'audit'"] thead {
-  z-index: 10;
-}
-
-/* 14. Modals — Internal Scroll Caps so Actions & Forms Stay Accessible */
-[x-show="showNotifications"] [x-collapse] {
-  max-height: 260px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-
-[x-show="showDocModal"] .space-y-2:has(> h4) {
-  max-height: 240px;
-  overflow-y: auto;
-  padding-right: 4px;
-  scrollbar-width: thin;
-}
-
-[x-show="showChecklistModal"] .space-y-2 {
-  max-height: 300px;
-  overflow-y: auto;
-  padding-right: 4px;
-  scrollbar-width: thin;
-}
-
-
-/* 15. Remaining Pages — Equal Card Heights & Guaranteed Scrollbars */
-
-/* Global clean scrollbar visibility inside .ws-content & modals (name menu untouched) */
-.ws-content .custom-scrollbar,
-[x-show="showNotifications"] .custom-scrollbar,
-[x-show="showDocModal"] .custom-scrollbar,
-[x-show="showChecklistModal"] .custom-scrollbar {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(100, 116, 139, 0.5) transparent;
-}
-
-/* My Day — Prevent single/few recent request buttons from stretching vertically */
-.ws-content .ws-recent .ws-requests {
-  scrollbar-gutter: stable;
-}
-
-.ws-content .ws-recent .ws-requests button {
-  flex: 0 0 auto;
-}
-
-/* Attendance Overview — Match calendar and right column height cleanly */
-.ws-content .at-layout {
-  align-items: stretch;
-}
-
-.ws-content .at-events {
-  max-height: 92px;
-  scrollbar-gutter: stable;
-}
-
-/* Company Calendar — Equal-Height Month Agenda & Holidays Cards */
-@media (min-width: 951px) {
-  .ws-content .rc-planner {
-    --planner-panel-h: clamp(460px, calc(100dvh - 245px), 620px);
-    align-items: stretch;
-  }
-
-  .ws-content .rc-planner > .rc-card {
-    height: var(--planner-panel-h);
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-
-  .ws-content .rc-planner .rc-event-filter {
-    flex: none;
-  }
-
-  .ws-content .rc-planner .rc-list {
-    flex: 1 1 0;
-    min-height: 0;
-    max-height: none;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-gutter: stable;
-  }
-}
-
-/* My Documents — Compact Summary Tiles + Scrollable Document Library */
-.ws-content .sv-docs {
-  gap: 14px;
-  --sv-pad: 18px;
-}
-
-.ws-content .sv-docs .sv-summary {
-  gap: 14px;
-  align-items: stretch;
-}
-
-.ws-content .sv-docs .sv-tile {
-  padding: 14px 18px;
-  gap: 13px;
-}
-
-.ws-content .sv-docs .sv-tile .sv-symbol {
-  width: 40px;
-  height: 40px;
-  border-radius: 11px;
-}
-
-.ws-content .sv-docs .sv-tile svg.ws-icon {
-  width: 19px;
-  height: 19px;
-}
-
-.ws-content .sv-docs .sv-tile strong {
-  font-size: 22px;
-  margin: 2px 0 1px;
-}
-
-.ws-content .sv-docs .sv-header {
-  padding: 12px var(--sv-pad);
-}
-
-.ws-content .sv-docs .sv-file-grid {
-  padding: 11px var(--sv-pad);
-}
-
-.ws-content .sv-docs .sv-file-grid .sv-symbol {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-}
-
-.ws-content .sv-docs .sv-list-scroll {
-  max-height: clamp(280px, calc(100dvh - 360px), 520px);
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-}
-
-.ws-content .sv-docs .sv-list-scroll .sv-cols {
-  position: sticky;
-  top: 0;
-  z-index: 4;
-  background: var(--soft);
-  padding-block: 9px;
-}
-
-/* Dashboard — Equalize Status Distribution & Health Index Card Heights */
-@media (min-width: 1024px) {
-  .ws-content [x-show*="view === 'dashboard'"] .grid.lg\:grid-cols-3 {
-    align-items: stretch;
-  }
-
-  .ws-content [x-show*="view === 'dashboard'"] .grid.lg\:grid-cols-3 > div {
-    height: 515px;
-    min-height: 0;
-    overflow: hidden;
-  }
-
-  .ws-content [x-show*="view === 'dashboard'"] .grid.lg\:grid-cols-3 .max-h-\[290px\] {
-    flex: 1 1 0;
-    min-height: 0;
-    max-height: none;
-    overflow-y: auto;
-    scrollbar-gutter: stable;
-  }
-
-  .ws-content [x-show*="view === 'dashboard'"] .grid.lg\:grid-cols-3 > div:last-child .space-y-3 {
-    gap: 8px;
-    padding-top: 14px;
-  }
-
-  .ws-content [x-show*="view === 'dashboard'"] .grid.lg\:grid-cols-3 > div:last-child .space-y-3 > div {
-    padding: 10px 12px;
-  }
-}
-
-/* Roster Org Chart — Equal-Height Root Manager Cards with Scrollable Directs */
-
-/* Roster Slide-Over Drawer — Scrollable CTC Schedule Ledger with Sticky Header */
-.rc-ctc-ledger-scroll {
-  max-height: 190px;
-  overflow: auto;
-  scrollbar-width: thin;
-}
-
-.rc-ctc-ledger-scroll thead {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-}
-
-/* Master Config — Person Security: Identical Column Heights + Pinned Matrix Header/Footer */
-@media (min-width: 1181px) {
-  .ws-content .v6-security {
-    --sec-panel-h: clamp(460px, calc(100dvh - 235px), 660px);
-    align-items: stretch;
-  }
-
-  .ws-content .v6-roles {
-    height: var(--sec-panel-h);
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-
-  .ws-content .v6-roles .max-h-\[520px\] {
-    flex: 1 1 0;
-    min-height: 0;
-    max-height: none;
-    overflow-y: auto;
-    scrollbar-gutter: stable;
-  }
-
-  .ws-content .v6-matrix {
-    height: var(--sec-panel-h);
-    max-height: none;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-
-  .ws-content .v6-matrix > .v6-sec-head,
-  .ws-content .v6-matrix > .v6-scope,
-  .ws-content .v6-matrix > .v6-note,
-  .ws-content .v6-matrix > .v6-labels,
-  .ws-content .v6-matrix > .v6-footer {
-    flex: none;
-  }
-
-  .ws-content .v6-matrix-scroll {
-    flex: 1 1 0;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-    scrollbar-gutter: stable;
-  }
-
-  .ws-content .v6-matrix .v6-footer {
-    position: static;
-  }
-}
-
-@media (max-width: 1180px) {
-  .ws-content .v6-matrix {
-    max-height: none;
-    overflow: visible;
-  }
-
-  .ws-content .v6-matrix-scroll {
-    max-height: 440px;
-    overflow-y: auto;
-    scrollbar-width: thin;
-  }
-}
-
-/* Master Config — Shifts & Holidays: Equal-Height Side-by-Side Cards */
-@media (min-width: 1024px) {
-  .ws-content [x-show*="masterSection === 'schedule'"] > .grid > .rc-card {
-    height: clamp(390px, calc(100dvh - 345px), 520px);
-    min-height: 0;
-    overflow: hidden;
-  }
-
-  .ws-content [x-show*="masterSection === 'schedule'"] .max-h-\[340px\] {
-    flex: 1 1 0;
-    min-height: 0;
-    max-height: none;
-    overflow-y: auto;
-    scrollbar-gutter: stable;
-  }
-}
-
-/* Master Config — Production: Equal-Height 3-Column Cards Despite Different Form Sizes */
-@media (min-width: 1024px) {
-  .ws-content [x-show*="masterSection === 'production'"] > .rc-card {
-    height: clamp(410px, calc(100dvh - 250px), 540px);
-    min-height: 0;
-    overflow: hidden;
-  }
-
-  .ws-content [x-show*="masterSection === 'production'"] .max-h-72,
-  .ws-content [x-show*="masterSection === 'production'"] .max-h-56 {
-    flex: 1 1 0;
-    min-height: 0;
-    max-height: none;
-    overflow-y: auto;
-    scrollbar-gutter: stable;
-  }
-}
-
-/* Master Config — Communications & Network: Flush 2-Column Alignment */
-@media (min-width: 1024px) {
-  .ws-content [x-show*="masterSection === 'comms'"] {
-    align-items: stretch;
-  }
-
-  .ws-content [x-show*="masterSection === 'comms'"] > div {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .ws-content [x-show*="masterSection === 'comms'"] > div:last-child > .rc-card:first-child {
-    flex: 1 1 auto;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .ws-content [x-show*="masterSection === 'comms'"] .max-h-\[140px\] {
-    max-height: 220px;
-    align-content: flex-start;
-  }
-}
-
-/* Master Config — Celebrations: Equal Edit & Preview Panels + Scrollable Plan */
-@media (min-width: 891px) {
-  .ws-content .ct-layout {
-    align-items: stretch;
-  }
-}
-
-
-/* 16. Frequent Tasks Dialog — Sort Controls */
-.ws-dialog .ws-dialog-subhead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px 20px 6px;
-}
-
-.ws-dialog .ws-dialog-subhead h2 {
-  padding: 0;
-  margin: 0;
-}
-
-.ws-dialog .ws-task-sort {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--soft);
-  border: 1px solid var(--line);
-}
-
-.ws-dialog .ws-task-sort button {
-  padding: 3px 8px;
-  border-radius: 6px;
-  font-size: 10px;
-  font-weight: 750;
-  letter-spacing: 0.02em;
-  color: var(--muted);
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-
-.ws-dialog .ws-task-sort button:hover {
-  color: var(--ink);
-}
-
-.ws-dialog .ws-task-sort button[aria-pressed="true"] {
-  background: var(--card);
-  color: var(--link);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
-}
-
-.ws-dialog .ws-results {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(100, 116, 139, 0.5) transparent;
-}
-
-/* Print Safety: never clip payslips or audit reports */
-@media print {
-  .ws-content #audit-table-scroll,
-  [x-show="activePayslipModal"] > div:last-child {
-    max-height: none !important;
-    overflow: visible !important;
-  }
-}
-    
-
 /* Shared categorical filters */
 body button.rc-pick {
   display:inline-flex;align-items:center;justify-content:space-between;gap:10px;
@@ -6029,4 +4901,506 @@ body button.rc-pick:is([data-active=true],[aria-expanded=true],:hover){border-co
 }
 .rc-lock.rc-lock-v3 .rc-lk3-sw-rem {
   background: var(--lk-rem);
+}
+
+/* ================= LOGIN PANEL SLIM-DOWN & SPECIFICITY FIX ================= */
+.ws-guest {
+  display: block;
+  background: var(--bg);
+}
+
+.ws-guest .ws-content {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(16px, 2.4vw, 32px);
+  overflow: auto;
+  background: var(--bg);
+}
+
+/* Higher specificity than .ws-content .ws-wrap so guest padding/max-width never bleeds in */
+.ws-guest .ws-content .ws-wrap {
+  width: 100%;
+  max-width: 960px;
+  margin: auto;
+  padding: 0;
+}
+
+.ws-guest .ws-login {
+  display: grid;
+  grid-template-columns: minmax(300px, 43%) minmax(0, 57%);
+  min-height: min(560px, calc(100dvh - 64px));
+  padding: 12px;
+  gap: 8px;
+  border-radius: 24px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  box-shadow: var(--float);
+}
+
+.ws-guest .ws-art {
+  border-radius: 18px;
+  padding: 20px 22px;
+  min-height: 0;
+}
+
+.ws-guest .ws-art:after {
+  background: linear-gradient(0deg, rgba(6, 28, 54, 0.9) 0%, rgba(6, 36, 67, 0.45) 22%, transparent 48%);
+}
+
+.ws-guest .ws-art .ws-location {
+  font-size: 11px;
+  padding: 5px 11px;
+}
+
+.ws-guest .ws-art .ws-location svg {
+  width: 13px;
+  height: 13px;
+}
+
+.ws-guest .ws-artdate {
+  font-size: clamp(16px, 1.35vw, 20px);
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+.ws-guest .ws-art .ws-clockrow {
+  gap: 8px;
+  max-width: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.ws-guest .ws-art .ws-clockrow > div {
+  gap: 1px;
+  min-width: 0;
+}
+
+.ws-guest .ws-art .ws-clockrow span {
+  font-size: 10.5px;
+  color: rgba(223, 236, 250, 0.84);
+}
+
+.ws-guest .ws-art .ws-clockrow b {
+  font-size: 12.5px;
+  min-width: 0;
+  font-weight: 750;
+}
+
+.ws-guest .ws-auth {
+  padding: 36px 32px 32px;
+}
+
+.ws-guest .ws-auth-control {
+  top: 12px;
+  right: 12px;
+}
+
+.ws-guest .ws-auth-body {
+  max-width: 370px;
+}
+
+.ws-guest .ws-login-logo {
+  width: 148px;
+  margin-bottom: 24px;
+}
+
+.ws-guest .ws-step {
+  margin-bottom: 20px;
+}
+
+.ws-guest .ws-auth-body h2 {
+  font-size: clamp(24px, 2.1vw, 32px);
+}
+
+.ws-guest .ws-auth-body label[for=login-id-input] {
+  margin-top: 18px;
+}
+
+.ws-guest .ws-help {
+  margin-top: 20px;
+  padding-top: 16px;
+}
+
+@media (max-width: 900px) {
+  .ws-guest .ws-content {
+    padding: 14px;
+  }
+  .ws-guest .ws-login {
+    grid-template-columns: minmax(245px, 41%) minmax(0, 59%);
+    min-height: 500px;
+    padding: 10px;
+  }
+  .ws-guest .ws-art {
+    padding: 16px;
+  }
+  .ws-guest .ws-art .ws-clockrow b {
+    font-size: 11.5px;
+  }
+  .ws-guest .ws-auth {
+    padding: 46px 20px 28px;
+  }
+}
+
+@media (max-width: 700px) {
+  .ws-guest .ws-content {
+    padding: 0;
+    background: var(--card);
+  }
+  .ws-guest .ws-content .ws-wrap {
+    max-width: none;
+    margin: 0;
+    min-height: 100%;
+  }
+  .ws-guest .ws-login {
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+    padding: 0 0 20px;
+    gap: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .ws-guest .ws-art {
+    height: clamp(136px, 22dvh, 210px);
+    border-radius: 0;
+    padding: 14px 16px;
+    flex: none;
+  }
+  .ws-guest .ws-auth {
+    padding: 22px 20px;
+    align-items: flex-start;
+  }
+  .ws-guest .ws-login-logo {
+    width: 125px;
+    margin-bottom: 20px;
+  }
+}
+
+
+/* ==========================================================================
+   STYLE REVIEW, MISSING UTILITIES, DARK-MODE CONTRAST & MOTION SYSTEM (v5)
+   ========================================================================== */
+
+/* 1. Missing Utility Classes Referenced in Markup */
+.shadow-xs {
+  box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.06);
+}
+.dark .shadow-xs {
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.35);
+}
+.bg-white\/12 {
+  background-color: rgba(255, 255, 255, 0.12);
+}
+.dark\:bg-blue-950\/40:is(.dark *) {
+  background-color: rgba(23, 37, 84, 0.4);
+}
+.py-0\.2 {
+  padding-top: 1px;
+  padding-bottom: 1px;
+}
+.duration-250 {
+  transition-duration: 250ms;
+}
+
+/* Chart & highlight card glow */
+.panel-glow {
+  position: relative;
+  transition: border-color 0.2s ease, box-shadow 0.25s ease, transform 0.2s ease;
+}
+.panel-glow:hover {
+  border-color: rgba(15, 76, 129, 0.32);
+  box-shadow: 0 10px 28px -14px rgba(15, 76, 129, 0.24), var(--shade);
+}
+.dark .panel-glow:hover {
+  border-color: rgba(139, 201, 255, 0.32);
+  box-shadow: 0 12px 30px -14px rgba(0, 0, 0, 0.6);
+}
+
+/* 2. Log Production (#entry) 7-Field Grid Alignment & Polish */
+.ws-entry .ws-entry-form > div > span:first-child {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  padding: 0;
+  margin-bottom: 6px;
+}
+.ws-entry .ws-entry-form > button[type="submit"] {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin-top: 2px;
+  transition: background-color 0.16s ease, transform 0.12s ease, box-shadow 0.16s ease;
+}
+.ws-entry .ws-entry-form > button[type="submit"]:hover:not(:disabled) {
+  box-shadow: 0 6px 16px -6px rgba(15, 76, 129, 0.45);
+}
+.ws-entry .ws-entry-form > button[type="submit"]:active:not(:disabled) {
+  transform: scale(0.99);
+}
+.ws-log-mode .ws-entry-form > div:nth-of-type(5) {
+  grid-column: auto;
+}
+.ws-log-mode .ws-entry-form > div:nth-of-type(6) {
+  grid-column: span 2;
+}
+.ws-log-mode .ws-entry-form > button[type="submit"] {
+  grid-column: auto;
+  margin-top: 0;
+}
+@media (max-height: 880px) and (min-width: 1100px) {
+  .ws-entry .ws-entry-form > div > span:first-child {
+    margin-bottom: 4px;
+  }
+}
+@media (max-width: 700px) {
+  .ws-entry .ws-entry-form > div > span:first-child {
+    font-size: 11.5px;
+  }
+}
+
+/* Celebrations hybrid editor inline code pills & path preview row */
+.ct-panel .ct-info code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--link);
+}
+.ct-panel .ct-field > div > input[name="ctArtPath"] {
+  margin-top: 0;
+}
+.ct-panel .ct-field > div:has(> input[name="ctArtPath"]) {
+  margin-top: 6px;
+}
+
+/* 3. Dark-Mode Contrast Refinements */
+.dark .ws-status[data-status="pending"] {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+.dark .ws-status[data-status="approved"] {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+.dark .ws-status[data-status="rejected"] {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fda4af;
+}
+.dark .ct-state[data-state="Live"] {
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+}
+.dark .rc-audit-status,
+.dark .rc-audit-warning {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+}
+.dark .custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.34);
+}
+.dark .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.56);
+}
+
+/* 4. Keyframes & Motion System */
+@keyframes rcFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes rcPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.982);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes rcMenuDrop {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes rcDutyPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.48);
+  }
+  60% {
+    box-shadow: 0 0 0 5px rgba(16, 185, 129, 0);
+  }
+}
+
+@keyframes rcSceneSettle {
+  from {
+    opacity: 0.65;
+    transform: scale(1.035);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes rcRowIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* View & tab transitions (powers existing .animate-in.fade-in markup) */
+.animate-in.fade-in {
+  animation: rcFadeUp 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Login entrance & artwork settle */
+.ws-guest .ws-login {
+  animation: rcPanelIn 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.ws-guest .ws-art .rc-scene {
+  animation: rcSceneSettle 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Modals, dialogs & floating menus */
+.rc-leave-panel,
+.v6-logout,
+.ws-dialog section {
+  animation: rcPanelIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.ws-person-menu,
+.v6-sync-menu,
+.ws-breakmenu,
+.ra-panel,
+.rc-picker,
+.rc-approval-note {
+  transform-origin: top right;
+  animation: rcMenuDrop 0.16s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.ws-shift .ws-breakmenu,
+.ra-range {
+  transform-origin: top left;
+}
+
+/* Live duty status breathing indicator */
+.rc-shift-v2 .rc-sc-duty[data-state="on"] i {
+  animation: rcDutyPulse 2.4s ease-out infinite;
+}
+
+/* Smooth progress bars & meters */
+.v6-progress i,
+.at-track i,
+.rc-log-length > i > i,
+.rc-timeline-track > span {
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Smooth chevron & icon rotations */
+.ws-identity > svg,
+.sv-chevron,
+.ws-person-settings summary svg:last-child,
+.rd-toggle svg,
+.v6-line button svg {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Interactive cards, nav & control micro-interactions */
+.ws-tabs button,
+.ws-dates button,
+.ws-requests button,
+.ws-compactlink,
+.ws-primary,
+.sv-action,
+.sv-plain,
+.ct-primary,
+.ct-secondary,
+.rd-add,
+.rc-plain,
+.rc-arrow,
+.ra-button,
+.at-btn,
+.at-open,
+.at-day,
+.ws-iconbtn,
+.ws-search,
+.rc-holiday {
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.18s ease, transform 0.14s ease;
+}
+
+.ws-admin-landing .rc-card,
+.sv-docs .sv-tile {
+  transition: border-color 0.18s ease, box-shadow 0.2s ease, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.ws-admin-landing .rc-card:hover,
+.sv-docs .sv-tile:hover {
+  transform: translateY(-2px);
+  border-color: rgba(15, 76, 129, 0.28);
+  box-shadow: 0 10px 24px -14px rgba(15, 76, 129, 0.25);
+}
+.dark .ws-admin-landing .rc-card:hover,
+.dark .sv-docs .sv-tile:hover {
+  border-color: rgba(139, 201, 255, 0.3);
+  box-shadow: 0 12px 28px -14px rgba(0, 0, 0, 0.55);
+}
+
+.ws-dates button:hover,
+.at-day:not(:disabled):hover {
+  transform: translateY(-1px);
+}
+
+:is(.ws-primary, .sv-action, .ct-primary, .rd-add, .at-open):active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.ws-navitem:hover > svg {
+  transform: translateX(1.5px);
+}
+.ws-navitem > svg {
+  transition: transform 0.15s ease, color 0.15s ease;
+}
+
+/* Smooth appear for saved shift production log entries */
+#entry .space-y-1\.5 > div {
+  animation: rcRowIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Smooth table row hover */
+.app-surface .ws-content table tbody tr {
+  transition: background-color 0.13s ease;
+}
+
+/* Final accessibility guardrail: disable all animations/transitions if user prefers reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
