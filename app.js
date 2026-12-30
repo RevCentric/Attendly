@@ -357,7 +357,7 @@ function rcClearPrivate(m){
     if(!m.userSession&&!m.isAdminAuthenticated){m.attendanceData={};m.punchLogs={};m.ytdStats={}}
     for(const k of [...Object.values(m._hrTableStateMap),'employeeDocuments','compOffRequests','policyAcknowledgements',
         'kudosFeed','productionLogs','leaveRequests','auditLogs','userExceptionHistory'])if(k!=='memberProfiles')m[k]=[];
-    m.activePayslipModal=null;m.payReview=null;m.editingOwn=false;m.editingCtcScheduleId='';
+    m.activePayslipModal=null;m.payReview=null;m.editingOwn=false;m.editingCtcScheduleId='';m.editingProdId=null;
     m.selectedProfileMemberId='';m.profileForm={};m.payReadError=true;m.payHistoryReadError=true;
     m.initPayslipFeeder(m.userSession?.id);
 }
@@ -655,6 +655,7 @@ window.attendanceApp = () => {
             generateId: generateSecureId,
             parseTimeToMins,
             loadScriptOnce,
+            ensureXLSX,
             logDebug,
             config: RC_CONFIG
         });
@@ -5977,6 +5978,24 @@ if (duration <= 0 || duration > 720) {
             this.departments = this.departments.map(d => d === oldName ? newName : d);
             await this.upsertConfigCloud('departments', this.departments);
 
+            if (this.targetQuotas && typeof this.targetQuotas === 'object') {
+                let qChanged = false;
+                const nextQuotas = {};
+                for (const [k, v] of Object.entries(this.targetQuotas)) {
+                    if (k.startsWith(oldName + '::')) {
+                        nextQuotas[newName + k.slice(oldName.length)] = v;
+                        qChanged = true;
+                    } else {
+                        nextQuotas[k] = v;
+                    }
+                }
+                if (qChanged) {
+                    this.targetQuotas = nextQuotas;
+                    try { localStorage.setItem('rc_target_quotas', JSON.stringify(this.targetQuotas)); } catch {}
+                    await this.upsertConfigCloud('target_quotas', this.targetQuotas);
+                }
+            }
+
             const [{ error: mDeptErr }, { error: hDeptErr }] = await Promise.all([
                 this.supabase.from('members').update({ dept: newName }).eq('dept', oldName),
                 this.supabase.from('holidays').update({ dept: newName }).eq('dept', oldName)
@@ -5994,6 +6013,10 @@ if (duration <= 0 || duration > 720) {
         },
         async removeDept(dept) {
             if (!this.hasWriteAccess('master')) return this.showNote("Read-only access for Master Config", "error");
+            const mappedQuotas = this.getDeptQuotaEntries?.(dept) || [];
+            if (mappedQuotas.length > 0) {
+                return this.showNote(`Cannot remove "${dept}": used by ${mappedQuotas.length} target quota(s)`, "error", 7000);
+            }
             if (this.isDeleteBlocked(dept, await this.getConfigUsage('dept', dept))) return;
             this.departments = this.departments.filter(d => d !== dept);
             if (this.editingDept === dept) this.cancelEditDept();
@@ -6656,17 +6679,20 @@ if (duration <= 0 || duration > 720) {
 
         const extensions = {
             // ================= NEW REACTIVE STATE =================
-            // Master Config: Workstream, Client, Target Quota
+            // Master Config: Clients, Workstreams (global), Target Quotas (Dept + Client + Workstream)
             workstreams: (() => { try { return JSON.parse(localStorage.getItem('rc_workstreams')) || ['General']; } catch { return ['General']; } })(),
             clients: (() => { try { return JSON.parse(localStorage.getItem('rc_clients')) || ['Default Client']; } catch { return ['Default Client']; } })(),
             targetQuotas: (() => { try { return JSON.parse(localStorage.getItem('rc_target_quotas')) || {}; } catch { return {}; } })(),
             newWorkstreamName: '',
             newClientName: '',
-            quotaDraft: { client: '', workstream: '', quota: 0 },
+            editingQuotaKey: '',
+            quotaDraft: { dept: '', client: '', workstream: '', quota: 0 },
 
             // Production Log
             productionLogs: [],
-            productionForm: { date: '', client: '', workstream: '', volume: '', hoursWorked: '', notes: '' },
+            editingProdId: null,
+            prodBusy: false,
+            productionForm: { date: '', dept: '', client: '', workstream: '', volume: '', hoursPart: '', minsPart: '', notes: '' },
             prodRangeStart: '',
             prodRangeEnd: '',
             prodReviewFilter: 'all',
@@ -6692,6 +6718,253 @@ if (duration <= 0 || duration > 720) {
                 return !(this.prodExemptEmps || []).includes(member.id);
             },
 
+            // --- 1. Employee Roster department + Target Quota driven Sys Config lookups ---
+            getEmployeeRosterDept(member = this.userSession) {
+                if (!member) return '';
+                const rosterRec = (this.members || []).find(
+                    m => m.id === member.id || (member.empId && m.empId === member.empId)
+                );
+                return String(rosterRec?.dept || member.dept || '').trim();
+            },
+
+            getDeptQuotaEntries(dept) {
+                const target = String(dept || '').trim().toLowerCase();
+                if (!target) return [];
+                const rows = [];
+                for (const [key, val] of Object.entries(this.targetQuotas || {})) {
+                    const parts = String(key || '').split('::');
+                    if (parts.length === 3 && parts[0].trim().toLowerCase() === target) {
+                        rows.push({
+                            key,
+                            dept: parts[0].trim(),
+                            client: parts[1].trim(),
+                            workstream: parts[2].trim(),
+                            quota: Math.max(0, Number(val || 0))
+                        });
+                    }
+                }
+                return rows;
+            },
+
+            getClientsForDept(dept) {
+                const seen = new Set();
+                const list = [];
+                for (const row of this.getDeptQuotaEntries(dept)) {
+                    if (row.client && !seen.has(row.client)) {
+                        seen.add(row.client);
+                        list.push(row.client);
+                    }
+                }
+                return list.sort((a, b) => a.localeCompare(b));
+            },
+
+            getWorkstreamsForDept(dept, client = '') {
+                const clientNorm = String(client || '').trim().toLowerCase();
+                const seen = new Set();
+                const list = [];
+                for (const row of this.getDeptQuotaEntries(dept)) {
+                    if (clientNorm && row.client.toLowerCase() !== clientNorm) continue;
+                    if (row.workstream && !seen.has(row.workstream)) {
+                        seen.add(row.workstream);
+                        list.push(row.workstream);
+                    }
+                }
+                return list.sort((a, b) => a.localeCompare(b));
+            },
+
+            getProdFormClientOptions() {
+                const list = this.getClientsForDept(this.productionForm?.dept);
+                const cur = String(this.productionForm?.client || '').trim();
+                if (this.editingProdId && cur && !list.includes(cur)) {
+                    return [cur, ...list];
+                }
+                return list;
+            },
+
+            getProdFormWorkstreamOptions() {
+                const list = this.getWorkstreamsForDept(this.productionForm?.dept, this.productionForm?.client);
+                const cur = String(this.productionForm?.workstream || '').trim();
+                if (this.editingProdId && cur && !list.includes(cur)) {
+                    return [cur, ...list];
+                }
+                return list;
+            },
+
+            onProdDeptChange(autoPickSingle = true) {
+                const f = this.productionForm;
+                if (!f) return;
+                const allowedClients = this.getClientsForDept(f.dept);
+                if (f.client && !allowedClients.includes(f.client)) {
+                    f.client = '';
+                }
+                if (autoPickSingle && !this.editingProdId && !f.client && allowedClients.length === 1) {
+                    f.client = allowedClients[0];
+                }
+                this.onProdClientChange(autoPickSingle);
+            },
+
+            onProdClientChange(autoPickSingle = true) {
+                const f = this.productionForm;
+                if (!f) return;
+                const allowedWs = this.getWorkstreamsForDept(f.dept, f.client);
+                if (f.workstream && !allowedWs.includes(f.workstream)) {
+                    f.workstream = '';
+                }
+                if (autoPickSingle && !this.editingProdId && !f.workstream && f.client && allowedWs.length === 1) {
+                    f.workstream = allowedWs[0];
+                }
+            },
+
+            syncProdFormFromRoster() {
+                if (this.editingProdId || !this.userSession) return;
+                const rosterDept = this.getEmployeeRosterDept(this.userSession);
+                if (!this.productionForm.date) {
+                    this.productionForm.date = this.getActiveShiftDate();
+                }
+                if (!this.productionForm.dept && rosterDept) {
+                    this.productionForm.dept = rosterDept;
+                }
+                if (this.productionForm.dept) {
+                    const allowedClients = this.getClientsForDept(this.productionForm.dept);
+                    if (!this.productionForm.client && allowedClients.length === 1) {
+                        this.productionForm.client = allowedClients[0];
+                    }
+                    if (this.productionForm.client) {
+                        const allowedWs = this.getWorkstreamsForDept(this.productionForm.dept, this.productionForm.client);
+                        if (!this.productionForm.workstream && allowedWs.length === 1) {
+                            this.productionForm.workstream = allowedWs[0];
+                        }
+                    }
+                }
+            },
+
+            // --- 2 & 4. Shift punch-out & approved/rejected lock rules ---
+            get isActiveShiftPunchedOut() {
+                if (!this.userSession) return false;
+                const activeDate = this.getActiveShiftDate();
+                return Boolean(this.punchLogs?.[activeDate]?.[this.userSession.id]?.out);
+            },
+
+            canEditProductionLog(log) {
+                if (!log || !this.userSession || this.isImpersonating) return false;
+                if ((log.memberId || log.member_id) !== this.userSession.id) return false;
+                const status = String(log.status || 'pending').toLowerCase();
+                if (status === 'approved') return false;
+                const workDate = log.workDate || log.work_date;
+                if (this.isDateLocked?.(workDate)) return false;
+                if (status === 'rejected') return true;
+                return workDate === this.getActiveShiftDate() && !this.isActiveShiftPunchedOut;
+            },
+
+            // --- 3. Optional Hours + Mins (no auto-fill, no 0.5 step) ---
+            getFormHoursDecimal() {
+                const f = this.productionForm || {};
+                const hStr = String(f.hoursPart ?? '').trim();
+                const mStr = String(f.minsPart ?? '').trim();
+                if (!hStr && !mStr) return 0;
+                const hrs = hStr ? Number(hStr) : 0;
+                const mins = mStr ? Number(mStr) : 0;
+                if (!Number.isFinite(hrs) || !Number.isFinite(mins) || hrs < 0 || mins < 0) return 0;
+                const totalMins = Math.round(hrs * 60 + mins);
+                return totalMins > 0 ? Number((totalMins / 60).toFixed(4)) : 0;
+            },
+
+            formatHoursMins(decimalHrs) {
+                const totalMins = Math.round(Number(decimalHrs || 0) * 60);
+                if (totalMins <= 0) return '—';
+                const h = Math.floor(totalMins / 60);
+                const m = totalMins % 60;
+                if (h > 0 && m > 0) return `${h}h ${m}m`;
+                if (h > 0) return `${h}h`;
+                return `${m}m`;
+            },
+
+            // --- 5. Partial-shift target pro-rating ---
+            getShiftTargetContext(memberOrId = this.userSession, workDate = this.getActiveShiftDate()) {
+                const member = typeof memberOrId === 'object' ? memberOrId : this.resolveMember?.(memberOrId);
+                const mId = member?.id || (typeof memberOrId === 'string' ? memberOrId : this.userSession?.id);
+                const attCode = mId && workDate ? this.attendanceData?.[workDate]?.[mId] : null;
+                const leaveCode = member && workDate ? this.getApprovedLeaveForDate?.(member, workDate)?.type : null;
+
+                const partialCodes = new Set(['1p', '2p', 'h', 'loph', 'lop1', 'lop2']);
+                let effectiveCode = attCode || leaveCode || 'p';
+                if (partialCodes.has(attCode) && partialCodes.has(leaveCode)) {
+                    const rA = getStatusRule(attCode)?.requiredMins ?? FULL_SHIFT_MINS;
+                    const rL = getStatusRule(leaveCode)?.requiredMins ?? FULL_SHIFT_MINS;
+                    effectiveCode = rL < rA ? leaveCode : attCode;
+                } else if (partialCodes.has(attCode)) {
+                    effectiveCode = attCode;
+                } else if (partialCodes.has(leaveCode)) {
+                    effectiveCode = leaveCode;
+                }
+
+                const rule = getStatusRule(effectiveCode) || STATUS_RULES.p;
+                const isPartial = rule.requiredMins > 0 && rule.requiredMins < FULL_SHIFT_MINS;
+                const factor = isPartial ? rule.targetFactor : 1;
+                const requiredMins = isPartial ? rule.requiredMins : FULL_SHIFT_MINS;
+                const statusLabel = this.statusOptions?.find(s => s.id === effectiveCode)?.label || 'Full Shift';
+
+                return {
+                    code: effectiveCode,
+                    label: statusLabel,
+                    isPartial,
+                    factor,
+                    requiredMins,
+                    requiredHours: Number((requiredMins / 60).toFixed(2))
+                };
+            },
+
+            getEffectiveTargetQuota(client, workstream, dept = '', memberOrId = this.userSession, workDate = this.getActiveShiftDate()) {
+                const base = this.getTargetQuota(client, workstream, dept);
+                if (base <= 0) return 0;
+                const { factor } = this.getShiftTargetContext(memberOrId, workDate);
+                return Math.max(1, Math.round(base * factor));
+            },
+
+            // --- 6. Hours-first Target % calculation ---
+            getProductionRowBasis(row) {
+                return Number(row?.hoursWorked || row?.hours_worked || 0) > 0 ? 'hours' : 'qty';
+            },
+
+            getProductionRowTargetPct(row) {
+                if (!row) return 0;
+                const hrs = Number(row.hoursWorked || row.hours_worked || 0);
+                if (hrs > 0) {
+                    const { requiredHours } = this.getShiftTargetContext(
+                        row.memberId || row.member_id,
+                        row.workDate || row.work_date
+                    );
+                    return requiredHours > 0 ? Number(((hrs / requiredHours) * 100).toFixed(1)) : 0;
+                }
+                const target = Number(row.targetQuota ?? row.target_units ?? 0);
+                const vol = Number(row.volume ?? row.units_completed ?? 0);
+                return target > 0 ? Number(((vol / target) * 100).toFixed(1)) : 0;
+            },
+
+            get prodFormPreviewPct() {
+                const f = this.productionForm || {};
+                const workDate = f.date || this.getActiveShiftDate();
+                const hrs = this.getFormHoursDecimal();
+                if (hrs > 0) {
+                    const { requiredHours } = this.getShiftTargetContext(this.userSession, workDate);
+                    return {
+                        basis: 'hours',
+                        pct: requiredHours > 0 ? Number(((hrs / requiredHours) * 100).toFixed(1)) : 0,
+                        detail: `${this.formatHoursMins(hrs)} / ${requiredHours}h`
+                    };
+                }
+                const effQuota = this.getEffectiveTargetQuota(f.client, f.workstream, f.dept, this.userSession, workDate);
+                const vol = Number(f.volume || 0);
+                if (effQuota > 0 && vol > 0) {
+                    return {
+                        basis: 'qty',
+                        pct: Number(((vol / effQuota) * 100).toFixed(1)),
+                        detail: `${vol} / ${effQuota} units`
+                    };
+                }
+                return null;
+            },
+
             getActiveProductionLogs() {
                 if (!this.userSession) return [];
                 const activeDate = this.getActiveShiftDate();
@@ -6706,20 +6979,9 @@ if (duration <= 0 || duration > 720) {
 
             getDailyProductionTarget(logsForDay) {
                 const rows = Array.isArray(logsForDay) ? logsForDay : [];
-                if (!rows.length) return 0;
-                const totalHrs = rows.reduce((s, r) => s + Math.max(0, Number(r.hoursWorked || r.hours_worked || 0)), 0);
-                if (totalHrs > 0) {
-                    return Math.round(
-                        rows.reduce((s, r) => {
-                            const quota = Number(r.targetQuota ?? this.getTargetQuota(r.client, r.workstream) ?? 0);
-                            const hrs = Math.max(0, Number(r.hoursWorked || r.hours_worked || 0));
-                            return s + quota * (hrs / totalHrs);
-                        }, 0)
-                    );
-                }
-                return Math.round(
-                    rows.reduce((s, r) => s + Number(r.targetQuota ?? this.getTargetQuota(r.client, r.workstream) ?? 0), 0) / rows.length
-                );
+                const qtyRows = rows.filter(r => this.getProductionRowBasis(r) === 'qty' && Number(r.targetQuota || 0) > 0);
+                if (!qtyRows.length) return 0;
+                return Math.round(qtyRows.reduce((s, r) => s + Number(r.targetQuota || 0), 0) / qtyRows.length);
             },
 
             get isProductionInfoComplete() {
@@ -6727,28 +6989,58 @@ if (duration <= 0 || duration > 720) {
                 if (!this.isProductionMandatoryForMember(this.userSession)) return true;
                 const logs = this.getActiveProductionLogs();
                 if (!logs.length) return false;
-                const totalVol = logs.reduce((s, r) => s + Number(r.volume || 0), 0);
-                return totalVol > 0 && logs.every(r => String(r.client || '').trim() && String(r.workstream || '').trim());
+                const hasOutput = logs.some(r => Number(r.volume || 0) > 0 || Number(r.hoursWorked || 0) > 0);
+                return hasOutput && logs.every(r => String(r.client || '').trim() && String(r.workstream || '').trim());
             },
 
             get punchOutBlockedReason() {
                 if (this.isProductionInfoComplete) return '';
-                return 'Complete Client, Workstream, and Volume in Production Log before Punch Out.';
+                return 'Complete Dept, Client, Workstream, and Volume (or Hours + Remark) in Production Log before Punch Out.';
             },
 
-            getQuotaKey(client, workstream) {
-                return `${String(client || '').trim()}::${String(workstream || '').trim()}`;
+            getQuotaKey(client, workstream, dept = '') {
+                const c = String(client || '').trim();
+                const w = String(workstream || '').trim();
+                const d = String(dept || '').trim();
+                return d ? `${d}::${c}::${w}` : `${c}::${w}`;
             },
 
-            getTargetQuota(client, workstream) {
-                const key = this.getQuotaKey(client, workstream);
-                return Number(this.targetQuotas?.[key] ?? 0);
+            getTargetQuota(client, workstream, dept = '') {
+                const c = String(client || '').trim();
+                const w = String(workstream || '').trim();
+                const d = String(dept || '').trim();
+                if (!c || !w) return 0;
+                if (d) {
+                    const deptKey = `${d}::${c}::${w}`;
+                    if (this.targetQuotas && Object.prototype.hasOwnProperty.call(this.targetQuotas, deptKey)) {
+                        return Number(this.targetQuotas[deptKey] ?? 0);
+                    }
+                    // Case-insensitive match fallback
+                    const targetLow = deptKey.toLowerCase();
+                    for (const [k, v] of Object.entries(this.targetQuotas || {})) {
+                        if (String(k).toLowerCase() === targetLow) return Number(v ?? 0);
+                    }
+                }
+                const legacyKey = `${c}::${w}`;
+                return Number(this.targetQuotas?.[legacyKey] ?? 0);
+            },
+
+            formatQuotaKeyLabel(key) {
+                const parts = String(key || '').split('::');
+                return parts.length === 3 ? `[${parts[0]}] ${parts[1]} · ${parts[2]}` : parts.join(' · ');
+            },
+
+            isLegacyQuotaKey(key) {
+                return String(key || '').split('::').length !== 3;
             },
 
             addWorkstream() {
                 if (!this.hasWriteAccess('master')) return this.showNote('Read-only access for Master Config', 'error');
-                const name = (this.newWorkstreamName || '').trim();
-                if (!name || this.workstreams.includes(name)) return;
+                const name = String(this.newWorkstreamName || '').trim();
+                if (!name) return this.showNote('Enter a workstream name', 'error');
+                if (this.workstreams.some(w => w.toLowerCase() === name.toLowerCase())) {
+                    return this.showNote('Workstream already exists', 'error');
+                }
                 this.workstreams = [...this.workstreams, name];
                 try { localStorage.setItem('rc_workstreams', JSON.stringify(this.workstreams)); } catch {}
                 this.upsertConfigCloud('workstreams', this.workstreams);
@@ -6758,6 +7050,14 @@ if (duration <= 0 || duration > 720) {
 
             async removeWorkstream(name) {
                 if (!this.hasWriteAccess('master')) return this.showNote('Read-only access for Master Config', 'error');
+                const inQuotas = Object.keys(this.targetQuotas || {}).some(k => {
+                    const parts = k.split('::');
+                    const ws = parts.length === 3 ? parts[2] : parts[1];
+                    return ws === name;
+                });
+                if (inQuotas) {
+                    return this.showNote(`Cannot remove "${name}": used in Target Quotas. Remove those quotas first.`, 'error', 7000);
+                }
                 if (this.isDeleteBlocked(name, await this.getConfigUsage('workstream', name))) return;
                 this.workstreams = this.workstreams.filter(w => w !== name);
                 try { localStorage.setItem('rc_workstreams', JSON.stringify(this.workstreams)); } catch {}
@@ -6768,7 +7068,7 @@ if (duration <= 0 || duration > 720) {
             addClient() {
                 if (!this.hasWriteAccess('master')) return this.showNote('Read-only access for Master Config', 'error');
                 const name = (this.newClientName || '').trim();
-                if (!name || this.clients.includes(name)) return;
+                if (!name || this.clients.some(c => c.toLowerCase() === name.toLowerCase())) return;
                 this.clients = [...this.clients, name];
                 try { localStorage.setItem('rc_clients', JSON.stringify(this.clients)); } catch {}
                 this.upsertConfigCloud('clients', this.clients);
@@ -6778,6 +7078,14 @@ if (duration <= 0 || duration > 720) {
 
             async removeClient(name) {
                 if (!this.hasWriteAccess('master')) return this.showNote('Read-only access for Master Config', 'error');
+                const inQuotas = Object.keys(this.targetQuotas || {}).some(k => {
+                    const parts = k.split('::');
+                    const cl = parts.length === 3 ? parts[1] : parts[0];
+                    return cl === name;
+                });
+                if (inQuotas) {
+                    return this.showNote(`Cannot remove "${name}": used in Target Quotas. Remove those quotas first.`, 'error', 7000);
+                }
                 if (this.isDeleteBlocked(name, await this.getConfigUsage('client', name))) return;
                 this.clients = this.clients.filter(c => c !== name);
                 try { localStorage.setItem('rc_clients', JSON.stringify(this.clients)); } catch {}
@@ -6785,38 +7093,212 @@ if (duration <= 0 || duration > 720) {
                 this.showNote('Client removed', 'success');
             },
 
+            editTargetQuota(key, val) {
+                if (!this.hasWriteAccess('master')) return this.showNote('Read-only access for Master Config', 'error');
+                const parts = String(key || '').split('::');
+                this.editingQuotaKey = key;
+                if (parts.length === 3) {
+                    this.quotaDraft = { dept: parts[0], client: parts[1], workstream: parts[2], quota: Number(val || 0) };
+                } else {
+                    this.quotaDraft = { dept: '', client: parts[0] || '', workstream: parts[1] || '', quota: Number(val || 0) };
+                }
+            },
+
+            cancelEditTargetQuota() {
+                this.editingQuotaKey = '';
+                this.quotaDraft = { dept: '', client: '', workstream: '', quota: 0 };
+            },
+
             saveTargetQuota() {
                 if (!this.hasWriteAccess('master')) return this.showNote('Read-only access for Master Config', 'error');
-                const { client, workstream, quota } = this.quotaDraft || {};
+                const { dept, client, workstream, quota } = this.quotaDraft || {};
+                if (!dept) return this.showNote('Select a Department', 'error');
                 if (!client || !workstream) return this.showNote('Select both Client and Workstream', 'error');
-                const key = this.getQuotaKey(client, workstream);
-                this.targetQuotas = { ...this.targetQuotas, [key]: Math.max(0, Number(quota || 0)) };
+                const key = this.getQuotaKey(client, workstream, dept);
+                const next = { ...(this.targetQuotas || {}) };
+                if (this.editingQuotaKey && this.editingQuotaKey !== key) {
+                    delete next[this.editingQuotaKey];
+                }
+                next[key] = Math.max(0, Number(quota || 0));
+                this.targetQuotas = next;
+                this.editingQuotaKey = '';
+                this.quotaDraft = { dept, client, workstream: '', quota: 0 };
                 try { localStorage.setItem('rc_target_quotas', JSON.stringify(this.targetQuotas)); } catch {}
                 this.upsertConfigCloud('target_quotas', this.targetQuotas);
                 this.showNote('Target quota saved', 'success');
             },
 
-            async submitProductionLog() {
-                if (!this.userSession || this.isImpersonating) return;
-                const f = this.productionForm || {};
-                const workDate = this.getActiveShiftDate();
-                this.productionForm.date = workDate;
-                const unitsCompleted = Math.round(Number(f.volume));
-                if (!f.client || !f.workstream || !Number.isFinite(unitsCompleted) || unitsCompleted <= 0) {
-                    return this.showNote('Client, Workstream, and positive Volume are required', 'error');
+            removeTargetQuota(key) {
+                if (!this.hasWriteAccess('master')) return this.showNote('Read-only access for Master Config', 'error');
+                if (!key || !Object.prototype.hasOwnProperty.call(this.targetQuotas || {}, key)) return;
+                const next = { ...(this.targetQuotas || {}) };
+                delete next[key];
+                this.targetQuotas = next;
+                if (this.editingQuotaKey === key) this.cancelEditTargetQuota();
+                try { localStorage.setItem('rc_target_quotas', JSON.stringify(this.targetQuotas)); } catch {}
+                this.upsertConfigCloud('target_quotas', this.targetQuotas);
+                this.showNote('Target quota removed', 'success');
+            },
+
+            resetProductionForm() {
+                this.editingProdId = null;
+                const rosterDept = this.getEmployeeRosterDept(this.userSession);
+                this.productionForm = {
+                    date: this.getActiveShiftDate(),
+                    dept: rosterDept,
+                    client: '',
+                    workstream: '',
+                    volume: '',
+                    hoursPart: '',
+                    minsPart: '',
+                    notes: ''
+                };
+                if (rosterDept) this.onProdDeptChange(true);
+            },
+
+            startEditProductionLog(log) {
+                if (!this.canEditProductionLog(log)) {
+                    const st = String(log?.status || '').toLowerCase();
+                    if (st === 'approved') return this.showNote('Approved logs are locked and cannot be edited.', 'error');
+                    if (this.isActiveShiftPunchedOut) return this.showNote('Shift already punched out — logs can no longer be edited.', 'error');
+                    return this.showNote('This production log cannot be edited.', 'error');
                 }
-                const rawQuota = Number(this.getTargetQuota(f.client, f.workstream) || 0);
-                const targetUnits = Math.max(1, Math.round(rawQuota));
-                const rawAccuracy = rawQuota > 0 ? (unitsCompleted / rawQuota) * 100 : 0;
-                const accuracyPct = Number(Math.min(100, Math.max(0, rawAccuracy)).toFixed(2));
-                const manualHrs = Number(f.hoursWorked || 0);
-                const hoursWorked = manualHrs > 0 ? Number(manualHrs.toFixed(2)) : Number(((this.liveActiveMins || 0) / 60).toFixed(2));
-                const existing = (this.productionLogs || []).find(
+                const totalMins = Math.round(Number(log.hoursWorked || 0) * 60);
+                this.editingProdId = log.id;
+                this.productionForm = {
+                    date: log.workDate || this.getActiveShiftDate(),
+                    dept: log.dept || this.getEmployeeRosterDept(this.userSession),
+                    client: log.client || '',
+                    workstream: log.workstream || '',
+                    volume: log.volume ?? '',
+                    hoursPart: totalMins > 0 ? Math.floor(totalMins / 60) : '',
+                    minsPart: totalMins > 0 ? (totalMins % 60) : '',
+                    notes: log.notes || ''
+                };
+                if (typeof this.go === 'function' && this.workPane !== 'day') this.go('entry');
+                setTimeout(() => document.getElementById('entry')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+            },
+
+            cancelEditProductionLog() {
+                this.resetProductionForm();
+            },
+
+            async deleteProductionLog(logId) {
+                const target = (this.productionLogs || []).find(p => p.id === logId);
+                if (!this.canEditProductionLog(target) || String(target?.status || '').toLowerCase() === 'rejected') {
+                    return this.showNote('This production log cannot be deleted.', 'error');
+                }
+                if (this.prodBusy) return;
+                this.prodBusy = true;
+                try {
+                    const { error } = await this.supabase
+                        .from('production_logs')
+                        .delete()
+                        .eq('id', logId)
+                        .eq('member_id', this.userSession.id)
+                        .neq('status', 'approved');
+                    if (error) throw error;
+                    this.productionLogs = (this.productionLogs || []).filter(p => p.id !== logId);
+                    if (this.editingProdId === logId) this.resetProductionForm();
+                    this.showNote('Production log removed', 'success');
+                } catch (e) {
+                    logDebug('production_logs delete failed:', e?.message);
+                    this.showNote(`Failed to delete log: ${e?.message || 'Try again'}`, 'error');
+                } finally {
+                    this.prodBusy = false;
+                }
+            },
+
+            async submitProductionLog() {
+                if (!this.userSession || this.isImpersonating || this.prodBusy) return;
+                const f = this.productionForm || {};
+                const editingRow = this.editingProdId
+                    ? (this.productionLogs || []).find(p => p.id === this.editingProdId)
+                    : null;
+                const workDate = editingRow?.workDate || this.getActiveShiftDate();
+                const isRejectedResubmit = String(editingRow?.status || '').toLowerCase() === 'rejected';
+
+                if (this.isDateLocked?.(workDate)) {
+                    return this.showNote('Payroll month is locked — production logs cannot be modified.', 'error');
+                }
+                if (workDate === this.getActiveShiftDate() && this.isActiveShiftPunchedOut && !isRejectedResubmit) {
+                    return this.showNote('Shift already punched out — production logs can only be edited prior to punch out.', 'error');
+                }
+
+                const chosenDept = String(f.dept || '').trim();
+                const chosenClient = String(f.client || '').trim();
+                const chosenWorkstream = String(f.workstream || '').trim();
+                const notes = String(f.notes || '').trim();
+
+                if (!chosenDept || !chosenClient || !chosenWorkstream) {
+                    return this.showNote('Department, Client, and Workstream are required.', 'error');
+                }
+                const allowedWs = this.getWorkstreamsForDept(chosenDept, chosenClient);
+                const matchesEditingCombo = Boolean(
+                    editingRow &&
+                    String(editingRow.dept || '') === chosenDept &&
+                    String(editingRow.client || '') === chosenClient &&
+                    String(editingRow.workstream || '') === chosenWorkstream
+                );
+                if (!matchesEditingCombo && !allowedWs.includes(chosenWorkstream)) {
+                    return this.showNote('Selected Client & Workstream is not configured for this department in Target Quotas.', 'error');
+                }
+
+                // Req 3: Optional Hours (0-24) and Mins (0-59), no auto-fill, no 0.5 step
+                const hStr = String(f.hoursPart ?? '').trim();
+                const mStr = String(f.minsPart ?? '').trim();
+                const rawHrs = hStr === '' ? 0 : Number(hStr);
+                const rawMins = mStr === '' ? 0 : Number(mStr);
+                if (!Number.isInteger(rawHrs) || rawHrs < 0 || rawHrs > 24 || !Number.isInteger(rawMins) || rawMins < 0 || rawMins > 59) {
+                    return this.showNote('Enter whole Hours (0–24) and Mins (0–59).', 'error');
+                }
+                const totalEnteredMins = rawHrs * 60 + rawMins;
+                if (totalEnteredMins > 1440) {
+                    return this.showNote('Total time spent cannot exceed 24 hours.', 'error');
+                }
+                const hoursWorked = totalEnteredMins > 0 ? Number((totalEnteredMins / 60).toFixed(4)) : 0;
+
+                // Req 6: Hours provided -> remark mandatory, volume optional (>= 0); else volume must be > 0
+                const vStr = String(f.volume ?? '').trim();
+                const rawVol = vStr === '' ? 0 : Math.round(Number(vStr));
+                if (!Number.isFinite(rawVol) || rawVol < 0) {
+                    return this.showNote('Volume cannot be negative.', 'error');
+                }
+                if (hoursWorked > 0) {
+                    if (!notes) {
+                        return this.showNote('Remark is required whenever Hours / Mins spent is entered.', 'error');
+                    }
+                } else if (rawVol <= 0) {
+                    return this.showNote('Enter a positive Volume, or enter Hours / Mins spent with a Remark.', 'error');
+                }
+
+                const matchingPair = (this.productionLogs || []).find(
                     p => (p.memberId || p.member_id) === this.userSession.id &&
                          (p.workDate || p.work_date) === workDate &&
-                         String(p.client || '') === String(f.client || '') &&
-                         String(p.workstream || '') === String(f.workstream || '')
+                         String(p.dept || '') === chosenDept &&
+                         String(p.client || '') === chosenClient &&
+                         String(p.workstream || '') === chosenWorkstream
                 );
+                if (editingRow && matchingPair && matchingPair.id !== editingRow.id) {
+                    return this.showNote('An entry for this Dept, Client & Workstream already exists today. Edit that entry directly.', 'error');
+                }
+                const existing = editingRow || matchingPair || null;
+
+                // Req 4: Lock approved rows; reset rejected rows to pending on resubmit
+                const prevStatus = String(existing?.status || '').toLowerCase();
+                if (prevStatus === 'approved') {
+                    return this.showNote('Approved production logs are locked and cannot be edited.', 'error');
+                }
+                const nextStatus = 'pending';
+
+                // Req 5 & 6: Partial-shift pro-rated quota + hours-first %
+                const effQuota = this.getEffectiveTargetQuota(chosenClient, chosenWorkstream, chosenDept, this.userSession, workDate);
+                const shiftCtx = this.getShiftTargetContext(this.userSession, workDate);
+                const rawPct = hoursWorked > 0
+                    ? (shiftCtx.requiredHours > 0 ? (hoursWorked / shiftCtx.requiredHours) * 100 : 0)
+                    : (effQuota > 0 ? (rawVol / effQuota) * 100 : 0);
+                const accuracyPct = Number(Math.min(100, Math.max(0, rawPct)).toFixed(2));
+
                 const uuidFallback = () => {
                     if (window.RCUtils?.generateId) return window.RCUtils.generateId();
                     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
@@ -6835,22 +7317,23 @@ if (duration <= 0 || duration > 720) {
                     memberId: this.userSession.id,
                     empId: this.userSession.empId,
                     memberName: this.userSession.name,
-                    dept: this.userSession.dept || 'General',
+                    dept: chosenDept,
                     workDate,
-                    client: f.client,
-                    workstream: f.workstream,
-                    volume: unitsCompleted,
-                    targetQuota: targetUnits,
+                    client: chosenClient,
+                    workstream: chosenWorkstream,
+                    volume: rawVol,
+                    targetQuota: effQuota,
                     accuracyPct,
                     hoursWorked,
-                    notes: (f.notes || '').trim(),
-                    status: existing?.status || 'pending',
-                    managerRemark: existing?.managerRemark || '',
-                    reviewedByName: existing?.reviewedByName || '',
-                    reviewedAt: existing?.reviewedAt || '',
+                    notes,
+                    status: nextStatus,
+                    managerRemark: '',
+                    reviewedByName: '',
+                    reviewedAt: '',
                     createdAt
                 };
 
+                this.prodBusy = true;
                 try {
                     const { error } = await this.supabase.from('production_logs').upsert({
                         id: entry.id,
@@ -6867,40 +7350,42 @@ if (duration <= 0 || duration > 720) {
                         hours_worked: entry.hoursWorked,
                         notes: entry.notes,
                         created_at: entry.createdAt,
-                        status: entry.status
+                        status: entry.status,
+                        manager_remark: null,
+                        reviewed_by_name: null,
+                        reviewed_at: null
                     }, { onConflict: 'id' });
                     if (error) throw error;
 
                     this.productionLogs = [
                         entry,
-                        ...(this.productionLogs || []).filter(p =>
-                            p.id !== entry.id &&
-                            !(
-                                (p.memberId || p.member_id) === entry.memberId &&
-                                (p.workDate || p.work_date) === entry.workDate &&
-                                String(p.client || '') === String(entry.client || '') &&
-                                String(p.workstream || '') === String(entry.workstream || '')
-                            )
-                        )
+                        ...(this.productionLogs || []).filter(p => p.id !== entry.id)
                     ];
-
+                    this.resetProductionForm();
                     this.syncError = false;
-                    this.showNote('Production log saved — Punch Out is now enabled', 'success');
+                    this.showNote(
+                        prevStatus === 'rejected'
+                            ? 'Production log resubmitted for manager review'
+                            : (existing ? 'Production log updated' : 'Production log saved'),
+                        'success'
+                    );
                 } catch (e) {
                     logDebug('production_logs upsert failed:', e?.message);
                     this.syncError = true;
                     this.showNote(`Failed to save production log: ${e?.message || 'Check console'}`, 'error');
+                } finally {
+                    this.prodBusy = false;
                 }
             },
 
-            async fetchProductionLogs(batch=rcReadBatch(this)) {
+            async fetchProductionLogs(batch = rcReadBatch(this)) {
                 try {
-                    const s=rcScope(this);
-                    const ids=s.can('reviewWork')&&!this.isImpersonating?s.team:s.forFeature('entry');
-                    const data=await rcScopedRead(this,batch,'production_logs',ids,{order:'work_date',limit:300});
-                    const error=data===null;
-                    if(!batch.active())return;
-                    if (error) {this.extendedFailed=true;return}
+                    const s = rcScope(this);
+                    const ids = s.can('reviewWork') && !this.isImpersonating ? s.team : s.forFeature('entry');
+                    const data = await rcScopedRead(this, batch, 'production_logs', ids, { order: 'work_date', limit: 300 });
+                    const error = data === null;
+                    if (!batch.active()) return;
+                    if (error) { this.extendedFailed = true; return; }
                     this.productionLogs = (data || []).map(p => ({
                         id: p.id,
                         memberId: p.member_id,
@@ -6921,9 +7406,10 @@ if (duration <= 0 || duration > 720) {
                         reviewedAt: p.reviewed_at || '',
                         createdAt: p.created_at
                     }));
-
                 } catch (e) {
-                    this.extendedFailed=true;batch.flag('production_logs',e);logDebug('fetchProductionLogs error:', e?.message);
+                    this.extendedFailed = true;
+                    batch.flag('production_logs', e);
+                    logDebug('fetchProductionLogs error:', e?.message);
                 }
             },
 
@@ -6939,7 +7425,8 @@ if (duration <= 0 || duration > 720) {
                 return (this.productionLogs || [])
                     .filter(p => {
                         if (this.isAdminAuthenticated || this.isSuperUser) return true;
-                        return p.dept === actor?.dept;
+                        const homeDept = this.resolveMember?.(p.memberId)?.dept;
+                        return p.dept === actor?.dept || homeDept === actor?.dept;
                     })
                     .sort((a, b) => String(b.workDate || '').localeCompare(String(a.workDate || '')));
             },
@@ -6955,9 +7442,10 @@ if (duration <= 0 || duration > 720) {
                 });
             },
 
-            get productionPeople(){
-                return this.members.filter(m=>this.isSuperUser?rcMatch(this.prodReviewDept,m.dept):m.dept===this.activeAuthSession?.dept);
+            get productionPeople() {
+                return this.members.filter(m => this.isSuperUser ? rcMatch(this.prodReviewDept, m.dept) : m.dept === this.activeAuthSession?.dept);
             },
+
             get filteredTeamProductionLogs() {
                 const start = this.prodRangeStart || '';
                 const end = this.prodRangeEnd || '';
@@ -6969,10 +7457,10 @@ if (duration <= 0 || duration > 720) {
                     const d = String(p.workDate || '');
                     if (start && d < start) return false;
                     if (end && d > end) return false;
-                    if (!rcMatch(deptFilter,p.dept)) return false;
-                    if (!rcMatch(memberFilter,p.memberId||p.member_id)) return false;
+                    if (!rcMatch(deptFilter, p.dept)) return false;
+                    if (!rcMatch(memberFilter, p.memberId || p.member_id)) return false;
                     const st = String(p.status || 'pending').toLowerCase();
-                    if (!rcMatch(statusFilter,st)) return false;
+                    if (!rcMatch(statusFilter, st)) return false;
                     if (q) {
                         const hay = [p.memberName, p.empId, p.client, p.workstream, p.notes, p.managerRemark, p.dept]
                             .map(v => String(v || '').toLowerCase())
@@ -6983,60 +7471,35 @@ if (duration <= 0 || duration > 720) {
                 });
             },
 
-            get myProdKpis() {
-                const rows = this.filteredMyProductionLogs || [];
+            _computeProdKpis(rows) {
                 let totalVolume = 0;
                 let totalTarget = 0;
-                let accSum = 0;
-                let accCount = 0;
-
-                for (const p of rows) {
-                    const vol = Number(p.volume || 0);
-                    const tgt = Number(p.targetQuota || 0);
-                    totalVolume += vol;
-                    totalTarget += tgt;
-                    if (p.accuracyPct !== undefined && p.accuracyPct !== null && !Number.isNaN(Number(p.accuracyPct))) {
-                        accSum += Number(p.accuracyPct);
-                        accCount++;
-                    }
-                }
-
-                const avgTargetPct = totalTarget > 0 ? Number(((totalVolume / totalTarget) * 100).toFixed(1)) : 0;
-                return {
-                    totalLogs: rows.length,
-                    totalVolume,
-                    totalTarget,
-                    avgTargetPct,
-                    avgAccuracy: accCount > 0 ? Number((accSum / accCount).toFixed(1)) : 0
-                };
-            },
-
-            get prodReviewKpis() {
-                const rows = this.filteredTeamProductionLogs || [];
-                let totalVolume = 0;
-                let totalTarget = 0;
+                let totalHours = 0;
                 let pendingCount = 0;
                 let approvedCount = 0;
                 let rejectedCount = 0;
-                let accSum = 0;
-                let accCount = 0;
+                const dayTotals = new Map();
 
                 for (const p of rows) {
-                    const vol = Number(p.volume || 0);
-                    const tgt = Number(p.targetQuota || 0);
-                    totalVolume += vol;
-                    totalTarget += tgt;
+                    totalVolume += Number(p.volume || 0);
+                    totalTarget += Number(p.targetQuota || 0);
+                    totalHours += Number(p.hoursWorked || 0);
+
                     const st = String(p.status || 'pending').toLowerCase();
                     if (st === 'approved') approvedCount++;
                     else if (st === 'rejected') rejectedCount++;
                     else pendingCount++;
-                    if (p.accuracyPct !== undefined && p.accuracyPct !== null && !Number.isNaN(Number(p.accuracyPct))) {
-                        accSum += Number(p.accuracyPct);
-                        accCount++;
-                    }
+
+                    const pct = this.getProductionRowTargetPct(p);
+                    const dayKey = `${p.memberId || p.member_id}|${p.workDate || p.work_date}`;
+                    dayTotals.set(dayKey, (dayTotals.get(dayKey) || 0) + pct);
                 }
 
-                const avgTargetPct = totalTarget > 0 ? Number(((totalVolume / totalTarget) * 100).toFixed(1)) : 0;
+                const dayPcts = [...dayTotals.values()];
+                const avgTargetPct = dayPcts.length
+                    ? Number((dayPcts.reduce((a, b) => a + b, 0) / dayPcts.length).toFixed(1))
+                    : 0;
+
                 return {
                     totalLogs: rows.length,
                     pendingCount,
@@ -7044,15 +7507,25 @@ if (duration <= 0 || duration > 720) {
                     rejectedCount,
                     totalVolume,
                     totalTarget,
+                    totalHours: Number(totalHours.toFixed(4)),
                     avgTargetPct,
-                    avgAccuracy: accCount > 0 ? Number((accSum / accCount).toFixed(1)) : 0
+                    avgAccuracy: avgTargetPct
                 };
             },
 
-	async exportProdLogExcel() {
+            get myProdKpis() {
+                return this._computeProdKpis(this.filteredMyProductionLogs || []);
+            },
+
+            get prodReviewKpis() {
+                return this._computeProdKpis(this.filteredTeamProductionLogs || []);
+            },
+
+            async exportProdLogExcel() {
                 const rows = this.filteredTeamProductionLogs || [];
                 if (!rows.length) return this.showNote('No production logs to export', 'error');
-                if (!(await ensureXLSX())) return this.showNote('Failed to load Excel engine', 'error');
+                const xlsxReady = window.RCUtils?.ensureXLSX ? await window.RCUtils.ensureXLSX() : !!window.XLSX;
+                if (!xlsxReady) return this.showNote('Failed to load Excel engine', 'error');
                 const exportRows = rows.map(p => ({
                     'Date': p.workDate,
                     'Emp ID': p.empId || '',
@@ -7062,59 +7535,58 @@ if (duration <= 0 || duration > 720) {
                     'Workstream': p.workstream || '',
                     'Volume': Number(p.volume || 0),
                     'Target': Number(p.targetQuota || 0),
-                    'Target %': p.targetQuota ? Number(((Number(p.volume || 0) / Number(p.targetQuota)) * 100).toFixed(1)) : 0,
-                    'Accuracy %': Number(p.accuracyPct || 0),
+                    'Time Spent': this.formatHoursMins(p.hoursWorked),
+                    'Basis': this.getProductionRowBasis(p) === 'hours' ? 'Hours' : 'Qty',
+                    'Target %': this.getProductionRowTargetPct(p),
                     'Status': (p.status || 'pending').toUpperCase(),
                     'User Remark': p.notes || '',
-                    'Manager Remark': p.managerRemark || ''
+                    'Manager Remark': p.managerRemark || '',
+                    'Reviewed By': p.reviewedByName || ''
                 }));
                 const wb = XLSX.utils.book_new();
                 const ws = XLSX.utils.json_to_sheet(exportRows);
                 XLSX.utils.book_append_sheet(wb, ws, 'Prod_Log');
                 XLSX.writeFile(wb, `Prod_Log_${this.prodRangeStart || 'all'}_to_${this.prodRangeEnd || 'all'}.xlsx`);
                 this.showNote(`Exported ${exportRows.length} production log(s)`, 'success');
-            },	
+            },
 
             async bulkReviewProductionLogs(status, managerRemark = '') {
                 if (!this.isAdminAuthenticated && !this.isManagerOrLead) {
                     return this.showNote('Manager permission required', 'error');
                 }
-                const visible=new Set(this.filteredTeamProductionLogs.map(p=>p.id));
-                const ids = this.prodSelectedIds.filter(id=>visible.has(id));
+                const actorId = this.activeAuthSession?.id;
+                const eligible = (this.filteredTeamProductionLogs || []).filter(p =>
+                    this.prodSelectedIds.includes(p.id) &&
+                    !this.isDateLocked?.(p.workDate) &&
+                    (this.isAdminAuthenticated || p.memberId !== actorId)
+                );
+                const ids = eligible.map(p => p.id);
                 if (!ids.length) {
-                    return this.showNote('Select at least one production log', 'error');
+                    return this.showNote('No eligible (unlocked / non-self) logs selected', 'error');
                 }
                 const reviewer = this.getLeaveReviewerInfo();
                 const reviewedAt = new Date().toISOString();
                 const idSet = new Set(ids);
 
-                this.productionLogs = (this.productionLogs || []).map(p =>
-                    idSet.has(p.id)
-                        ? { ...p, status, managerRemark: managerRemark || p.managerRemark || '', reviewedByName: reviewer.name, reviewedAt }
-                        : p
-                );
-
-
                 try {
-                    const patch = {
-                        status,
-                        reviewed_by_name: reviewer.name,
-                        reviewed_at: reviewedAt
-                    };
+                    const patch = { status, reviewed_by_name: reviewer.name, reviewed_at: reviewedAt };
                     if (managerRemark) patch.manager_remark = managerRemark;
-                    const { error } = await this.supabase
-                        .from('production_logs')
-                        .update(patch)
-                        .in('id', ids);
+                    const { error } = await this.supabase.from('production_logs').update(patch).in('id', ids);
                     if (error) throw error;
-                    await this.recordAuditLog('PRODUCTION_BULK_REVIEW',{id:'PRODUCTION',name:ids.length+' production logs'},'status','',status);
+
+                    this.productionLogs = (this.productionLogs || []).map(p =>
+                        idSet.has(p.id)
+                            ? { ...p, status, managerRemark: managerRemark || p.managerRemark || '', reviewedByName: reviewer.name, reviewedAt }
+                            : p
+                    );
+                    await this.recordAuditLog('PRODUCTION_BULK_REVIEW', { id: 'PRODUCTION', name: ids.length + ' production logs' }, 'status', '', status);
                     this.prodSelectedIds = [];
                     this.syncError = false;
                     this.showNote(`Bulk ${status} applied to ${ids.length} log(s)`, 'success');
                 } catch (e) {
                     logDebug('bulkReviewProductionLogs error:', e?.message);
                     this.syncError = true;
-                    this.showNote(`Bulk saved locally, cloud sync failed: ${e?.message || 'check RLS/columns'}`, 'error');
+                    this.showNote(`Cloud sync failed: ${e?.message || 'check RLS/columns'}`, 'error');
                 }
             },
 
@@ -7122,15 +7594,16 @@ if (duration <= 0 || duration > 720) {
                 if (!this.isAdminAuthenticated && !this.isManagerOrLead) {
                     return this.showNote('Manager permission required', 'error');
                 }
+                const row = (this.productionLogs || []).find(p => p.id === logId);
+                if (!row) return;
+                if (!this.isAdminAuthenticated && row.memberId === this.activeAuthSession?.id) {
+                    return this.showNote('You cannot approve or reject your own production log.', 'error');
+                }
+                if (this.isDateLocked?.(row.workDate)) {
+                    return this.showNote('Cannot review logs in a locked payroll month.', 'error');
+                }
                 const reviewer = this.getLeaveReviewerInfo();
                 const reviewedAt = new Date().toISOString();
-
-                this.productionLogs = (this.productionLogs || []).map(p =>
-                    p.id === logId
-                        ? { ...p, status, managerRemark, reviewedByName: reviewer.name, reviewedAt }
-                        : p
-                );
-
 
                 try {
                     const { error } = await this.supabase
@@ -7143,13 +7616,18 @@ if (duration <= 0 || duration > 720) {
                         })
                         .eq('id', logId);
                     if (error) throw error;
-                    const row=this.productionLogs.find(p=>p.id===logId);
-                    await this.recordAuditLog('PRODUCTION_REVIEW',{id:row?.memberId||logId,name:row?.memberName||'Production log'},'status','',status,row?.workDate);
+
+                    this.productionLogs = (this.productionLogs || []).map(p =>
+                        p.id === logId
+                            ? { ...p, status, managerRemark, reviewedByName: reviewer.name, reviewedAt }
+                            : p
+                    );
+                    await this.recordAuditLog('PRODUCTION_REVIEW', { id: row.memberId || logId, name: row.memberName || 'Production log' }, 'status', '', status, row.workDate);
                     this.showNote(`Production log ${status}`, 'success');
                 } catch (e) {
                     logDebug('reviewProductionLog error:', e?.message);
                     this.syncError = true;
-                    this.showNote(`Saved locally, cloud sync failed: ${e?.message || 'check RLS/columns'}`, 'error');
+                    this.showNote(`Cloud sync failed: ${e?.message || 'check RLS/columns'}`, 'error');
                 }
             },
 
@@ -11110,16 +11588,33 @@ ${markup}
 
 ;
 /* RevCentric Workday | 2 of 4 | celebrations.js */
-/* RevCentric 6.1 — one schedule for sign-in and workspace, evaluated on the app's IST calendar. */
+/* RevCentric 6.1 Hybrid — schedule in Supabase (~1 KB), artwork served statically from GitHub assets/celebrations/ (0 DB image egress). */
 window.RevCelebrations=(()=>{
   'use strict';
-  const MAX=5*1024*1024,day=86400000;
+  const day=86400000, DEFAULT_DIR='assets/celebrations/';
   const areas={login:'Sign-in',workspace:'Workspace',both:'Both screens'};
-  const editorMarkup="<div class=\"ct-panel\">\n  <header class=\"ct-top\">\n    <div><h2>Celebration themes</h2><p>Schedule a background for a company milestone, festival or special day.</p></div>\n    <div class=\"ct-zone\"><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <circle cx=\"12\" cy=\"12\" r=\"10\" />\n  <path d=\"M12 6v6h4\" />\n</svg> India time <span data-today></span></div>\n  </header>\n  <div class=\"ct-demo\" hidden>\n    <!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0\" />\n  <circle cx=\"12\" cy=\"12\" r=\"3\" />\n</svg> <span>Select <strong>Schedule theme</strong> below, then try a test date on either screen. Reloading clears this preview.</span>\n    <label>Test date <input type=\"date\" data-testday aria-label=\"Test date\"></label>\n    <button type=\"button\" data-action=\"login\">View sign-in <!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M7 7h10v10\" />\n  <path d=\"M7 17 17 7\" />\n</svg></button>\n    <button type=\"button\" data-action=\"day\">View My day <!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M7 7h10v10\" />\n  <path d=\"M7 17 17 7\" />\n</svg></button>\n  </div>\n  <p data-readonly hidden>View only. A role with Celebrations write access can change this schedule.</p>\n  <p role=\"status\" data-offline hidden></p>\n  <div class=\"ct-layout\">\n    <form class=\"ct-edit rc-card\" novalidate>\n      <div class=\"ct-sub\"><h3 data-heading>New celebration</h3><button type=\"button\" class=\"ct-text\" data-action=\"reset\">Reset</button></div>\n      <fieldset>\n        <label class=\"ct-field\">Celebration name<input type=\"text\" name=\"ctTitle\" autocomplete=\"off\" maxlength=\"70\" placeholder=\"Company anniversary\" required></label>\n        <div class=\"ct-days\">\n          <label class=\"ct-field\">Start date<input type=\"date\" min=\"1900-01-01\" max=\"9999-12-31\" name=\"ctStart\" required></label>\n          <label class=\"ct-field\">End date <small>Optional</small><input type=\"date\" min=\"1900-01-01\" max=\"9999-12-31\" name=\"ctEnd\"></label>\n        </div>\n        <div class=\"ct-repeat\">\n          <label><input type=\"checkbox\" name=\"ctYearly\"> Repeat every year</label>\n          <span data-days></span>\n        </div>\n        <div class=\"ct-field\"><span>Show on</span>\n          <div class=\"ct-choice\" role=\"radiogroup\" aria-label=\"Where to show the celebration\">\n            <label><input type=\"radio\" name=\"ctArea\" value=\"both\" checked>Both</label>\n            <label><input type=\"radio\" name=\"ctArea\" value=\"login\">Sign-in</label>\n            <label><input type=\"radio\" name=\"ctArea\" value=\"workspace\">Workspace</label>\n          </div>\n        </div>\n        <div class=\"ct-field\">Background\n          <label class=\"ct-drop\">\n            <input type=\"file\" name=\"ctFile\" accept=\"image/jpeg,image/png,image/webp,image/gif\" aria-label=\"Upload an image or GIF\">\n            <span class=\"ct-fileicon\"><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M10.3 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10l-3.1-3.1a2 2 0 0 0-2.814.014L6 21\" />\n  <path d=\"m14 19.5 3-3 3 3\" />\n  <path d=\"M17 22v-5.5\" />\n  <circle cx=\"9\" cy=\"9\" r=\"2\" />\n</svg></span>\n            <span><b data-file>Choose an image or drop it here</b><small data-size>JPG, PNG, WebP or GIF · Up to 5 MB</small></span>\n            <span class=\"ct-browse\">Browse</span>\n          </label>\n        </div>\n        <p class=\"ct-info\">Use artwork approved for public display. The sign-in page is visible before login.</p>\n        <label class=\"ct-fit\">Image fit\n          <select name=\"ctFit\" aria-label=\"Image fit\"><option value=\"cover\">Fill and crop</option><option value=\"contain\">Show full image</option></select>\n        </label>\n      </fieldset>\n      <p class=\"ct-message\" data-message role=\"status\" hidden></p>\n      <div class=\"ct-actions\">\n        <button class=\"ct-secondary\" type=\"button\" data-action=\"reset\">Cancel</button>\n        <button type=\"submit\" class=\"ct-primary\"><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M8 2v3\" />\n  <path d=\"M16 2v3\" />\n  <rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\" />\n  <path d=\"M3 9h18\" />\n  <path d=\"m9 15 2 2 4-4\" />\n</svg> <span data-submit>Schedule theme</span></button>\n      </div>\n    </form>\n    <section class=\"ct-preview rc-card\">\n      <div class=\"ct-sub\"><h3>Live preview</h3>\n        <div class=\"ct-segments\" aria-label=\"Preview surface\">\n          <button type=\"button\" data-view=\"login\" aria-pressed=\"true\">Sign-in</button>\n          <button type=\"button\" data-view=\"workspace\" aria-pressed=\"false\">Workspace</button>\n        </div>\n      </div>\n      <div class=\"ct-picture\" data-screen=\"login\">\n        <img data-art alt=\"Background preview\">\n        <div class=\"ct-preview-login\">\n          <div class=\"ct-title\"><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M10 2.015a3 3 0 0 1 .836 3.216\" />\n  <path d=\"M14.53 8.849c0-.798.37-1.596 1.755-1.596 1.126 0 1.855-.515 1.855-1.684C18.153 2.948 20.6 2 22 2\" />\n  <path d=\"M15 2h.01\" />\n  <path d=\"M21 16h.01\" />\n  <path d=\"M22 11.764a3 3 0 0 0-4.246.247\" />\n  <path d=\"M22 7h.01\" />\n  <path d=\"M3.828 15.828 8.13 20.13\" />\n  <path d=\"m5.46 11.462 7.001 7\" />\n  <path d=\"M6 3h.01\" />\n  <path d=\"M6.591 8.465a1 1 0 0 1 1.585-.249l7.595 7.454a1 1 0 0 1-.341 1.646l-12.134 4.68A1 1 0 0 1 2 20.713L6.54 8.579z\" />\n</svg> <span data-label></span></div>\n          <div class=\"ct-preview-time\"><b data-date></b><div>India <span>New York</span> Chicago</div></div>\n        </div>\n        <div class=\"ct-preview-work\" aria-hidden=\"true\">\n          <div class=\"ct-minihead\"><b>My day</b> <span data-worklabel></span></div>\n          <div><section><b>On duty</b><i>04:18</i><em>Active time</em></section>\n          <section><b>Last 7 days</b><div class=\"ct-miniweek\"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><em>Attendance</em></section></div>\n          <div><section><b>Log production</b><hr><hr></section><section><b>Recent requests</b><hr><hr></section></div>\n        </div>\n      </div>\n      <div class=\"ct-meta\"><span><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M8 2v3\" />\n  <path d=\"M16 2v3\" />\n  <rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\" />\n  <path d=\"M3 9h18\" />\n  <path d=\"M8 13h.01\" />\n  <path d=\"M12 13h.01\" />\n  <path d=\"M16 13h.01\" />\n  <path d=\"M8 17h.01\" />\n  <path d=\"M12 17h.01\" />\n  <path d=\"M16 17h.01\" />\n</svg> <b data-when></b></span><span data-where></span>\n        <button type=\"button\" hidden data-action=\"motion\" class=\"ct-motion\">Pause GIF</button>\n      </div>\n      <p class=\"ct-info\" data-preview-note></p>\n    </section>\n  </div>\n  <section class=\"ct-plan rc-card\">\n    <div class=\"ct-sub\"><h3>Theme schedule <span data-count></span></h3><button type=\"button\" class=\"ct-text\" data-action=\"refresh\"><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\" />\n  <path d=\"M21 3v5h-5\" />\n  <path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\" />\n  <path d=\"M8 16H3v5\" />\n</svg> Refresh</button></div>\n    <div data-rows></div>\n    <div class=\"ct-zero\" data-empty><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M16 18h6\" />\n  <path d=\"M16 2v3\" />\n  <path d=\"M19 15v6\" />\n  <path d=\"M21 11.5V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8.3\" />\n  <path d=\"M3 9h18\" />\n  <path d=\"M8 2v3\" />\n</svg> <div><b>No celebrations scheduled</b><p>The five sign-in pictures and normal workspace colours will continue as usual.</p></div></div>\n  </section>\n</div>\n";
+  const editorMarkup="<div class=\"ct-panel\">\n  <header class=\"ct-top\">\n    <div><h2>Celebration themes</h2><p>Schedule GitHub-hosted backgrounds (assets/celebrations/) for milestones, festivals, or special days with zero database image egress.</p></div>\n    <div class=\"ct-zone\"><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <circle cx=\"12\" cy=\"12\" r=\"10\" />\n  <path d=\"M12 6v6h4\" />\n</svg> India time <span data-today></span></div>\n  </header>\n  <p data-readonly hidden>View only. A role with Celebrations write access can change this schedule.</p>\n  <p role=\"status\" data-offline hidden></p>\n  <div class=\"ct-layout\">\n    <form class=\"ct-edit rc-card\" novalidate>\n      <div class=\"ct-sub\"><h3 data-heading>New celebration</h3><button type=\"button\" class=\"ct-text\" data-action=\"reset\">Reset</button></div>\n      <fieldset>\n        <label class=\"ct-field\">Celebration name<input type=\"text\" name=\"ctTitle\" autocomplete=\"off\" maxlength=\"70\" placeholder=\"Company anniversary\" required></label>\n        <div class=\"ct-days\">\n          <label class=\"ct-field\">Start date<input type=\"date\" min=\"1900-01-01\" max=\"9999-12-31\" name=\"ctStart\" required></label>\n          <label class=\"ct-field\">End date <small>Optional</small><input type=\"date\" min=\"1900-01-01\" max=\"9999-12-31\" name=\"ctEnd\"></label>\n        </div>\n        <div class=\"ct-repeat\">\n          <label><input type=\"checkbox\" name=\"ctYearly\"> Repeat every year</label>\n          <span data-days></span>\n        </div>\n        <div class=\"ct-field\"><span>Show on</span>\n          <div class=\"ct-choice\" role=\"radiogroup\" aria-label=\"Where to show the celebration\">\n            <label><input type=\"radio\" name=\"ctArea\" value=\"both\" checked>Both</label>\n            <label><input type=\"radio\" name=\"ctArea\" value=\"login\">Sign-in</label>\n            <label><input type=\"radio\" name=\"ctArea\" value=\"workspace\">Workspace</label>\n          </div>\n        </div>\n        <label class=\"ct-field\" data-catalog-wrap hidden>Repository catalog <small>assets/celebrations/catalog.json</small>\n          <select name=\"ctPreset\" aria-label=\"Choose from GitHub celebration catalog\">\n            <option value=\"\">Choose a committed image\u2026</option>\n          </select>\n        </label>\n        <div class=\"ct-field\">Background image path <small>GitHub repo</small>\n          <div style=\"display:flex;gap:8px;align-items:center\">\n            <input type=\"text\" name=\"ctArtPath\" autocomplete=\"off\" maxlength=\"300\" placeholder=\"assets/celebrations/new-year-2027.webp\" aria-label=\"GitHub image path or URL\" style=\"flex:1;min-width:0\" required>\n            <button type=\"button\" class=\"ct-secondary\" data-action=\"loadArt\" style=\"white-space:nowrap\">Preview</button>\n          </div>\n          <div style=\"display:flex;justify-content:space-between;gap:8px;margin-top:4px;font-size:11px;opacity:0.8\">\n            <b data-file style=\"overflow:hidden;text-overflow:ellipsis;white-space:nowrap\">Enter filename or path in assets/celebrations/</b>\n            <small data-size style=\"white-space:nowrap\">WebP, JPG, PNG or GIF</small>\n          </div>\n        </div>\n        <p class=\"ct-info\">Commit compressed images (WebP/JPG under 400 KB) to <code>assets/celebrations/</code> in GitHub. Bare filenames auto-prefix to <code>assets/celebrations/</code>.</p>\n        <label class=\"ct-fit\">Image fit\n          <select name=\"ctFit\" aria-label=\"Image fit\"><option value=\"cover\">Fill and crop</option><option value=\"contain\">Show full image</option></select>\n        </label>\n      </fieldset>\n      <p class=\"ct-message\" data-message role=\"status\" hidden></p>\n      <div class=\"ct-actions\">\n        <button class=\"ct-secondary\" type=\"button\" data-action=\"reset\">Cancel</button>\n        <button type=\"submit\" class=\"ct-primary\"><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M8 2v3\" />\n  <path d=\"M16 2v3\" />\n  <rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\" />\n  <path d=\"M3 9h18\" />\n  <path d=\"m9 15 2 2 4-4\" />\n</svg> <span data-submit>Schedule theme</span></button>\n      </div>\n    </form>\n    <section class=\"ct-preview rc-card\">\n      <div class=\"ct-sub\"><h3>Live preview</h3>\n        <div class=\"ct-segments\" aria-label=\"Preview surface\">\n          <button type=\"button\" data-view=\"login\" aria-pressed=\"true\">Sign-in</button>\n          <button type=\"button\" data-view=\"workspace\" aria-pressed=\"false\">Workspace</button>\n        </div>\n      </div>\n      <div class=\"ct-picture\" data-screen=\"login\">\n        <img data-art alt=\"Background preview\">\n        <div class=\"ct-preview-login\">\n          <div class=\"ct-title\"><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M10 2.015a3 3 0 0 1 .836 3.216\" />\n  <path d=\"M14.53 8.849c0-.798.37-1.596 1.755-1.596 1.126 0 1.855-.515 1.855-1.684C18.153 2.948 20.6 2 22 2\" />\n  <path d=\"M15 2h.01\" />\n  <path d=\"M21 16h.01\" />\n  <path d=\"M22 11.764a3 3 0 0 0-4.246.247\" />\n  <path d=\"M22 7h.01\" />\n  <path d=\"M3.828 15.828 8.13 20.13\" />\n  <path d=\"m5.46 11.462 7.001 7\" />\n  <path d=\"M6 3h.01\" />\n  <path d=\"M6.591 8.465a1 1 0 0 1 1.585-.249l7.595 7.454a1 1 0 0 1-.341 1.646l-12.134 4.68A1 1 0 0 1 2 20.713L6.54 8.579z\" />\n</svg> <span data-label></span></div>\n          <div class=\"ct-preview-time\"><b data-date></b><div>India <span>New York</span> Chicago</div></div>\n        </div>\n        <div class=\"ct-preview-work\" aria-hidden=\"true\">\n          <div class=\"ct-minihead\"><b>My day</b> <span data-worklabel></span></div>\n          <div><section><b>On duty</b><i>04:18</i><em>Active time</em></section>\n          <section><b>Last 7 days</b><div class=\"ct-miniweek\"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><em>Attendance</em></section></div>\n          <div><section><b>Log production</b><hr><hr></section><section><b>Recent requests</b><hr><hr></section></div>\n        </div>\n      </div>\n      <div class=\"ct-meta\"><span><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M8 2v3\" />\n  <path d=\"M16 2v3\" />\n  <rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\" />\n  <path d=\"M3 9h18\" />\n  <path d=\"M8 13h.01\" />\n  <path d=\"M12 13h.01\" />\n  <path d=\"M16 13h.01\" />\n  <path d=\"M8 17h.01\" />\n  <path d=\"M12 17h.01\" />\n  <path d=\"M16 17h.01\" />\n</svg> <b data-when></b></span><span data-where></span>\n        <button type=\"button\" hidden data-action=\"motion\" class=\"ct-motion\">Pause GIF</button>\n      </div>\n      <p class=\"ct-info\" data-preview-note></p>\n    </section>\n  </div>\n  <section class=\"ct-plan rc-card\">\n    <div class=\"ct-sub\"><h3>Theme schedule <span data-count></span></h3><button type=\"button\" class=\"ct-text\" data-action=\"refresh\"><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\" />\n  <path d=\"M21 3v5h-5\" />\n  <path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\" />\n  <path d=\"M8 16H3v5\" />\n</svg> Refresh</button></div>\n    <div data-rows></div>\n    <div class=\"ct-zero\" data-empty><!-- @license lucide-static v1.96.0 - ISC -->\n<svg class=\"ws-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n  <path d=\"M16 18h6\" />\n  <path d=\"M16 2v3\" />\n  <path d=\"M19 15v6\" />\n  <path d=\"M21 11.5V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8.3\" />\n  <path d=\"M3 9h18\" />\n  <path d=\"M8 2v3\" />\n</svg> <div><b>No celebrations scheduled</b><p>The five sign-in pictures and normal workspace colours will continue as usual.</p></div></div>\n  </section>\n</div>\n";
   const format=(s,full=false)=>validDate(s)?new Date(s+'T00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:full?'long':'short',year:'numeric',timeZone:'UTC'}):'';
   const validDate=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\d$/.test(s)&&s>='1900-01-01'&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
   const year=s=>Number(s.slice(0,4));
   const uid=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+  const isLegacyToken=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
+  const normalizeArtPath=raw=>{
+    let s=String(raw||'').trim();
+    if(!s)return '';
+    if(!/^https?:\/\//i.test(s)){
+      s=s.replace(/^\.?\/+/, '');
+      if(!s.includes('/'))s=DEFAULT_DIR+s;
+    }
+    return s;
+  };
+  const validArtPath=s=>{
+    if(typeof s!=='string'||s.length<5||s.length>300||/\s/.test(s)||s.includes('..'))return false;
+    const base=s.split('?')[0];
+    if(!/\.(webp|jpe?g|png|gif)$/i.test(base))return false;
+    if(/^https:\/\/[a-zA-Z0-9.-]+\/[a-zA-Z0-9._~:/?#\[\]@!$&'()*+,;=-]+$/.test(s))return true;
+    return /^assets\/[a-zA-Z0-9._\/-]+(?:\?[a-zA-Z0-9._=&-]+)?$/.test(s);
+  };
   const span=(r,y)=>{
     if(!r.yearly)return [r.start,r.end];
     if(y<year(r.start)||y>9999)return null;
@@ -11152,7 +11647,6 @@ window.RevCelebrations=(()=>{
       if(a.yearly)[a,b]=[b,a];
       const upcoming=next(b,a.start);return !!upcoming&&upcoming[0]<=a.end;
     }
-    // A Gregorian calendar repeats after 400 years, including leap year exceptions.
     const y0=Math.max(year(a.start),year(b.start))-1;
     for(let y=y0;y<=Math.min(y0+401,9999);y++){
       const range=span(a,y);
@@ -11177,55 +11671,46 @@ window.RevCelebrations=(()=>{
     if(!value||!token(value.revision)||!Array.isArray(value.entries))fail();
     const ids=new Set();
     for(const row of value.entries){
-      if(!row||!token(row.id)||ids.has(row.id)||!token(row.art)||typeof row.title!=='string'||typeof row.enabled!=='boolean'||typeof row.yearly!=='boolean'||issue(row,[]))fail();
+      const artOk=validArtPath(row?.art)||isLegacyToken(row?.art);
+      if(!row||!token(row.id)||ids.has(row.id)||!artOk||typeof row.title!=='string'||typeof row.enabled!=='boolean'||typeof row.yearly!=='boolean'||issue(row,[]))fail();
       ids.add(row.id);
     }
     return value;
   }
-  function inspect(src){
-    if(typeof src!=='string'||src.length>4*Math.ceil(MAX/3)+48||!/^data:image\/(jpeg|png|webp|gif);base64,/.test(src))throw Error('Choose a JPG, PNG, WebP or GIF up to 5 MB.');
-    const head=atob(src.split(',')[1].slice(0,24));
-    const type=head.startsWith('\xff\xd8\xff')?'jpeg':head.startsWith('\x89PNG\r\n\x1a\n')?'png':/^GIF8[79]a/.test(head)?'gif':head.startsWith('RIFF')&&head.slice(8,12)==='WEBP'?'webp':'';
-    if(!type||!src.startsWith('data:image/'+type+';base64,'))throw Error('The picture does not match its file type.');
-    return type;
-  }
   async function picture(src){
-    const type=inspect(src),img=new Image();
+    if(!validArtPath(src))throw Error('Enter a valid image path in assets/celebrations/ (WebP, JPG, PNG or GIF).');
+    const img=new Image();
+    img.decoding='async';
     img.src=src;
-    try{await img.decode()}catch{throw Error('This image could not be opened. Choose another file.')}
+    try{await img.decode()}catch{throw Error('Image not found at “'+src+'”. Commit the file to your GitHub repo first.')}
     const w=img.naturalWidth,h=img.naturalHeight;
-    if(!w||!h||w*h>32000000||Math.max(w,h)>12000)throw Error('Choose a smaller image up to 32 megapixels and 12,000 pixels per side.');
+    if(!w||!h)throw Error('The image at “'+src+'” could not be decoded.');
+    const ext=(src.split('?')[0].match(/\.([a-z0-9]+)$/i)?.[1]||'image').toLowerCase();
+    const type=ext==='jpg'?'jpeg':ext;
     let still=src;
-    if(type==='gif'||type==='webp'||type==='png'){
-      // A static frame for viewers who prefer reduced motion. Keep the uploaded bytes intact.
-      const scale=Math.min(1,1920/Math.max(w,h)),canvas=document.createElement('canvas');
-      canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
-      const bytes=type==='gif'?'':atob(src.split(',')[1].slice(0,65536));
-      if(type==='gif'||bytes.includes('ANIM')||bytes.includes('acTL')){
+    if(type==='gif'){
+      try{
+        const scale=Math.min(1,1920/Math.max(w,h)),canvas=document.createElement('canvas');
+        canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
         canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
         still=canvas.toDataURL('image/png');
-      }
+      }catch{still=src}
     }
     return {src,still,animated:src!==still,type,w,h};
   }
-  async function readFile(file){
-    if(!file||!file.size||file.size>MAX)throw Error('Choose a non-empty image or GIF up to 5 MB.');
-    if(!['image/jpeg','image/png','image/webp','image/gif'].includes(file.type))throw Error('Choose JPG, PNG, WebP or GIF.');
-    const src=await new Promise((resolve,reject)=>{
-      const reader=new FileReader();
-      reader.onerror=()=>reject(Error('The selected file could not be read.'));
-      reader.onload=()=>resolve(reader.result);
-      reader.readAsDataURL(file);
-    });
-    return picture(src);
-  }
   function create(adapter,options){
     let data={entries:[],revision:''},busy=false,seq=0,loaded=false,failed='',artError='',live=null,liveArt=null;
-    let currentPanel=null,loading=null;
-    function loadArtwork(id){
-      if(loading?.id===id)return loading.result;
-      const request={id};
-      request.result=Promise.resolve().then(()=>adapter.art(id)).then(picture).finally(()=>{
+    let currentPanel=null,loading=null,catalogItems=null;
+    const artCache=new Map();
+    function loadArtwork(path){
+      if(isLegacyToken(path))return Promise.reject(Error('Legacy database artwork disabled. Edit this theme to use a GitHub path in assets/celebrations/.'));
+      if(artCache.has(path))return Promise.resolve(artCache.get(path));
+      if(loading?.id===path)return loading.result;
+      const request={id:path};
+      request.result=Promise.resolve().then(()=>adapter.art(path)).then(picture).then(media=>{
+        artCache.set(path,media);
+        return media;
+      }).finally(()=>{
         if(loading===request)loading=null;
       });
       loading=request;
@@ -11238,7 +11723,11 @@ window.RevCelebrations=(()=>{
       const date=options.today(),area=options.area(),entry=current(data.entries,date,area);
       const token=++seq;
       artError='';
-      if(!entry){clear();draw();return}
+      if(!entry||isLegacyToken(entry.art)){
+        clear();
+        if(entry&&isLegacyToken(entry.art))artError='Active theme “'+entry.title+'” uses legacy database artwork. Edit it to point to a GitHub image in assets/celebrations/.';
+        draw();return;
+      }
       if(live?.art!==entry.art)clear();
       try{
         const media=live?.art===entry.art&&liveArt?liveArt:await loadArtwork(entry.art);
@@ -11247,7 +11736,7 @@ window.RevCelebrations=(()=>{
         options.display({entry,media,date,area});
       }catch{
         if(token!==seq)return;
-        clear();artError='The scheduled image could not be displayed. The default background is in use.';
+        clear();artError='Could not load “'+entry.art+'”. Verify the file is committed in your GitHub repository.';
       }
       draw();
     }
@@ -11275,7 +11764,7 @@ window.RevCelebrations=(()=>{
       }
       await apply();
     }
-    async function update({row,remove=false,media=null,original='',action}){
+    async function update({row,remove=false,original='',action}){
       if(!options.write()||busy)throw Error('You need Celebrations write access to change this schedule.');
       if(!loaded||failed)throw Error('Refresh the schedule before editing.');
       const actor=options.actor(),canWrite=()=>options.write()&&actor===options.actor();
@@ -11284,15 +11773,15 @@ window.RevCelebrations=(()=>{
       if(!remove){
         const msg=issue(row,data.entries);
         if(msg)throw Error(msg);
-        if(!row.art&&!media)throw Error('Choose an image or GIF before scheduling.');
+        if(!validArtPath(row.art))throw Error('Enter a valid GitHub image path in assets/celebrations/ before scheduling.');
       }
       busy=true;pull++;draw();
       try{
-        const saved={...row,art:media?uid():row.art};
+        const saved={...row};
         const entries=data.entries.filter(r=>r.id!==saved.id);
         if(!remove)entries.push(saved);
         const nextIndex=checkIndex({entries,revision:uid()});
-        const warnings=await adapter.save({before,revision:data.revision,nextIndex,media,record:saved,remove,canWrite});
+        const warnings=await adapter.save({before,revision:data.revision,nextIndex,record:saved,remove,canWrite});
         data=nextIndex;failed='';
         await apply();
         if(canWrite())try{await options.audit(action,saved)}catch{}
@@ -11310,14 +11799,39 @@ window.RevCelebrations=(()=>{
       host.innerHTML=editorMarkup;
       const el=sel=>host.querySelector(sel),all=sel=>Array.from(host.querySelectorAll(sel));
       const form=el('.ct-edit'),f=form.elements;
-      let editing=null,selected=null,changed=false,fileTicket=0,reading=false,paused=matchMedia('(prefers-reduced-motion: reduce)').matches,view='login',fileLabel='',fileError=false,dirty=false;
+      let editing=null,selected=null,fileTicket=0,reading=false,paused=matchMedia('(prefers-reduced-motion: reduce)').matches,view='login',fileLabel='',fileError=false,dirty=false;
       const say=(str='',kind='error')=>{const line=el('[data-message]');line.hidden=!str;line.textContent=str;line.dataset.kind=kind};
       const notice=(str,kind='error')=>{say(str,kind);el('[data-message]').scrollIntoView({block:'nearest'})};
       const getRow=()=>({
         id:editing?.id||'',title:f.ctTitle.value.trim(),start:f.ctStart.value,end:f.ctEnd.value||f.ctStart.value,
         yearly:f.ctYearly.checked,area:f.ctArea.value,fit:f.ctFit.value,
-        enabled:editing?.enabled??true,art:editing?.art||''
+        enabled:editing?.enabled??true,art:normalizeArtPath(f.ctArtPath.value)
       });
+      function populateCatalog(list){
+        const wrap=el('[data-catalog-wrap]'),sel=f.ctPreset;
+        if(!wrap||!sel)return;
+        const valid=(Array.isArray(list)?list:[]).map(item=>{
+          const src=normalizeArtPath(typeof item==='string'?item:item?.src);
+          const label=typeof item==='string'?src.split('/').pop():(item?.label||src.split('/').pop());
+          return validArtPath(src)?{label,src}:null;
+        }).filter(Boolean);
+        wrap.hidden=!valid.length;
+        sel.replaceChildren();
+        const def=document.createElement('option');
+        def.value='';def.textContent='Choose a committed image…';
+        sel.append(def);
+        for(const item of valid){
+          const opt=document.createElement('option');
+          opt.value=item.src;opt.textContent=item.label+' · '+item.src.split('/').pop();
+          sel.append(opt);
+        }
+        const cur=normalizeArtPath(f.ctArtPath.value);
+        sel.value=valid.some(v=>v.src===cur)?cur:'';
+      }
+      if(adapter.catalog){
+        if(catalogItems!==null)populateCatalog(catalogItems);
+        else Promise.resolve().then(()=>adapter.catalog()).then(list=>{catalogItems=list||[];if(host.isConnected)populateCatalog(catalogItems)}).catch(()=>{catalogItems=[]});
+      }
       function preview(){
         const r=getRow(),area=r.area;
         if(area!=='both')view=area;
@@ -11336,9 +11850,9 @@ window.RevCelebrations=(()=>{
         el('[data-where]').textContent=areas[r.area];
         const days=Math.round((Date.parse(r.end)-Date.parse(r.start))/day)+1;
         el('[data-days]').textContent=days>0?(days===1?'1 day':days+' days')+' · IST':'Check dates';
-        el('[data-file]').textContent=reading?'Loading image…':selected?fileLabel||'Saved background':'Choose an image or drop it here';
-        el('[data-size]').textContent=selected?selected.type.toUpperCase()+' · '+selected.w+' × '+selected.h+' px':'JPG, PNG, WebP or GIF · Up to 5 MB';
-        el('[data-preview-note]').textContent=!selected?'The default sign-in illustration is shown until you upload a picture.':view==='workspace'?'A light or dark overlay keeps employee data readable. The original theme returns after the celebration.':'The picture replaces the daily sign-in illustration on the selected dates. The usual rotation resumes automatically.';
+        el('[data-file]').textContent=reading?'Loading preview…':selected?(fileLabel||selected.src):'Enter filename or path in assets/celebrations/';
+        el('[data-size]').textContent=selected?selected.type.toUpperCase()+' · '+selected.w+' × '+selected.h+' px':'WebP, JPG, PNG or GIF';
+        el('[data-preview-note]').textContent=!selected?'The default sign-in illustration is shown until a GitHub image is loaded.':view==='workspace'?'A light or dark overlay keeps employee data readable. The original theme returns after the celebration.':'The picture replaces the daily sign-in illustration on the selected dates. The usual rotation resumes automatically.';
         const motion=el('[data-action=motion]');motion.hidden=!selected?.animated;motion.textContent=paused?'Play animation':'Pause animation';
         el('[data-heading]').textContent=editing?(options.write()?'Edit celebration':'Celebration details'):'New celebration';
         el('[data-submit]').textContent=busy?'Saving…':editing?'Save changes':'Schedule theme';
@@ -11350,34 +11864,43 @@ window.RevCelebrations=(()=>{
         el('[data-readonly]').hidden=options.write();
       }
       function reset(){
-        fileTicket++;form.reset();editing=selected=null;fileLabel='';dirty=changed=reading=fileError=false;view='login';
-        f.ctStart.value=options.today();say();preview();
+        fileTicket++;form.reset();editing=selected=null;fileLabel='';dirty=reading=fileError=false;view='login';
+        f.ctStart.value=options.today();
+        if(f.ctPreset)f.ctPreset.value='';
+        say();preview();
       }
       function populate(row){
         f.ctTitle.value=row.title;f.ctStart.value=row.start;f.ctEnd.value=row.start===row.end?'':row.end;f.ctYearly.checked=row.yearly;
         f.ctArea.value=row.area;f.ctFit.value=row.fit;
+        f.ctArtPath.value=isLegacyToken(row.art)?'':row.art;
+        if(f.ctPreset)f.ctPreset.value=Array.from(f.ctPreset.options).some(o=>o.value===f.ctArtPath.value)?f.ctArtPath.value:'';
       }
-      async function pick(file){
-        if(!file||!options.write()||busy)return;
+      async function loadPath(rawPath,markDirty=true){
+        const path=normalizeArtPath(rawPath);
+        if(!path){selected=null;fileLabel='';fileError=false;say();preview();return null}
+        f.ctArtPath.value=path;
+        if(f.ctPreset)f.ctPreset.value=Array.from(f.ctPreset.options).some(o=>o.value===path)?path:'';
         const ticket=++fileTicket;
         reading=true;fileError=false;say();preview();
         try{
-          const img=await readFile(file);
-          if(ticket!==fileTicket)return;
-          selected=img;fileLabel=file.name;changed=dirty=true;
-        }catch(e){if(ticket===fileTicket){fileError=true;say(e.message||'Choose a different image.')}}
-        finally{if(ticket===fileTicket){reading=false;f.ctFile.value='';preview()}}
+          const img=await loadArtwork(path);
+          if(ticket!==fileTicket)return null;
+          selected=img;fileLabel=path;if(markDirty)dirty=true;
+          return img;
+        }catch(e){
+          if(ticket===fileTicket){selected=null;fileError=true;say(e.message||'Could not load image from GitHub path.')}
+          return null;
+        }finally{if(ticket===fileTicket){reading=false;preview()}}
       }
       async function edit(row){
         if(dirty&&!confirm('Discard your unsaved changes?'))return;
-        reset();editing=row;populate(row);reading=true;
-        const ticket=++fileTicket;
+        reset();editing=row;populate(row);
         preview();form.scrollIntoView({block:'nearest'});
-        try{
-          const img=live?.art===row.art&&liveArt?liveArt:await loadArtwork(row.art);
-          if(ticket===fileTicket)selected=img;
-        }catch{if(ticket===fileTicket){say('Unable to load the saved image. Refresh or select a replacement.');fileError=true}}
-        finally{if(ticket===fileTicket){reading=false;preview()}}
+        if(isLegacyToken(row.art)){
+          say('This theme used legacy Supabase storage. Enter a GitHub path in assets/celebrations/ and save to migrate.','error');
+          return;
+        }
+        await loadPath(row.art,false);
       }
       function render(){
         const today=options.today();
@@ -11398,7 +11921,8 @@ window.RevCelebrations=(()=>{
           };
           const tag=add('b',state,'ct-state');tag.dataset.state=state;
           const name=add('div',row.title,'ct-name'),sub=document.createElement('small');
-          sub.textContent=areas[row.area]+(row.yearly?' · Every year':' · Once');name.append(sub);
+          const artNote=isLegacyToken(row.art)?' · Legacy DB image (edit to migrate)':' · '+row.art.split('/').pop();
+          sub.textContent=areas[row.area]+(row.yearly?' · Every year':' · Once')+artNote;name.append(sub);
           add('span',range?fmtRange(...range):fmtRange(row.start,row.end),'ct-range');
           const tools=add('div','','ct-tools');
           function button(txt,fn){
@@ -11408,7 +11932,7 @@ window.RevCelebrations=(()=>{
           button(options.write()?'Edit':'View',()=>edit(row));
           if(options.write()){
             const modify=async remove=>{
-              if(remove&&!confirm('Delete “'+row.title+'” and its background?'))return;
+              if(remove&&!confirm('Delete “'+row.title+'” from the schedule?'))return;
               if(!remove&&row.enabled&&state==='Live'&&!confirm('Pause “'+row.title+'” and restore the default background now?'))return;
               try{
                 const warning=await update({row:{...row,enabled:!row.enabled},original:JSON.stringify(row),remove,action:remove?'DELETE':row.enabled?'PAUSE':'RESUME'});
@@ -11422,24 +11946,33 @@ window.RevCelebrations=(()=>{
           rows.append(node);
         }
       }
-      form.addEventListener('input',e=>{if(e.target!==f.ctFile){dirty=true;if(!fileError)say();preview()}});
-      form.addEventListener('change',preview);
-      f.ctFile.addEventListener('change',()=>pick(f.ctFile.files[0]));
-      const drop=el('.ct-drop');
-      drop.ondragover=e=>{e.preventDefault();if(options.write())drop.classList.add('ct-over')};
-      drop.ondragleave=()=>drop.classList.remove('ct-over');
-      drop.ondrop=e=>{e.preventDefault();drop.classList.remove('ct-over');pick(e.dataTransfer.files[0])};
+      form.addEventListener('input',e=>{
+        dirty=true;
+        if(e.target===f.ctArtPath){selected=null;fileError=false}
+        if(!fileError)say();
+        preview();
+      });
+      form.addEventListener('change',e=>{
+        if(e.target===f.ctPreset&&f.ctPreset.value){loadPath(f.ctPreset.value,true);return}
+        if(e.target===f.ctArtPath){loadPath(f.ctArtPath.value,true);return}
+        preview();
+      });
+      el('[data-action=loadArt]').onclick=()=>loadPath(f.ctArtPath.value,true);
       form.onsubmit=async e=>{
         e.preventDefault();
-        if(reading||busy||fileError||!options.write())return;
+        if(reading||busy||!options.write())return;
         const row=getRow();
         const problem=issue(row,data.entries);
         if(problem)return notice(problem);
-        if(!selected)return notice('Choose an image or GIF before scheduling.');
+        if(!row.art)return notice('Enter a GitHub image path in assets/celebrations/ before scheduling.');
+        if(!selected||selected.src!==row.art){
+          const loadedImg=await loadPath(row.art,true);
+          if(!loadedImg)return;
+        }
         if(!editing&&!row.yearly&&row.end<options.today())return notice('Choose today or a future date, or repeat this occasion every year.');
         if(!editing)row.id=uid();
         try{
-          const warning=await update({row,media:changed?selected.src:null,original:editing?JSON.stringify(editing):'',action:editing?'EDIT':'ADD'});
+          const warning=await update({row,original:editing?JSON.stringify(editing):'',action:editing?'EDIT':'ADD'});
           reset();render();
           notice(warning||(row.enabled?'Theme saved. ':'Saved as paused. ')+fmtRange(row.start,row.end)+(row.yearly?' · Repeats yearly.':''),warning?'error':'saved');
         }catch(e){notice(e.message||'The schedule was not saved. Your draft is still available.')}
@@ -11447,27 +11980,14 @@ window.RevCelebrations=(()=>{
       for(const b of all('[data-view]'))b.onclick=()=>{view=b.dataset.view;preview()};
       for(const b of all('[data-action=reset]'))b.onclick=reset;
       el('[data-action=motion]').onclick=()=>{paused=!paused;preview()};
-      el('[data-action=refresh]').onclick=async()=>{say();await refresh();if(!failed&&!artError)say('Schedule refreshed.','saved')};
+      el('[data-action=refresh]').onclick=async()=>{say();catalogItems=null;if(adapter.catalog)adapter.catalog().then(list=>{catalogItems=list||[];populateCatalog(catalogItems)}).catch(()=>{});await refresh();if(!failed&&!artError)say('Schedule refreshed.','saved')};
       reset();
-      if(options.demo){
-        el('.ct-demo').hidden=false;
-        el('[data-testday]').value=options.today();
-        el('[data-testday]').onchange=e=>{if(validDate(e.target.value)){options.demo.set(e.target.value);apply()}};
-        for(const k of ['day','login'])el('[data-action='+k+']').onclick=()=>options.demo.view(k);
-        if(!data.entries.length&&options.demo.sample){
-          f.ctTitle.value='Company anniversary';f.ctYearly.checked=true;
-          const ticket=++fileTicket;
-          reading=true;
-          picture(options.demo.sample).then(img=>{if(ticket===fileTicket){selected=img;changed=true;fileLabel='Sample artwork · Jaipur'}}).finally(()=>{if(ticket===fileTicket){reading=false;preview()}});
-        }
-      }
       return {host,render};
     }
     return {attach,refresh,apply,draw,accept,disposeEditor(){if(currentPanel){currentPanel.host.replaceChildren();currentPanel=null}}};
   }
-  return {create,uid,next,current,issue,overlaps};
+  return {create,uid,next,current,issue,overlaps,isLegacyToken,normalizeArtPath,validArtPath};
 })();
-
 ;
 /* RevCentric Workday | 3 of 4 | workspace.js */
 /* Supply the original sync routine with a numeric starting epoch before
@@ -11562,7 +12082,7 @@ window.revWorkspace = function () {
       let themeKey='',themeCheck=null;
       const refreshArt=()=>{
         if(!this.supabase)return;
-        const key=this.initialToday+'|'+(this.signedIn?'staff':'public');
+        const key=this.initialToday;
         if(themeKey===key)return themeCheck;
         themeKey=key;
         themeCheck=celebrations.refresh();
@@ -11578,7 +12098,8 @@ window.revWorkspace = function () {
         else if(!this.isImpersonating&&!this.fullSync&&this._readAccount===this.sessionScope)this.connectApprovals();
         this.resetAuditState();
         celebrations.disposeEditor();
-        celebrations.apply();refreshArt();
+        celebrations.apply();
+        if(themeKey!==this.initialToday)refreshArt();
       });
       this.$watch('roleAccess',()=>celebrations.draw());
       this.$watch('userSession?.id', () => {
@@ -11620,7 +12141,7 @@ window.revWorkspace = function () {
     resetSessionUI(){
       this.profileSaveFailed=false;this.syncOpen=false;this.swapFailure=false;this.swapDraft=null;this.swapForm={targetId:'',swapDate:'',reason:''};
       this.payReview=null;this.rosterFilters={};this.prodReviewDept='';this.prodReviewMember='';this.prodReviewFilter='all';this.prodReviewSearch='';this.prodSelectedIds=[];this.lastSync=0;this.lastSyncAttempt=0;this.syncIssues=[];this.editingOwn=false;
-      this.showLogoutModal=false;this.showNotifications=false;this.activePayslipModal=null;
+      this.showLogoutModal=false;this.showNotifications=false;this.activePayslipModal=null;this.resetProductionForm?.();
     },
     get dayPart(){
       const text=this.currentISTTimeWidget||'';
@@ -11651,10 +12172,14 @@ window.revWorkspace = function () {
       finally{this.refreshBusy=false}
     },
     get shiftProgress(){
-      if(!this.userSession)return {volume:0,target:0,pct:0,left:0};
-      const logs=this.getActiveProductionLogs(),target=this.getDailyProductionTarget(logs);
+      if(!this.userSession)return {volume:0,target:0,pct:0,left:0,hasHours:false};
+      const logs=this.getActiveProductionLogs();
+      if(!logs.length)return {volume:0,target:0,pct:0,left:0,hasHours:false};
+      const pct=Number(logs.reduce((n,r)=>n+this.getProductionRowTargetPct(r),0).toFixed(1));
       const volume=logs.reduce((n,r)=>n+(Number(r.volume)||0),0);
-      return {volume,target,pct:target?Math.round(100*volume/target):0,left:Math.max(0,target-volume)};
+      const target=this.getDailyProductionTarget(logs);
+      const hasHours=logs.some(r=>Number(r.hoursWorked||0)>0);
+      return {volume,target,pct,left:Math.max(0,target-volume),hasHours};
     },
     trapPunch:rcTrap,
     async finishShift(){
@@ -12338,7 +12863,7 @@ window.rcAttendanceBar=function(){
 function readRail(){try{return localStorage.getItem('rc.smallRail')==='1'}catch{return false}}
 function setupFeatureGuards(model){
   const writes={
-    policies:'acknowledgePolicy',leave:'submitLeave',swaps:'submitShiftSwap',entry:'submitProductionLog',company:'sendWish',recognition:'sendKudos',
+    policies:'acknowledgePolicy',leave:'submitLeave',swaps:'submitShiftSwap',entry:'submitProductionLog deleteProductionLog',company:'sendWish',recognition:'sendKudos',
     expenses:'submitExpenseClaim',documents:'saveEmployeeDocument deleteEmployeeDocument',
     performance:'submitSelfReview addPerformanceGoal updateGoalProgress completeManagerReview',
     training:'assignTraining updateTrainingStatus',engage:'submitHrTicket submitPulseVote createPulseSurvey updateHrTicket',
@@ -12350,7 +12875,7 @@ function setupFeatureGuards(model){
     paylock:'toggleMonthLock',security:'addRole removeRole saveEditRole toggleRoleAccess setRoleRank',
     org:'addDept removeDept saveEditDept',comms:'savePoliciesNote saveCompanyAddress saveWebhookConfig sendBroadcast clearBroadcast addOfficeIp removeOfficeIp',
     schedule:'addShift saveEditShift removeShift addHoliday saveEditHoliday removeHoliday toggleWeekOffDay setLeaveExpiryMode setPermExpiryMode',
-    catalog:'addClient addWorkstream saveTargetQuota removeClient removeWorkstream',
+    catalog:'addClient addWorkstream saveTargetQuota removeTargetQuota removeClient removeWorkstream',
     compensation:'saveCtcScheduleEntry deleteCtcSchedule',runpay:'buildAndSavePayslip'
   };
   const reads={attExport:'exportCurrentLogView',reportExports:'exportToPDF exportDetailedExcel exportRosterExcel exportSecurityAuditExcel',
@@ -12465,9 +12990,9 @@ window.rcFilterPreset=page=>({
   }
 });
 
-/* Keep the schedule small. Request only the picture in use or chosen for editing. */
+/* Hybrid celebrations: ~1 KB schedule in Supabase system_config, images served statically from GitHub assets/celebrations/. */
 function rcCelebrationService(app){
-  const key='celebration_schedule_v1', prefix='celebration_art_';
+  const key='celebration_schedule_v1', legacyPrefix='celebration_art_';
   const table=()=>app.supabase.from('system_config');
   const read=async name=>{
     const result=await table().select('key,value').eq('key',name);
@@ -12476,27 +13001,26 @@ function rcCelebrationService(app){
     if(row&&(!row.value||typeof row.value!=='object'))throw Error('The saved theme data is invalid.');
     return row?row.value:null;
   };
-  const art=async id=>(await read(prefix+id))?.image;
-  const purge=async id=>{
+  const art=async path=>path;
+  const catalog=async()=>{
     try{
-      const {error,data}=await table().delete().eq('key',prefix+id).select('key');
-      return !error&&data?.some(x=>x.key===prefix+id);
+      const res=await fetch('assets/celebrations/catalog.json?d='+encodeURIComponent(app.initialToday||''),{cache:'no-cache'});
+      if(!res.ok)return [];
+      const json=await res.json();
+      return Array.isArray(json)?json:(Array.isArray(json?.images)?json.images:[]);
+    }catch{return []}
+  };
+  const purgeLegacy=async id=>{
+    if(!RevCelebrations.isLegacyToken(id))return true;
+    try{
+      await table().delete().eq('key',legacyPrefix+id);
+      return true;
     }catch{return false}
   };
-  const save=async({before,revision,nextIndex,media,record,remove,canWrite})=>{
+  const save=async({before,revision,nextIndex,remove,canWrite})=>{
     if(!canWrite())throw Error('Your role no longer allows this change.');
     const latest=await read(key);
     if((latest?.revision||'')!==revision)throw Error('The schedule changed in another session. Refresh and check the new dates.');
-    if(media){
-      if(!canWrite())throw Error('Your session changed. Reopen Celebrations.');
-      if(!await app.upsertConfigCloud(prefix+record.art,{image:media},true))throw Error('Image upload failed. Check your connection, file size and configuration access.');
-      try{
-        if(await art(record.art)!==media)throw Error();
-      }catch{
-        if(canWrite())await purge(record.art);
-        throw Error('Could not verify the uploaded picture. The schedule has not changed.');
-      }
-    }
     if(!canWrite())throw Error('Your session changed. Refresh and try again.');
     let response;
     try{
@@ -12504,20 +13028,18 @@ function rcCelebrationService(app){
       response=await request.select('key');
     }catch{}
     if(response?.error||!response?.data?.some(r=>r.key===key)){
-      // Reconcile a lost response. Never remove media belonging to a confirmed schedule.
       let found;
       try{found=await read(key)}catch{throw Error('Save status unknown. Refresh the schedule before trying again.')}
       if(found?.revision!==nextIndex.revision){
-        if(media&&response?.error?.code&&!found?.entries?.some(e=>e.art===record.art)&&canWrite())await purge(record.art);
         throw Error('Could not confirm the change. Refresh the schedule and check your write access.');
       }
     }
-    if(before&&(remove||media)&&!nextIndex.entries.some(r=>r.art===before.art)){
-      if(!canWrite()||!await purge(before.art))return 'Schedule updated. The older image could not be removed from storage.';
+    if(before&&RevCelebrations.isLegacyToken(before.art)&&(remove||!nextIndex.entries.some(r=>r.art===before.art))&&canWrite()){
+      await purgeLegacy(before.art);
     }
     return '';
   };
-  const service=RevCelebrations.create({read:()=>read(key),art,save},{
+  return RevCelebrations.create({read:()=>read(key),art,catalog,save},{
     today:()=>app.initialToday,area:()=>app.signedIn?'workspace':'login',
     actor:()=>app.sessionScope,
     write:()=>app.signedIn&&!app.isImpersonating&&app.hasWriteAccess('master')&&app.feature('celebrations',true),
@@ -12525,7 +13047,6 @@ function rcCelebrationService(app){
     display:value=>{app.celebrationToday=value},
     audit:(verb,rec)=>app.recordAuditLog('CELEBRATION_'+verb,{id:rec.id,name:rec.title},'celebrations','',rec.area+' · '+rec.start+' to '+rec.end,app.initialToday)
   });
-  return service;
 }
 
 /* Display labels are shared by the employee, reviewer and notifications views.

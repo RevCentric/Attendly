@@ -19,7 +19,7 @@
 
     <!-- Non-blocking Deferred Core Scripts -->
     <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script defer src="app.js?v=446865d40f27"></script>
+    <script defer src="app.js?v=b6e205860634"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/@alpinejs/collapse@3.x.x/dist/cdn.min.js"></script>
     <script defer src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js"></script>
 
@@ -1416,63 +1416,171 @@
       <span x-text="nextHoliday ? dateLabel(nextHoliday.date,true) : 'See your team calendar for updates'"></span></span>
     </div>
   </section>
-  <section id="entry" class="ws-panel rc-card ws-entry" tabindex="-1" x-show="permitted('entry')" x-init="if(!productionForm.date) productionForm.date = getActiveShiftDate()">
-    <div class="ws-cardhead"><h2>Log production</h2><span class="px-3 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-wider"
-      :class="!isProductionMandatoryForMember(userSession) ? 'bg-slate-100 text-slate-600 dark:bg-zinc-800 dark:text-zinc-300' : (isProductionInfoComplete ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300')"
-      x-text="!isProductionMandatoryForMember(userSession) ? 'Optional' : (isProductionInfoComplete ? 'Logged' : 'Required')"></span>
+  <section id="entry" class="ws-panel rc-card ws-entry" tabindex="-1" x-show="permitted('entry')"
+           x-init="syncProdFormFromRoster()"
+           x-effect="userSession?.id; members.length; Object.keys(targetQuotas || {}).length; syncProdFormFromRoster()">
+    <div class="ws-cardhead">
+      <h2>Log production</h2>
+      <span class="px-3 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-wider"
+            :class="!isProductionMandatoryForMember(userSession) ? 'bg-slate-100 text-slate-600 dark:bg-zinc-800 dark:text-zinc-300' : (isProductionInfoComplete ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300')"
+            x-text="!isProductionMandatoryForMember(userSession) ? 'Optional' : (isProductionInfoComplete ? 'Logged' : 'Required')"></span>
+      <span class="ws-subdate" x-text="dateLabel(productionForm.date || getActiveShiftDate())"></span>
+    </div>
 
-      <span class="ws-subdate" x-text="dateLabel(getActiveShiftDate())"></span>
+    <div class="v6-progress" x-show="shiftProgress.pct > 0 || shiftProgress.target > 0">
+      <div>
+        <b x-text="shiftProgress.hasHours ? (shiftProgress.pct + '% shift attainment') : (shiftProgress.volume + ' / ' + shiftProgress.target + ' units')"></b>
+        <span x-text="shiftProgress.hasHours ? (shiftProgress.volume + ' units · Hours honored') : (shiftProgress.pct + '% · ' + shiftProgress.left + ' remaining')"></span>
+      </div>
+      <div><i :style="{width: Math.min(100, shiftProgress.pct) + '%'}"></i></div>
     </div>
-    <div class="v6-progress" x-show="shiftProgress.target>0">
-  <div><b x-text="shiftProgress.volume+' / '+shiftProgress.target+' units'"></b><span x-text="shiftProgress.pct+'% · '+shiftProgress.left+' remaining'"></span></div>
-  <div><i :style="{width:Math.min(100,shiftProgress.pct)+'%'}"></i></div>
-</div><div class="ws-quotas"><span x-show="productionForm.client && productionForm.workstream"
-      class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 text-[10px] font-extrabold uppercase text-slate-700 dark:text-zinc-200"
-      x-text="'Quota: ' + getTargetQuota(productionForm.client, productionForm.workstream)"></span>
-<span x-show="productionForm.client && productionForm.workstream && Number(productionForm.volume) > 0"
-      class="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-[#0f4c81] dark:text-blue-300 text-[10px] font-extrabold uppercase tabular-nums"
-      x-text="'Est. Target: ' + (getTargetQuota(productionForm.client, productionForm.workstream) > 0 ? ((Number(productionForm.volume) / getTargetQuota(productionForm.client, productionForm.workstream)) * 100).toFixed(1) : '—') + '%'"></span>
-</div>
-    <form @submit.prevent="submitProductionLog()" class="ws-entry-form" x-show="feature('entry')" :inert="!feature('entry',true)">
-    <div class="space-y-1">
-        <label for="prod-client" class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 pl-1 block">Client</label>
-        <select x-model="productionForm.client" id="prod-client" required
+
+    <div class="ws-quotas flex flex-wrap gap-1.5">
+      <span x-show="getShiftTargetContext(userSession, productionForm.date || getActiveShiftDate()).isPartial"
+            class="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-[10px] font-extrabold uppercase"
+            x-text="'Pro-rated: ' + getShiftTargetContext(userSession, productionForm.date || getActiveShiftDate()).label + ' (' + Math.round(getShiftTargetContext(userSession, productionForm.date || getActiveShiftDate()).factor * 100) + '% · ' + getShiftTargetContext(userSession, productionForm.date || getActiveShiftDate()).requiredHours + 'h)'"></span>
+
+      <span x-show="productionForm.dept && productionForm.client && productionForm.workstream"
+            class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 text-[10px] font-extrabold uppercase text-slate-700 dark:text-zinc-200"
+            x-text="'Quota: ' + getEffectiveTargetQuota(productionForm.client, productionForm.workstream, productionForm.dept, userSession, productionForm.date || getActiveShiftDate())"></span>
+
+      <span x-show="prodFormPreviewPct"
+            class="px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase tabular-nums"
+            :class="prodFormPreviewPct?.basis === 'hours' ? 'bg-orange-50 dark:bg-orange-950/40 text-[#f26522]' : 'bg-blue-50 dark:bg-blue-950/50 text-[#0f4c81] dark:text-blue-300'"
+            x-text="(prodFormPreviewPct?.basis === 'hours' ? 'By Hours: ' : 'By Qty: ') + (prodFormPreviewPct?.pct ?? 0) + '% (' + (prodFormPreviewPct?.detail || '') + ')'"></span>
+    </div>
+
+    <div x-show="productionForm.dept && !editingProdId && getClientsForDept(productionForm.dept).length === 0"
+         class="px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-[11px] font-bold text-amber-800 dark:text-amber-300"
+         x-text="'No target quotas configured for ' + productionForm.dept + ' in Master Config → Production.'">
+    </div>
+
+    <div x-show="isActiveShiftPunchedOut && !editingProdId"
+         class="px-3 py-2 rounded-xl bg-slate-100 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-[11px] font-bold text-slate-600 dark:text-zinc-300">
+      Shift punched out — today's production logs are locked. Rejected logs can still be resubmitted.
+    </div>
+
+    <div x-show="editingProdId"
+         class="px-3 py-2 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 flex items-center justify-between gap-2 text-[11px] font-extrabold text-[#0f4c81] dark:text-blue-300">
+      <span x-text="'Editing saved log (' + (productionForm.date || getActiveShiftDate()) + ')'"></span>
+      <button type="button" @click="cancelEditProductionLog()" class="underline text-[10px] uppercase">Cancel</button>
+    </div>
+
+    <form @submit.prevent="submitProductionLog()" class="ws-entry-form"
+          x-show="feature('entry') && (!isActiveShiftPunchedOut || !!editingProdId)"
+          :inert="!feature('entry', true) || prodBusy">
+      <div class="space-y-1">
+        <label for="prod-dept" class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 pl-1 block">
+          Department <span class="text-[#0f4c81] dark:text-blue-400" x-show="productionForm.dept && productionForm.dept === getEmployeeRosterDept(userSession)">(Roster)</span>
+        </label>
+        <select x-model="productionForm.dept" @change="onProdDeptChange(true)" id="prod-dept" required
                 class="h-10 w-full px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]">
-            <option value="">Select client</option>
-            <template x-for="c in clients" :key="'pc-'+c"><option :value="c" x-text="c"></option></template>
+          <option value="">Select department</option>
+          <template x-for="d in departments" :key="'pd-'+d"><option :value="d" x-text="d"></option></template>
         </select>
-    </div>
-    <div class="space-y-1">
+      </div>
+
+      <div class="space-y-1">
+        <label for="prod-client" class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 pl-1 block">Client</label>
+        <select x-model="productionForm.client" @change="onProdClientChange(true)" id="prod-client" required
+                :disabled="!productionForm.dept || getProdFormClientOptions().length === 0"
+                class="h-10 w-full px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-50">
+          <option value="" x-text="!productionForm.dept ? 'Select department first' : (getProdFormClientOptions().length ? 'Select client' : 'No clients for dept')"></option>
+          <template x-for="c in getProdFormClientOptions()" :key="'pc-'+c"><option :value="c" x-text="c"></option></template>
+        </select>
+      </div>
+
+      <div class="space-y-1">
         <label for="prod-workstream" class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 pl-1 block">Workstream</label>
         <select x-model="productionForm.workstream" id="prod-workstream" required
-                class="h-10 w-full px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]">
-            <option value="">Select workstream</option>
-            <template x-for="w in workstreams" :key="'pw-'+w"><option :value="w" x-text="w"></option></template>
+                :disabled="!productionForm.dept || !productionForm.client || getProdFormWorkstreamOptions().length === 0"
+                class="h-10 w-full px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81] disabled:opacity-50">
+          <option value="" x-text="!productionForm.client ? 'Select client first' : (getProdFormWorkstreamOptions().length ? 'Select workstream' : 'No workstreams configured')"></option>
+          <template x-for="w in getProdFormWorkstreamOptions()" :key="'pw-'+w">
+            <option :value="w" x-text="w"></option>
+          </template>
         </select>
-    </div>
-    <div class="space-y-1">
-        <label for="prod-volume" class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 pl-1 block">
-            Volume <span class="text-slate-400/80" x-text="productionForm.client && productionForm.workstream ? '(Tgt ' + getTargetQuota(productionForm.client, productionForm.workstream) + ')' : ''"></span>
-        </label>
-        <input type="number" min="1" step="1" x-model.number="productionForm.volume" id="prod-volume" required placeholder="0"
-               class="h-10 w-full px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-extrabold font-mono text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]">
-    </div>
-    <div class="space-y-1">
-        <label for="prod-hoursWorked" class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 pl-1 block">Hours spent</label>
-        <input type="number" min="0.5" max="24" step="0.5" x-model.number="productionForm.hoursWorked" id="prod-hoursWorked" placeholder="Auto"
-               class="h-10 w-full px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-extrabold font-mono text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]">
-    </div>
-    <div class="space-y-1">
-        <label for="prod-notes" class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 pl-1 block">Remark</label>
-        <input type="text" x-model="productionForm.notes" id="prod-notes" placeholder="Optional shift note..."
-               class="h-10 w-full px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]">
-    </div>
-    <button type="submit"
-            class="h-10 px-5 rounded-xl bg-[#0f4c81] hover:bg-[#0a365c] text-white text-[10px] font-extrabold uppercase tracking-wider transition whitespace-nowrap">
-        <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-plus"></use></svg> Save log
-    </button>
-</form>
+      </div>
 
+      <div class="space-y-1">
+        <label for="prod-volume" class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 pl-1 block">
+          Volume <span class="text-slate-400/80" x-text="productionForm.dept && productionForm.client && productionForm.workstream ? '(Tgt ' + getEffectiveTargetQuota(productionForm.client, productionForm.workstream, productionForm.dept, userSession, productionForm.date || getActiveShiftDate()) + ')' : ''"></span>
+        </label>
+        <input type="number" min="0" step="1" x-model="productionForm.volume" id="prod-volume"
+               :required="getFormHoursDecimal() <= 0" placeholder="0"
+               class="h-10 w-full px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-extrabold font-mono text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]">
+      </div>
+
+      <div class="space-y-1">
+        <span class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 pl-1 block">Time spent (Optional)</span>
+        <div class="grid grid-cols-2 gap-1.5">
+          <input type="number" min="0" max="24" step="1" inputmode="numeric" x-model="productionForm.hoursPart" id="prod-hoursPart"
+                 aria-label="Hours spent" placeholder="Hrs"
+                 class="h-10 w-full px-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-extrabold font-mono text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]">
+          <input type="number" min="0" max="59" step="1" inputmode="numeric" x-model="productionForm.minsPart" id="prod-minsPart"
+                 aria-label="Minutes spent" placeholder="Mins"
+                 class="h-10 w-full px-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-extrabold font-mono text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]">
+        </div>
+      </div>
+
+      <div class="space-y-1">
+        <label for="prod-notes" class="text-[9px] font-extrabold uppercase tracking-wider pl-1 block"
+               :class="getFormHoursDecimal() > 0 ? 'text-[#f26522]' : 'text-slate-400'">
+          <span x-text="getFormHoursDecimal() > 0 ? 'Remark * (Required)' : 'Remark'"></span>
+        </label>
+        <input type="text" x-model="productionForm.notes" id="prod-notes"
+               :required="getFormHoursDecimal() > 0"
+               :placeholder="getFormHoursDecimal() > 0 ? 'Required when hours entered...' : 'Optional shift note...'"
+               :style="getFormHoursDecimal() > 0 && !(productionForm.notes || '').trim() ? 'border-color:#f26522' : ''"
+               class="h-10 w-full px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#0f4c81]">
+      </div>
+
+      <button type="submit" :disabled="prodBusy"
+              class="h-10 px-5 rounded-xl bg-[#0f4c81] hover:bg-[#0a365c] disabled:opacity-50 text-white text-[10px] font-extrabold uppercase tracking-wider transition whitespace-nowrap">
+        <svg class="ws-icon" aria-hidden="true"><use href="#rc-icon-plus"></use></svg>
+        <span x-text="prodBusy ? 'Saving…' : (editingProdId ? 'Update log' : 'Save log')"></span>
+      </button>
+    </form>
+
+    <!-- Today's Saved Logs (Edit / Delete prior to Punch Out) -->
+    <div x-show="getActiveProductionLogs().length > 0" class="pt-3 border-t border-slate-200/70 dark:border-zinc-800 space-y-2" style="margin-top:0.75rem">
+      <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block"
+            x-text="'Saved for this shift (' + getActiveProductionLogs().length + ')'"></span>
+      <div class="space-y-1.5">
+        <template x-for="item in getActiveProductionLogs()" :key="'today-prod-' + item.id">
+          <div class="px-3 py-2 rounded-xl bg-slate-50/90 dark:bg-zinc-950/60 border border-slate-200/80 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <strong class="text-slate-900 dark:text-white" x-text="item.client + ' · ' + item.workstream"></strong>
+                <span class="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-zinc-800 text-[9px] font-extrabold uppercase text-slate-600 dark:text-zinc-300" x-text="item.dept"></span>
+                <span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase"
+                      :class="item.status === 'approved' ? 'bg-emerald-100 text-emerald-700' : (item.status === 'rejected' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800')"
+                      x-text="item.status || 'pending'"></span>
+              </div>
+              <p class="text-[11px] font-semibold text-slate-500 dark:text-zinc-400 mt-0.5 tabular-nums">
+                <span x-text="'Vol: ' + item.volume + (item.targetQuota ? '/' + item.targetQuota : '')"></span>
+                <span x-show="item.hoursWorked > 0" x-text="' · Time: ' + formatHoursMins(item.hoursWorked)"></span>
+                <span class="font-extrabold ml-1"
+                      :class="getProductionRowBasis(item) === 'hours' ? 'text-[#f26522]' : 'text-[#0f4c81] dark:text-blue-400'"
+                      x-text="'· ' + getProductionRowTargetPct(item) + '% (' + (getProductionRowBasis(item) === 'hours' ? 'Hrs' : 'Qty') + ')'"></span>
+                <span x-show="item.notes" x-text="' · ' + item.notes"></span>
+              </p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" x-show="canEditProductionLog(item)" @click="startEditProductionLog(item)"
+                      class="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-[#0f4c81] hover:text-white text-[10px] font-extrabold uppercase transition">
+                <span x-text="item.status === 'rejected' ? 'Resubmit' : 'Edit'"></span>
+              </button>
+              <button type="button" x-show="canEditProductionLog(item) && item.status !== 'rejected'" @click="deleteProductionLog(item.id)"
+                      class="px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 hover:bg-rose-500 hover:text-white text-[10px] font-extrabold uppercase transition">
+                Del
+              </button>
+              <span x-show="item.status === 'approved'" class="text-[10px] font-extrabold uppercase text-emerald-600">Locked</span>
+            </div>
+          </div>
+        </template>
+      </div>
+    </div>
   </section>
   <section class="ws-panel rc-card ws-recent" x-show="workPane==='day'">
     <div class="ws-cardhead"><h2>Recent requests</h2></div>
@@ -1542,8 +1650,8 @@
             <span class="text-base font-black text-[#0f4c81] dark:text-blue-300 tabular-nums" x-text="myProdKpis.avgTargetPct + '%'"></span>
         </div>
         <div class="px-3 py-2 rounded-xl bg-orange-50/70 dark:bg-orange-950/25 border border-orange-200/70 dark:border-orange-900/40">
-            <span class="text-[9px] font-extrabold uppercase tracking-wider text-[#f26522] block">Avg Accuracy</span>
-            <span class="text-base font-black text-[#f26522] tabular-nums" x-text="myProdKpis.avgAccuracy + '%'"></span>
+            <span class="text-[9px] font-extrabold uppercase tracking-wider text-[#f26522] block">Time Logged</span>
+            <span class="text-base font-black text-[#f26522] tabular-nums" x-text="formatHoursMins(myProdKpis.totalHours)"></span>
         </div>
     </div>
 
@@ -1553,25 +1661,33 @@
             <thead class="bg-slate-100/90 dark:bg-zinc-900 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400 border-b border-slate-200 dark:border-zinc-800">
                 <tr>
                     <th class="py-2.5 px-3">Date</th>
+                    <th class="py-2.5 px-3">Dept</th>
                     <th class="py-2.5 px-3">Client</th>
                     <th class="py-2.5 px-3">Workstream</th>
                     <th class="py-2.5 px-3 text-right">Vol / Target</th>
+                    <th class="py-2.5 px-3 text-right">Time</th>
                     <th class="py-2.5 px-3 text-right">Target %</th>
                     <th class="py-2.5 px-3">Remark</th>
                     <th class="py-2.5 px-3 text-right">Status</th>
+                    <th class="py-2.5 px-3 text-right">Action</th>
                 </tr>
             </thead>
             <tbody class="divide-y divide-slate-100 dark:divide-zinc-800 font-semibold tabular-nums">
                 <template x-for="p in filteredMyProductionLogs" :key="p.id">
                     <tr class="hover:bg-slate-50/80 dark:hover:bg-zinc-900/40 transition-colors">
                         <td data-col="Date" class="py-2.5 px-3 font-mono whitespace-nowrap text-slate-900 dark:text-white" x-text="p.workDate"></td>
+                        <td data-col="Dept" class="py-2.5 px-3 whitespace-nowrap text-slate-500" x-text="p.dept || '—'"></td>
                         <td data-col="Client" class="py-2.5 px-3 whitespace-nowrap" x-text="p.client"></td>
                         <td data-col="Workstream" class="py-2.5 px-3 whitespace-nowrap" x-text="p.workstream"></td>
                         <td data-col="Volume / target" class="py-2.5 px-3 text-right font-mono whitespace-nowrap" x-text="p.volume + ' / ' + (p.targetQuota || 0)"></td>
+                        <td data-col="Time" class="py-2.5 px-3 text-right font-mono whitespace-nowrap" x-text="formatHoursMins(p.hoursWorked)"></td>
                         <td data-col="Target %" class="py-2.5 px-3 text-right font-mono whitespace-nowrap">
                             <span class="font-extrabold"
-                                  :class="(p.targetQuota ? (Number(p.volume || 0) / Number(p.targetQuota)) * 100 : 0) >= 100 ? 'text-emerald-600 dark:text-emerald-400' : 'text-[#0f4c81] dark:text-blue-400'"
-                                  x-text="(p.targetQuota ? ((Number(p.volume || 0) / Number(p.targetQuota)) * 100).toFixed(1) : '0.0') + '%'"></span>
+                                  :class="getProductionRowTargetPct(p) >= 100 ? 'text-emerald-600 dark:text-emerald-400' : (getProductionRowBasis(p) === 'hours' ? 'text-[#f26522]' : 'text-[#0f4c81] dark:text-blue-400')"
+                                  x-text="getProductionRowTargetPct(p) + '%'"></span>
+                            <span class="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold uppercase"
+                                  :class="getProductionRowBasis(p) === 'hours' ? 'bg-orange-50 text-[#f26522]' : 'bg-slate-100 dark:bg-zinc-800 text-slate-500'"
+                                  x-text="getProductionRowBasis(p) === 'hours' ? 'HRS' : 'QTY'"></span>
                         </td>
                         <td data-col="Remark" class="py-2.5 px-3 text-slate-500">
                             <span x-text="p.notes || '—'"></span>
@@ -1583,10 +1699,16 @@
                                   :class="p.status === 'approved' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' : (p.status === 'rejected' ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300')"
                                   x-text="p.status || 'pending'"></span>
                         </td>
+                        <td data-col="Action" class="py-2.5 px-3 text-right whitespace-nowrap">
+                            <button type="button" x-show="canEditProductionLog(p)" @click="startEditProductionLog(p)"
+                                    class="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-[#0f4c81] dark:text-blue-300 hover:bg-[#0f4c81] hover:text-white text-[9px] font-extrabold uppercase transition"
+                                    x-text="p.status === 'rejected' ? 'Resubmit' : 'Edit'"></button>
+                            <span x-show="p.status === 'approved'" class="text-[9px] font-extrabold uppercase text-slate-400">Locked</span>
+                        </td>
                     </tr>
                 </template>
                 <tr x-show="filteredMyProductionLogs.length === 0">
-                    <td colspan="7" class="py-5 text-center text-[10px] uppercase tracking-wider text-slate-400">No production logs in selected range.</td>
+                    <td colspan="10" class="py-5 text-center text-[10px] uppercase tracking-wider text-slate-400">No production logs in selected range.</td>
                 </tr>
             </tbody>
         </table>
@@ -3416,9 +3538,10 @@ class="space-y-4 relative animate-in fade-in duration-500">
         return rows.sort((a, b) => {
             let av, bv;
             if (field === 'volume') { av = Number(a.volume || 0); bv = Number(b.volume || 0); }
+            else if (field === 'hoursWorked') { av = Number(a.hoursWorked || 0); bv = Number(b.hoursWorked || 0); }
             else if (field === 'targetPct') {
-                av = Number(a.targetQuota) ? Number(a.volume || 0) / Number(a.targetQuota) * 100 : 0;
-                bv = Number(b.targetQuota) ? Number(b.volume || 0) / Number(b.targetQuota) * 100 : 0;
+                av = this.getProductionRowTargetPct(a);
+                bv = this.getProductionRowTargetPct(b);
             } else if (field === 'status') { av = String(a.status || 'pending').toLowerCase(); bv = String(b.status || 'pending').toLowerCase(); }
             else { av = String(a[field] || '').toLowerCase(); bv = String(b[field] || '').toLowerCase(); }
             return (typeof av === 'number' && typeof bv === 'number' ? av - bv : String(av).localeCompare(String(bv), undefined, {numeric:true, sensitivity:'base'})) * dir;
@@ -3498,8 +3621,8 @@ class="space-y-4 relative animate-in fade-in duration-500">
             <span class="text-2xl font-black text-indigo-600 dark:text-indigo-400 tabular-nums" x-text="prodReviewKpis.avgTargetPct + '%'"></span>
         </div>
         <div class="rc-card rounded-2xl p-3">
-            <span class="text-[9px] font-extrabold uppercase tracking-wider text-[#f26522] block">Avg Accuracy</span>
-            <span class="text-2xl font-black text-[#f26522] tabular-nums" x-text="prodReviewKpis.avgAccuracy + '%'"></span>
+            <span class="text-[9px] font-extrabold uppercase tracking-wider text-[#f26522] block">Time Logged</span>
+            <span class="text-2xl font-black text-[#f26522] tabular-nums" x-text="formatHoursMins(prodReviewKpis.totalHours)"></span>
         </div>
     </div>
 
@@ -3529,11 +3652,12 @@ class="space-y-4 relative animate-in fade-in duration-500">
                                    :checked="sortedProdRows.length > 0 && sortedProdRows.every(x => prodSelectedIds.includes(x.id))"
                                    class="w-3.5 h-3.5 rounded text-[#0f4c81] cursor-pointer">
                         </th>
-                        <th class="ws-sort" colspan="10"><select :value="prodSortField" @change="setProdSort($event.target.value)" aria-label="Sort production by"><option value="workDate">Date</option><option value="memberName">Employee</option><option value="dept">Department</option><option value="client">Client</option><option value="volume">Volume</option><option value="targetPct">Target %</option><option value="notes">Remark</option><option value="status">Status</option><option value="managerRemark">Review note</option></select><button type="button" @click="setProdSort(prodSortField)" :aria-label="prodSortAsc ? 'Sort descending' : 'Sort ascending'" x-text="prodSortAsc ? '↑' : '↓'"></button></th><th role="button" tabindex="0" @keydown.enter.prevent="setProdSort('workDate')" @keydown.space.prevent="setProdSort('workDate')" @click="setProdSort('workDate')" class="px-3 py-3 whitespace-nowrap cursor-pointer hover:bg-white/10 select-none">Date <span class="ml-1 opacity-70" x-text="prodSortMark('workDate')"></span></th>
+                        <th class="ws-sort" colspan="11"><select :value="prodSortField" @change="setProdSort($event.target.value)" aria-label="Sort production by"><option value="workDate">Date</option><option value="memberName">Employee</option><option value="dept">Department</option><option value="client">Client</option><option value="volume">Volume</option><option value="hoursWorked">Time</option><option value="targetPct">Target %</option><option value="notes">Remark</option><option value="status">Status</option><option value="managerRemark">Review note</option></select><button type="button" @click="setProdSort(prodSortField)" :aria-label="prodSortAsc ? 'Sort descending' : 'Sort ascending'" x-text="prodSortAsc ? '↑' : '↓'"></button></th><th role="button" tabindex="0" @keydown.enter.prevent="setProdSort('workDate')" @keydown.space.prevent="setProdSort('workDate')" @click="setProdSort('workDate')" class="px-3 py-3 whitespace-nowrap cursor-pointer hover:bg-white/10 select-none">Date <span class="ml-1 opacity-70" x-text="prodSortMark('workDate')"></span></th>
                         <th role="button" tabindex="0" @keydown.enter.prevent="setProdSort('memberName')" @keydown.space.prevent="setProdSort('memberName')" @click="setProdSort('memberName')" class="px-3 py-3 whitespace-nowrap cursor-pointer hover:bg-white/10 select-none">Employee <span class="ml-1 opacity-70" x-text="prodSortMark('memberName')"></span></th>
                         <th role="button" tabindex="0" @keydown.enter.prevent="setProdSort('dept')" @keydown.space.prevent="setProdSort('dept')" @click="setProdSort('dept')" class="px-3 py-3 whitespace-nowrap cursor-pointer hover:bg-white/10 select-none">Dept <span class="ml-1 opacity-70" x-text="prodSortMark('dept')"></span></th>
                         <th role="button" tabindex="0" @keydown.enter.prevent="setProdSort('client')" @keydown.space.prevent="setProdSort('client')" @click="setProdSort('client')" class="px-3 py-3 cursor-pointer hover:bg-white/10 select-none">Client / Workstream <span class="ml-1 opacity-70" x-text="prodSortMark('client')"></span></th>
                         <th role="button" tabindex="0" @keydown.enter.prevent="setProdSort('volume')" @keydown.space.prevent="setProdSort('volume')" @click="setProdSort('volume')" class="px-3 py-3 text-right whitespace-nowrap cursor-pointer hover:bg-white/10 select-none">Vol / Target <span class="ml-1 opacity-70" x-text="prodSortMark('volume')"></span></th>
+                        <th role="button" tabindex="0" @keydown.enter.prevent="setProdSort('hoursWorked')" @keydown.space.prevent="setProdSort('hoursWorked')" @click="setProdSort('hoursWorked')" class="px-3 py-3 text-right whitespace-nowrap cursor-pointer hover:bg-white/10 select-none">Time <span class="ml-1 opacity-70" x-text="prodSortMark('hoursWorked')"></span></th>
                         <th role="button" tabindex="0" @keydown.enter.prevent="setProdSort('targetPct')" @keydown.space.prevent="setProdSort('targetPct')" @click="setProdSort('targetPct')" class="px-3 py-3 text-right whitespace-nowrap cursor-pointer hover:bg-white/10 select-none">Target % <span class="ml-1 opacity-70" x-text="prodSortMark('targetPct')"></span></th>
                         <th role="button" tabindex="0" @keydown.enter.prevent="setProdSort('notes')" @keydown.space.prevent="setProdSort('notes')" @click="setProdSort('notes')" class="px-3 py-3 cursor-pointer hover:bg-white/10 select-none">Remark <span class="ml-1 opacity-70" x-text="prodSortMark('notes')"></span></th>
                         <th role="button" tabindex="0" @keydown.enter.prevent="setProdSort('status')" @keydown.space.prevent="setProdSort('status')" @click="setProdSort('status')" class="px-3 py-3 whitespace-nowrap cursor-pointer hover:bg-white/10 select-none">Status <span class="ml-1 opacity-70" x-text="prodSortMark('status')"></span></th>
@@ -3552,8 +3676,14 @@ class="space-y-4 relative animate-in fade-in duration-500">
                             <td data-col="Department" class="px-3 py-2.5 whitespace-nowrap text-slate-500" x-text="p.dept || '—'"></td>
                             <td data-col="Client / workstream" class="px-3 py-2.5" x-text="p.client + ' · ' + p.workstream"></td>
                             <td data-col="Volume / target" class="px-3 py-2.5 text-right font-mono whitespace-nowrap" x-text="p.volume + ' / ' + (p.targetQuota || 0)"></td>
-                            <td data-col="Target %" class="px-3 py-2.5 text-right font-mono whitespace-nowrap text-[#0f4c81] dark:text-blue-400"
-                                x-text="(p.targetQuota ? ((Number(p.volume || 0) / Number(p.targetQuota)) * 100).toFixed(1) : '0.0') + '%'"></td>
+                            <td data-col="Time" class="px-3 py-2.5 text-right font-mono whitespace-nowrap" x-text="formatHoursMins(p.hoursWorked)"></td>
+                            <td data-col="Target %" class="px-3 py-2.5 text-right font-mono whitespace-nowrap">
+                                <span :class="getProductionRowBasis(p) === 'hours' ? 'text-[#f26522]' : 'text-[#0f4c81] dark:text-blue-400'"
+                                      x-text="getProductionRowTargetPct(p) + '%'"></span>
+                                <span class="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold uppercase"
+                                      :class="getProductionRowBasis(p) === 'hours' ? 'bg-orange-50 text-[#f26522]' : 'bg-slate-100 dark:bg-zinc-800 text-slate-500'"
+                                      x-text="getProductionRowBasis(p) === 'hours' ? 'HRS' : 'QTY'"></span>
+                            </td>
                             <td data-col="Remark" class="px-3 py-2.5 text-slate-500" x-text="p.notes || '—'"></td>
                             <td data-col="Status" class="px-3 py-2.5 whitespace-nowrap">
                                 <span class="px-2 py-0.5 rounded-lg text-[9px] font-extrabold uppercase"
@@ -3574,7 +3704,7 @@ class="space-y-4 relative animate-in fade-in duration-500">
                         </tr>
                     </template>
                     <tr x-show="sortedProdRows.length === 0">
-                        <td colspan="11" class="py-8 text-center text-[10px] uppercase tracking-wider text-slate-400">No team production logs match the filter.</td>
+                        <td colspan="12" class="py-8 text-center text-[10px] uppercase tracking-wider text-slate-400">No team production logs match the filter.</td>
                     </tr>
                 </tbody>
             </table>
@@ -4448,7 +4578,7 @@ class="space-y-4 relative animate-in fade-in duration-500">
             </div>
         </div>
 
-        <!-- Workstreams (4 cols) -->
+        <!-- Workstreams (4 cols - Global Catalog) -->
         <div class="lg:col-span-4 rc-card p-4 sm:p-5 rounded-2xl space-y-4">
             <div class="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-800 pb-3">
                 <div>
@@ -4468,44 +4598,68 @@ class="space-y-4 relative animate-in fade-in duration-500">
                 <template x-for="w in workstreams" :key="'mc-w-' + w">
                     <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-950/70 border border-slate-200/70 dark:border-zinc-800">
                         <span class="text-xs font-bold text-slate-800 dark:text-zinc-200 truncate" x-text="w"></span>
-                        <button x-show="feature('catalog') && (hasWriteAccess('master'))" type="button" @click="removeWorkstream(w)" class="text-rose-500 hover:text-rose-700 text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded hover:bg-rose-50 dark:hover:bg-rose-950/40 transition" :disabled="!feature('catalog',true)">Remove</button>
+                        <button x-show="feature('catalog') && (hasWriteAccess('master'))" type="button" @click="removeWorkstream(w)"
+                                class="text-rose-500 hover:text-rose-700 text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded hover:bg-rose-50 dark:hover:bg-rose-950/40 transition shrink-0"
+                                :disabled="!feature('catalog',true)">Remove</button>
                     </div>
                 </template>
                 <p x-show="!workstreams.length" class="text-[11px] font-semibold text-slate-400 text-center py-4">No workstreams configured yet.</p>
             </div>
         </div>
 
-        <!-- Target Quotas (4 cols) -->
+        <!-- Target Quotas by Department + Client + Workstream (4 cols) -->
         <div class="lg:col-span-4 rc-card p-4 sm:p-5 rounded-2xl space-y-4">
             <div class="flex items-center justify-between border-b border-slate-200/70 dark:border-zinc-800 pb-3">
                 <div>
                     <h5 class="text-sm font-extrabold uppercase tracking-tight text-slate-900 dark:text-white">Target Quotas</h5>
-                    <p class="text-[10px] font-semibold text-slate-400">Daily volume target per Client + Workstream</p>
+                    <p class="text-[10px] font-semibold text-slate-400">Daily target per Dept + Client + Workstream</p>
                 </div>
                 <span class="px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-extrabold uppercase tabular-nums" x-text="Object.keys(targetQuotas || {}).length"></span>
             </div>
 
             <form x-show="feature('catalog') && (hasWriteAccess('master'))" @submit.prevent="saveTargetQuota()" class="space-y-2.5" :inert="!feature('catalog',true)">
-                <select x-model="quotaDraft.client" required class="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs font-bold text-slate-800 dark:text-zinc-100 outline-none focus:border-[#0f4c81]">
+                <div x-show="editingQuotaKey" class="px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 flex items-center justify-between text-[10px] font-extrabold text-[#0f4c81] dark:text-blue-300">
+                    <span x-text="'Editing: ' + formatQuotaKeyLabel(editingQuotaKey)"></span>
+                    <button type="button" @click="cancelEditTargetQuota()" class="underline uppercase">Cancel</button>
+                </div>
+                <select x-model="quotaDraft.dept" required aria-label="Target quota department"
+                        class="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs font-bold text-slate-800 dark:text-zinc-100 outline-none focus:border-[#0f4c81]">
+                    <option value="">Select Department...</option>
+                    <template x-for="d in departments" :key="'qd-d-' + d"><option :value="d" x-text="d"></option></template>
+                </select>
+                <select x-model="quotaDraft.client" required aria-label="Target quota client"
+                        class="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs font-bold text-slate-800 dark:text-zinc-100 outline-none focus:border-[#0f4c81]">
                     <option value="">Select Client...</option>
                     <template x-for="c in clients" :key="'qd-c-' + c"><option :value="c" x-text="c"></option></template>
                 </select>
-                <select x-model="quotaDraft.workstream" required class="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs font-bold text-slate-800 dark:text-zinc-100 outline-none focus:border-[#0f4c81]">
+                <select x-model="quotaDraft.workstream" required aria-label="Target quota workstream"
+                        class="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs font-bold text-slate-800 dark:text-zinc-100 outline-none focus:border-[#0f4c81]">
                     <option value="">Select Workstream...</option>
                     <template x-for="w in workstreams" :key="'qd-w-' + w"><option :value="w" x-text="w"></option></template>
                 </select>
                 <div class="flex gap-2">
                     <input type="number" min="0" step="1" x-model.number="quotaDraft.quota" required placeholder="Daily quota..."
                            class="flex-1 h-10 px-3.5 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-xl outline-none text-xs font-bold text-slate-800 dark:text-zinc-100 focus:border-[#0f4c81]">
-                    <button type="submit" class="h-10 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-extrabold text-[10px] uppercase tracking-wider transition">Save</button>
+                    <button type="submit" class="h-10 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-extrabold text-[10px] uppercase tracking-wider transition"
+                            x-text="editingQuotaKey ? 'Update' : 'Save'"></button>
                 </div>
             </form>
 
             <div class="space-y-2 max-h-56 overflow-y-auto custom-scrollbar pr-1">
                 <template x-for="[key, val] in Object.entries(targetQuotas || {})" :key="'tq-' + key">
-                    <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-950/70 border border-slate-200/70 dark:border-zinc-800">
-                        <span class="text-[11px] font-bold text-slate-700 dark:text-zinc-200 truncate" x-text="key.replace('::', ' · ')"></span>
-                        <span class="px-2 py-0.5 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-black tabular-nums shrink-0" x-text="val"></span>
+                    <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-950/70 border"
+                         :class="isLegacyQuotaKey(key) ? 'border-amber-300 dark:border-amber-800' : 'border-slate-200/70 dark:border-zinc-800'">
+                        <div class="min-w-0 flex-1">
+                            <span class="text-[11px] font-bold text-slate-700 dark:text-zinc-200 truncate block" x-text="formatQuotaKeyLabel(key)"></span>
+                            <span x-show="isLegacyQuotaKey(key)" class="text-[9px] font-extrabold uppercase text-amber-700 dark:text-amber-300">Click Edit to assign Dept</span>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <span class="px-2 py-0.5 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-black tabular-nums" x-text="val"></span>
+                            <button x-show="feature('catalog') && (hasWriteAccess('master'))" type="button" @click="editTargetQuota(key, val)"
+                                    class="text-[#0f4c81] dark:text-blue-400 hover:underline text-[9px] font-extrabold uppercase px-1">Edit</button>
+                            <button x-show="feature('catalog') && (hasWriteAccess('master'))" type="button" @click="removeTargetQuota(key)"
+                                    class="text-rose-500 hover:text-rose-700 text-[10px] font-extrabold px-1 rounded" title="Remove quota">&times;</button>
+                        </div>
                     </div>
                 </template>
                 <p x-show="Object.keys(targetQuotas || {}).length === 0" class="text-[11px] font-semibold text-slate-400 text-center py-4">No target quotas set yet.</p>
