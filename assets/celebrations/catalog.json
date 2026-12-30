@@ -1,0 +1,24 @@
+{
+  "images": [
+    {
+      "label": "New Year",
+      "src": "assets/celebrations/new-year.webp"
+    },
+    {
+      "label": "Pongal / Sankranti",
+      "src": "assets/celebrations/pongal.webp"
+    },
+    {
+      "label": "Diwali",
+      "src": "assets/celebrations/diwali.webp"
+    },
+    {
+      "label": "Christmas",
+      "src": "assets/celebrations/christmas.webp"
+    },
+    {
+      "label": "Company Anniversary",
+      "src": "assets/celebrations/anniversary.webp"
+    }
+  ]
+}
